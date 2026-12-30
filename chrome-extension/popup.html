@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{font-family:system-ui;width:320px;margin:12px;background:#0b1020;color:#e8ecff}
+input,button{width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid #334}
+button{background:#2b4bff;color:#fff;cursor:pointer} .ghost{background:#1a2140}
+pre{white-space:pre-wrap;font-size:11px;max-height:160px;overflow:auto}</style></head><body>
+<h3>NEXUS Companion</h3>
+<input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev">
+<input id="token" type="password" placeholder="Device token (from dashboard Devices card)">
+<button id="save">Save pairing + heartbeat</button>
+<button id="snap" class="ghost">Snapshot this tab (DOM/accessibility) + send</button>
+<input id="sel" placeholder="CSS selector for click/type">
+<input id="txt" placeholder="Text to type (never passwords)">
+<button id="click" class="ghost">Click selector</button>
+<button id="type" class="ghost">Type into selector</button>
+<button id="scroll" class="ghost">Scroll down</button>
+<pre id="out">Actions run only when you click here. Page content is untrusted data for NEXUS.</pre>
+<script src="popup.js"></script></body></html>

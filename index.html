@@ -51,6 +51,9 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <textarea id="filecontent" placeholder="File content (small text stored in D1 index; secrets refused)"></textarea>
 <button onclick="organizeUI()">Organize File</button><button class="ghost" onclick="filesDemo()">Run Demo</button><button class="ghost" onclick="loadFiles()">Refresh Tree</button>
 <pre id="filesout">Project-first workspaces + shared/resources. Naming project__purpose_YYYY-MM-DD_vN. Unified virtual filesystem over authorized locations only; personal Drive files never exposed. Delete/transfer need approval.</pre></section>
+<section class="card"><h2>Devices &amp; Resources</h2><div id="devices">-</div>
+<button onclick="pairDeviceUI()">Pair Chrome Device</button><button class="ghost" onclick="resourcesUI()">Resource Optimizer Report</button><button class="ghost" onclick="benchmarksUI()">Benchmarks</button>
+<pre id="devout">Chrome extension: load chrome-extension/ unpacked, pair with one-time token, heartbeat every minute. Android: install this dashboard as PWA. Offline device = tasks checkpoint, resume on heartbeat. Resource target ~30% normal utilisation, Rs 0, never paid.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Drive &amp; Backup</h2>
 <p><small>Login required. Drive uses minimum drive.file scope; uploads dedupe by SHA-256, nothing is ever deleted here. Backups are AES-GCM encrypted; restore-test is isolated and never touches production.</small></p>
@@ -76,6 +79,12 @@ function headers(){const t=localStorage.getItem('nexus_session');return{'content
 async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,credentials:'include',headers:{...headers(),...(opt.headers||{})}});if(r.status===401){localStorage.removeItem('nexus_session');authState()}if(!r.ok)throw new Error(await r.text());return r.json()}
 function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());loadAll()}
 function authState(msg){const el=$('authstate');if(el)el.textContent=msg||(localStorage.getItem('nexus_session')?'Logged in (revocable session stored in this browser).':'Not logged in. Private APIs fail closed.')}
+
+async function pairDeviceUI(){try{const r=await api('/api/devices',{method:'POST',body:JSON.stringify({name:'Chrome laptop',kind:'chrome-extension',capabilities:['dom','accessibility','screenshot','click','type','scroll']})});
+$('devout').textContent='Device token (shown once, paste in extension popup): '+r.deviceToken;loadDevices()}catch(e){$('devout').textContent='Pair failed (login?): '+e.message}}
+async function loadDevices(){try{const r=await api('/api/devices');$('devices').textContent=r.devices.length?r.devices.map(d=>d.name+' ('+d.kind+') '+(d.online?'ONLINE':'offline')).join(' | '):'No devices paired yet.'}catch(e){$('devices').textContent='Login required.'}}
+async function resourcesUI(){try{$('devout').textContent=JSON.stringify(await api('/api/resources'),null,1)}catch(e){$('devout').textContent='Resources failed: '+e.message}}
+async function benchmarksUI(){try{$('devout').textContent=JSON.stringify((await api('/api/benchmarks')).benchmarks,null,1)}catch(e){$('devout').textContent='Benchmarks failed: '+e.message}}
 async function loginUI(){try{localStorage.setItem('nexus_api',$('api').value.trim());const r=await fetch(apiBase()+'/api/auth/login',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({adminToken:$('token').value,label:'dashboard'})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);localStorage.setItem('nexus_session',j.sessionToken);localStorage.removeItem('nexus_token');$('token').value='';authState('Logged in. Session expires '+new Date(j.expiresAt).toLocaleString()+'.');loadAll()}catch(e){authState('Login failed: '+e.message)}}
 async function logoutUI(){try{await api('/api/auth/logout',{method:'POST',body:'{}'})}catch(e){}localStorage.removeItem('nexus_session');authState('Logged out. Session revoked.')}
 async function sessionsUI(){try{const j=await api('/api/auth/sessions');authState(j.sessions.map(x=>x.id+' '+(x.label||'')+' '+(x.active?'active':'inactive')+(x.current?' (this browser)':'')+' expires '+new Date(x.expiresAt).toLocaleDateString()).join(' | ')||'No sessions.')}catch(e){authState('Sessions failed: '+e.message)}}
@@ -130,7 +139,7 @@ async function loadProviders(){try{const h=await (await fetch(apiBase()+'/health
 async function taskAction(id,act){await api('/api/tasks/'+id+'/'+act,{method:'POST',body:'{}'});loadAll()}
 async function decide(id,d){await api('/api/approvals/'+id+'/decide',{method:'POST',body:JSON.stringify({decision:d})});loadAll()}
 async function saveWorkflow(id,goal){await api('/api/workflows',{method:'POST',body:JSON.stringify({name:goal.slice(0,60),goal,steps:['plan','execute','verify']})});loadAll()}
-async function loadAll(){loadProviders();
+async function loadAll(){loadDevices();loadProviders();
  try{const tasks=await api('/api/tasks');
   $('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,50)}<br><small>${t.id} ${(t.steps||[]).length} steps ${t.result&&t.result.text?'- '+String(t.result.text).slice(0,80):''}</small></span><span>${t.status}<br><button class="ghost" onclick="taskAction('${t.id}','pause')">Pause</button><button class="ghost" onclick="taskAction('${t.id}','resume')">Resume</button><button class="ghost" onclick="taskAction('${t.id}','cancel')">Cancel</button><button class="ghost" onclick="saveWorkflow('${t.id}',${JSON.stringify('')}+document.title)">Save workflow</button></span></div>`).join('')||'No tasks yet';
   $('workflows').innerHTML=(await api('/api/workflows')).map(w=>`<div class="row"><span>${w.name}</span><span>${w.validated?'validated':''}</span></div>`).join('')||'No workflows';

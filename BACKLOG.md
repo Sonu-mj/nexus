@@ -398,3 +398,12 @@ sanitized logs, credential trio mismatch. No retries; D1 queue preserves
 uploads/backup (256KB cap, dedupe, dead-letter kept). Scheduling/recovery/
 PWA implemented, tests 101/101. Browser cloud host still BLOCKED-USER
 (Oracle/Azure), CI workflow scope still blocked.
+
+## 2026-12-31 AI OS milestone
+DONE-VERIFIED (tests 108/108): semantic cache + dedupe + structured
+validation + deterministic verification; lifecycle decomposition + loop
+guard; Chrome MV3 extension + device pairing/heartbeat/snapshot/selection;
+resource optimiser endpoint + dashboard card; benchmarks mocked-vs-real.
+BLOCKED-USER: load extension unpacked + pair token; Oracle/Azure browser
+host; Drive OAuth fresh consent. No silent security changes: device tokens
+hashed, revocable, snapshot capped, passwords never captured.

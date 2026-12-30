@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "NEXUS Companion",
+  "version": "1.0.0",
+  "description": "Pair this Chrome with NEXUS: heartbeat, page snapshot (DOM/accessibility), user-initiated click/type/scroll. No banking, no password capture.",
+  "permissions": ["storage", "alarms", "activeTab", "scripting"],
+  "host_permissions": ["https://nexus-api.crazzyjadu.workers.dev/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "NEXUS Companion" }
+}

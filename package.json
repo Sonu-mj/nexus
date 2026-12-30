@@ -5,6 +5,6 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test tests/nexus.test.js tests/worker-router.test.js tests/freellmapi-adapt.test.js tests/provider-registry.test.js tests/agent-engine.test.js tests/dev-module.test.js tests/improvement.test.js tests/learning.test.js tests/storage.test.js tests/files.test.js tests/backlog.test.js tests/limitations.test.js tests/sessions.test.js tests/capabilities.test.js tests/scheduling.test.js"
+    "test": "node --test tests/nexus.test.js tests/worker-router.test.js tests/freellmapi-adapt.test.js tests/provider-registry.test.js tests/agent-engine.test.js tests/dev-module.test.js tests/improvement.test.js tests/learning.test.js tests/storage.test.js tests/files.test.js tests/backlog.test.js tests/limitations.test.js tests/sessions.test.js tests/capabilities.test.js tests/scheduling.test.js tests/brain.test.js"
   }
 }

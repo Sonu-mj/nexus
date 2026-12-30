@@ -141,3 +141,37 @@ Rs 0.
 - Browser engine: existing local Playwright engine unchanged, cloud host
   still blocked (Oracle/Azure decision); dev engine + adaptive learning
   already live. Tests 101/101.
+
+## AI Operating System milestone 2026-12-31
+Audit first: router/classification/complexity/capability registry/benchmarks/
+fallback/cooldown/compression, agent loop, dev engine, learning, storage 30%,
+scheduling, recovery, PWA already live - not rebuilt. Implemented missing
+highest-value pieces (src/brain.js, tests/brain.test.js):
+- Semantic cache: D1 semantic_cache, TTL 1h, Jaccard >=0.92, safe single-turn
+  non-personal non-time-sensitive prompts only, secrets never cached, wired
+  into /chat and modelChat; cache hit spends zero provider quota.
+- Duplicate prevention: in-flight Dedupe class (tested); structured output
+  validation (JSON-schema subset) in /chat + modelChat, invalid response
+  falls through to next free provider; deterministic verifyResponse
+  (non-empty/placeholder/source-url/schema/grounding) on chat/agent results.
+- Execution lifecycle: decomposeGoal Understand-Plan-Execute-Observe-Verify-
+  Correct-Complete-Learn with dependencies/parallel-safe groups stored on
+  task; loop guard stops same tool+args twice at checkpoint.
+- Chrome extension chrome-extension/ MV3: pairing token (hash only server),
+  1-min heartbeat, accessibility-first snapshot (no input values/passwords),
+  user-initiated click/type/scroll. APIs: POST/GET /api/devices,
+  /api/devices/heartbeat|snapshot (device token), revoke, snapshots list.
+  Device selection: online (<2m) + capable, else checkpoint-resume note.
+  Android companion remains installable PWA. Not OS control; native helper
+  needs explicit approval, not installed.
+- Resource optimiser GET /api/resources: measured worker/provider/token/
+  storage/device/cache counters, 30% target, normal/conserve/pause modes,
+  bounded concurrency, adaptive polling, never paid. Dashboard Devices &
+  Resources card wired (pair/resources/benchmarks, all functional).
+- Benchmarks GET /api/benchmarks + BENCHMARKS list, mocked vs real labelled;
+  browser-form real-pending-device, backup-restore mocked-pending-oauth.
+- Tests 108/108 pass, dashboard/Worker/extension syntax checked. Cost Rs 0.
+Blockers unchanged: Drive OAuth fresh consent later, browser cloud host
+Oracle/Azure decision, GitHub CI workflow scope, extension needs user to
+load unpacked + pair (cannot be done server-side), post-rotation provider
+chat tests pending.

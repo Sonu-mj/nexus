@@ -1,0 +1,64 @@
+const $ = (id) => document.getElementById(id);
+const out = (m) => { $("out").textContent = typeof m === "string" ? m : JSON.stringify(m, null, 1); };
+chrome.storage.local.get(["api", "token"]).then(({ api, token }) => {
+  $("api").value = api || "https://nexus-api.crazzyjadu.workers.dev";
+  if (token) $("token").placeholder = "Device token saved (paste to replace)";
+});
+async function cfg() {
+  const api = $("api").value.trim().replace(/\/$/, "");
+  let token = $("token").value.trim();
+  if (!token) token = (await chrome.storage.local.get(["token"])).token || "";
+  return { api, token };
+}
+$("save").onclick = async () => {
+  const { api, token } = await cfg();
+  if (!token) return out("Paste the device token from the NEXUS dashboard Devices card first.");
+  await chrome.storage.local.set({ api, token }); $("token").value = "";
+  const r = await fetch(api + "/api/devices/heartbeat", { method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: "{}" });
+  out(await r.json());
+};
+async function inTab(fn, args) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
+  return { tab, result };
+}
+// Accessibility-first snapshot: roles/labels/headings/links/buttons/inputs.
+// Input VALUES are never read; password fields are excluded entirely.
+function snapshotPage() {
+  const txt = (el) => (el.innerText || el.getAttribute("aria-label") || el.value || "").trim().slice(0, 120);
+  return {
+    url: location.href, title: document.title,
+    headings: [...document.querySelectorAll("h1,h2,h3")].slice(0, 30).map(txt),
+    links: [...document.querySelectorAll("a[href]")].slice(0, 50).map((a) => ({ text: txt(a), href: a.href })),
+    buttons: [...document.querySelectorAll("button,[role=button]")].slice(0, 50).map(txt),
+    inputs: [...document.querySelectorAll("input,textarea,select")]
+      .filter((i) => i.type !== "password").slice(0, 50)
+      .map((i) => ({ type: i.type || i.tagName, name: i.name || "", label: i.getAttribute("aria-label") || i.placeholder || "" })),
+    text: document.body.innerText.replace(/\s+/g, " ").slice(0, 8000),
+  };
+}
+$("snap").onclick = async () => {
+  const { api, token } = await cfg();
+  const { result } = await inTab(snapshotPage, []);
+  out(result);
+  if (token) {
+    const r = await fetch(api + "/api/devices/snapshot", { method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + token },
+      body: JSON.stringify({ url: result.url, title: result.title, snapshot: result }) });
+    out({ sent: await r.json(), title: result.title, headings: result.headings });
+  }
+};
+$("click").onclick = async () => out((await inTab((sel) => {
+  const el = document.querySelector(sel); if (!el) return "not found: " + sel;
+  el.scrollIntoView(); el.click(); return "clicked " + sel;
+}, [$("sel").value])).result);
+$("type").onclick = async () => out((await inTab((sel, text) => {
+  const el = document.querySelector(sel); if (!el) return "not found: " + sel;
+  if (el.type === "password") return "refused: password field";
+  el.focus(); el.value = text;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return "typed into " + sel;
+}, [$("sel").value, $("txt").value])).result);
+$("scroll").onclick = async () => out((await inTab(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, [])).result);

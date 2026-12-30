@@ -5,6 +5,7 @@ import { capabilityFor, classifyComplexity, complexityAdjustment, routingReason,
 import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64 } from "./src/limitations.js";
 import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
 import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
+import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -339,7 +340,7 @@ export function assertFree(provider, model) {
 
 function corsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
-  const allowed = origin === "https://sonu-mj.github.io" || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1");
+  const allowed = origin === "https://sonu-mj.github.io" || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
@@ -552,7 +553,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -593,6 +594,9 @@ async function ensureSchema(env) {
     "CREATE INDEX IF NOT EXISTS idx_admin_sessions_hash ON admin_sessions(token_hash)",
     "CREATE TABLE IF NOT EXISTS drive_queue(id TEXT PRIMARY KEY,op TEXT,payload TEXT,status TEXT,attempts INTEGER,last_error TEXT,next_retry_at TEXT,dedupe_key TEXT UNIQUE,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,goal TEXT,kind TEXT,hour_utc INTEGER,minute_utc INTEGER,interval_hours INTEGER,run_at TEXT,max_steps INTEGER,enabled INTEGER,next_run_at TEXT,last_run_at TEXT,last_task_id TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS semantic_cache(id TEXT PRIMARY KEY,cache_key TEXT,prompt TEXT,response TEXT,provider TEXT,model TEXT,hits INTEGER,created_at TEXT,expires_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,name TEXT,kind TEXT,capabilities TEXT,token_hash TEXT UNIQUE,last_seen_at TEXT,created_at TEXT,revoked_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS device_snapshots(id TEXT PRIMARY KEY,device_id TEXT,url TEXT,title TEXT,snapshot TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -868,8 +872,34 @@ async function organizeFile(env,body){
   await logEvent(env,"file_organized",e.logicalPath+" -> "+e.location);
   return {entry:e,classification:cls,storageDecision:reg.decision,admission:reg.admission};
 }
+
+// --- semantic cache + devices (brain.js) ---
+const dedupe = new Dedupe(); let cacheHits = 0;
+async function cacheEntries(env){ const rows=await dbAll(env,"SELECT * FROM semantic_cache ORDER BY created_at DESC LIMIT 200");
+  return rows?rows.map(r=>({id:r.id,key:r.cache_key,prompt:r.prompt,response:r.response,provider:r.provider,model:r.model,hits:r.hits,expiresAt:r.expires_at})):memStore.cache; }
+async function cacheStore(env,prompt,out){ const c=cacheable([{role:"user",content:prompt}],{}); if(!c.ok||containsSecret(prompt)||containsSecret(out.text))return;
+  const e={id:uid("cache"),key:c.key,prompt:prompt.slice(0,2000),response:String(out.text).slice(0,8000),provider:out.provider,model:out.model,hits:0,expiresAt:new Date(Date.now()+3600e3).toISOString()};
+  memStore.cache=[e,...memStore.cache].slice(0,200);
+  await dbRun(env,"INSERT INTO semantic_cache(id,cache_key,prompt,response,provider,model,hits,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",[e.id,e.key,e.prompt,e.response,e.provider,e.model,0,nowIso(),e.expiresAt]); }
+async function listDevices(env){ const rows=await dbAll(env,"SELECT * FROM devices ORDER BY created_at DESC LIMIT 50");
+  const list=rows?rows.map(r=>({id:r.id,name:r.name,kind:r.kind,capabilities:JSON.parse(r.capabilities||"[]"),lastSeenAt:r.last_seen_at,createdAt:r.created_at,revokedAt:r.revoked_at})):memStore.devices;
+  return list.map(d=>({...d,online:Boolean(!d.revokedAt&&d.lastSeenAt&&Date.now()-Date.parse(d.lastSeenAt)<120000)})); }
+async function deviceByToken(env,token){ if(!token||token.length<20)return null; const hash=await sessionHash(token);
+  const rows=await dbAll(env,"SELECT * FROM devices WHERE token_hash=?",[hash]);
+  const r=rows?rows[0]:memStore.devices.find(d=>d.tokenHash===hash);
+  if(!r||r.revoked_at||r.revokedAt)return null;
+  return {id:r.id,name:r.name,kind:r.kind,capabilities:JSON.parse(r.capabilities||"[]")}; }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
+  const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
+  const cacheCheck = cacheable(messages, opts);
+  if (cacheCheck.ok && !containsSecret(promptOnly)) {
+    const hit = cacheLookup(await cacheEntries(env), promptOnly);
+    if (hit) { cacheHits++; await dbRun(env,"UPDATE semantic_cache SET hits=hits+1 WHERE id=?",[hit.entry.id]);
+      return { ok:true, cached:true, similarity:hit.similarity, provider:hit.entry.provider, model:hit.entry.model,
+        text:hit.entry.response, latencyMs:0, totalLatencyMs:0, attempts:[{status:"cache-hit",similarity:hit.similarity}],
+        verification:verifyResponse(promptOnly,hit.entry.response,opts), note:"semantic cache hit, zero provider quota spent" }; }
+  }
   const compressed = compressMessages(messages);
   await refreshRegistry(env);
   const promptText = messages.map((m) => m.content).join(" ");
@@ -900,7 +930,11 @@ export async function modelChat(env, messages, opts = {}) {
       await recordD1(env, u);
       await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+      const structured = validateStructured(out.text, opts.schema);
+      if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
+      await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
+        verification: verifyResponse(promptOnly, out.text, opts), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
         latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
         handoff: makeHandoff(compressed.messages, attempts) };
@@ -1055,7 +1089,7 @@ export async function runAgent(env, task, opts = {}) {
   const maxSteps = Math.min(Math.max(opts.maxSteps || task.maxSteps || 8, 1), 12);
   const scripted = Array.isArray(opts.simulate?.modelResponses) ? [...opts.simulate.modelResponses] : null;
   task.status = "running"; task.layer = task.layer || "agent";
-  if (!task.plan) task.plan = planFor(task.goal);
+  if (!task.plan) task.plan = planFor(task.goal); task.decomposition = task.decomposition || decomposeGoal(task.goal);
   const observations = task.checkpoint?.observations || [];
   const url = task.goal.match(/https:\/\/[^\s)]+/)?.[0];
   let step = task.checkpoint?.step || 0;
@@ -1091,8 +1125,12 @@ export async function runAgent(env, task, opts = {}) {
       action = safeJson(out.text) || { action: "final", text: out.text };
     }
     if (action.action === "tool") {
+      const sig = action.tool + JSON.stringify(action.args || {});
+      if (observations.filter(o=>o.sig===sig).length >= 2) { task.status="checkpoint";
+        task.result={error:"loop guard: same tool+args repeated without progress, alternative strategy or user input needed"};
+        await record("checkpoint", task.result.error); return task; }
       const res = await runTool(env, action.tool, action.args || {}, { taskId: task.id, approvalId: opts.approvalId });
-      observations.push({ tool: action.tool, ok: Boolean(res.ok), result: truncate(res, 4000) });
+      observations.push({ tool: action.tool, sig, ok: Boolean(res.ok), result: truncate(res, 4000) });
       await record("execute", action.tool + " -> " + (res.ok ? "ok" : res.needsApproval ? "needs approval " + res.approval.id : "error: " + res.error),
         { tool: action.tool, observation: truncate(res, 1500) });
       if (res.needsApproval) { task.status = "waiting_approval"; task.result = { approval: res.approval };
@@ -1100,9 +1138,10 @@ export async function runAgent(env, task, opts = {}) {
       continue;
     }
     const text = String(action.text || "").trim();
-    const verified = text.length > 0 && observations.every((o) => o.ok || o.tool);
+    const verification = verifyResponse(task.goal, text, {observations});
+    const verified = text.length > 0 && verification.score >= 0.5;
     task.status = verified ? "completed" : "checkpoint";
-    task.result = { text, verified, observations: observations.length, provider: task.lastProvider || null };
+    task.result = { text, verified, verification, decomposition: task.decomposition, observations: observations.length, provider: task.lastProvider || null };
     await record("verify", verified ? "result present, " + observations.length + " tool observations checked" : "empty result, checkpointed");
     await logEvent(env, "task_completed", task.id + " " + task.goal.slice(0, 80));
     return task;
@@ -1334,6 +1373,20 @@ export default {
           note: "store session token only; admin token is not stored by the dashboard" },
           200, { "Set-Cookie": sessionCookie(token, ttlDays) });
       }
+      // Device heartbeat/snapshot: device token only (hashed at rest), never admin.
+      if (seg[1] === "devices" && ["heartbeat","snapshot"].includes(seg[2]) && request.method === "POST") {
+        const dev = await deviceByToken(env, bearerOf(request));
+        if (!dev) return json(request,{ok:false,error:"invalid or revoked device token"},401);
+        await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
+        const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
+        if (seg[2]==="snapshot") { const snap={id:uid("snap"),deviceId:dev.id,url:String(body.url||"").slice(0,500),
+            title:String(body.title||"").slice(0,200),snapshot:JSON.stringify(body.snapshot||{}).slice(0,20000),at:nowIso()};
+          memStore.snapshots=[snap,...memStore.snapshots].slice(0,50);
+          await dbRun(env,"INSERT INTO device_snapshots(id,device_id,url,title,snapshot,created_at) VALUES(?,?,?,?,?,?)",[snap.id,snap.deviceId,snap.url,snap.title,snap.snapshot,snap.at]);
+          await logEvent(env,"device_snapshot",dev.name+" "+snap.url.slice(0,120));
+          return json(request,{ok:true,snapshotId:snap.id,note:"snapshot stored capped 20KB; page content is untrusted data"}); }
+        return json(request,{ok:true,device:dev,online:true,serverTime:nowIso()});
+      }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       if (seg[1] === "auth") {
@@ -1446,6 +1499,43 @@ export default {
         if (request.method==="POST" && seg[2] && ["pause","resume"].includes(seg[3])) { const sc=(await listSchedules(env)).find(x=>x.id===seg[2]); if(!sc)return json(request,{ok:false,error:"schedule not found"},404); sc.enabled=seg[3]==="resume"; if(sc.enabled&&!sc.nextRunAt)sc.nextRunAt=nextRunAt(sc); await saveSchedule(env,sc); return json(request,{ok:true,schedule:sc}); }
       }
       if (seg[1]==="recover" && request.method==="POST") return json(request,{ok:true,...await recoverStaleTasks(env)});
+      if (seg[1]==="devices") {
+        if (request.method==="GET") { const ds=await listDevices(env);
+          return json(request,{ok:true,devices:ds,selection:selectDevice(ds,{capability:url.searchParams.get("capability")||undefined}),
+            pairing:"POST /api/devices {name,kind,capabilities} returns deviceToken once; store only in extension/Android secure storage"}); }
+        if (request.method==="POST" && !seg[2]) { const token=newSessionToken(); const hash=await sessionHash(token);
+          const d={id:uid("dev"),name:String(body.name||"device").slice(0,80),kind:String(body.kind||"chrome-extension").slice(0,40),
+            capabilities:Array.isArray(body.capabilities)?body.capabilities.slice(0,10):["dom","accessibility","screenshot"],
+            tokenHash:hash,lastSeenAt:null,createdAt:nowIso(),revokedAt:null};
+          memStore.devices.unshift(d);
+          await dbRun(env,"INSERT INTO devices(id,name,kind,capabilities,token_hash,last_seen_at,created_at,revoked_at) VALUES(?,?,?,?,?,?,?,NULL)",
+            [d.id,d.name,d.kind,JSON.stringify(d.capabilities),hash,null,d.createdAt]);
+          await logEvent(env,"device_paired",d.name+" "+d.kind);
+          return json(request,{ok:true,device:{id:d.id,name:d.name,kind:d.kind,capabilities:d.capabilities},deviceToken:token,
+            note:"shown once, only hash stored server-side; paste into Chrome extension popup or Android companion"},201); }
+        if (request.method==="POST" && seg[2] && seg[3]==="revoke") {
+          await dbRun(env,"UPDATE devices SET revoked_at=? WHERE id=?",[nowIso(),seg[2]]);
+          const m=memStore.devices.find(d=>d.id===seg[2]); if(m)m.revokedAt=nowIso();
+          return json(request,{ok:true,revoked:seg[2]}); }
+        if (request.method==="GET" && seg[2]==="snapshots") { const rows=await dbAll(env,"SELECT id,device_id,url,title,created_at FROM device_snapshots ORDER BY created_at DESC LIMIT 20");
+          return json(request,{ok:true,snapshots:rows||memStore.snapshots.map(x=>({id:x.id,device_id:x.deviceId,url:x.url,title:x.title,created_at:x.at}))}); }
+      }
+      if (seg[1]==="resources" && request.method==="GET") {
+        const reg=await listStorage(env).catch(()=>[]); const accounts=await listStorageAccounts(env).catch(()=>[]);
+        const ds=await listDevices(env); const cache=await cacheEntries(env);
+        return json(request, resourceReport({ workerRequests:[...usage.values()].reduce((n,u)=>n+u.requests,0),
+          providerCalls:[...usage.values()].reduce((n,u)=>n+u.requests,0),
+          tokensEst:[...usage.values()].reduce((n,u)=>n+u.tokensEst,0),
+          rateLimited:[...usage.values()].reduce((n,u)=>n+u.rateLimited,0),
+          d1StorageBytes:(reg||[]).reduce((n,e)=>n+(e.sizeBytes||0),0),
+          storageUsedBytes:(reg||[]).reduce((n,e)=>n+(e.sizeBytes||0),0),
+          verifiedAvailableBytes:(accounts||[]).filter(a=>a.authorized&&a.verifiedAvailableBytes).reduce((n,a)=>n+a.verifiedAvailableBytes,0),
+          devicesOnline:ds.filter(d=>d.online).length, devicesTotal:ds.length,
+          cacheEntries:cache.length, cacheHits })); }
+      if (seg[1]==="benchmarks" && request.method==="GET")
+        return json(request,{ok:true,benchmarks:BENCHMARKS,note:"mocked vs real labelled per item; never claim real pass without live evidence in TEST_RESULTS.md"});
+      if (seg[1]==="brain" && seg[2]==="plan" && request.method==="POST")
+        return json(request,{ok:true,...decomposeGoal(body.goal||"")});
       if (seg[1] === "learn") {
         if (seg[2] === "status" && request.method === "GET") {
           const all = await listLearnings(env);
@@ -2011,6 +2101,13 @@ export default {
         if (!hit) return json(request, { ok: false, error: "zero-cost guard blocked non-allowlisted model " + body.model }, 400);
         ranked = [ranked.find((m) => m.model === body.model), ...ranked.filter((m) => m.model !== body.model)];
       }
+      if (!body?.conversationId && !body?.tools && !body?.schema && !body?.model) {
+        const cc = cacheable(messages, body||{});
+        if (cc.ok && !containsSecret(chatText)) { const hit = cacheLookup(await cacheEntries(env), chatText);
+          if (hit) { cacheHits++; return json(request,{ok:true,cached:true,similarity:hit.similarity,provider:hit.entry.provider,
+            model:hit.entry.model,text:hit.entry.response,latencyMs:0,attempts:[{status:"cache-hit"}],
+            verification:verifyResponse(chatText,hit.entry.response),note:"semantic cache hit, zero provider quota spent"}); } }
+      }
       const simulate429 = new Set(Array.isArray(body?.simulate?.rateLimitProviders) ? body.simulate.rateLimitProviders : []);
       const attempts = [];
       const startedAll = Date.now();
@@ -2039,7 +2136,11 @@ export default {
           const enforced = enforceLearnings(out.text, learningsAll, "conversation");
           await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
           await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
+          const structured = validateStructured(enforced.text, body?.schema);
+          if (body?.schema && !structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
+          if (!body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
+            verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied},
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
