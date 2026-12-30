@@ -4,7 +4,7 @@ import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, ver
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
-// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY. Keys are never returned to clients or logged.
+// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, BLAZE_API_KEY. Keys are never returned to clients or logged.
 // Zero-cost guard: ONLY the verified-free models in CATALOG are callable. No paid fallback, ever.
 // Catalog checked 2026-12-30 against provider free-tier docs (see FREE_TIER_LIMITS.md).
 // Optional D1: bind env.DB (see schema.sql provider_usage) for durable usage; in-memory otherwise.
@@ -23,6 +23,7 @@ const PROVIDERS = {
   freemodel: { env: "FREEMODEL_API_KEY", kind: "openai", endpoint: "https://freemodel.in/v1/chat/completions", quotaReset: "30-day cycle (manual Claim)", quota: "Free plan 1,000,000 tokens/30 days, 30 RPM, 400K TPM, no card; Telegram verification required" },
   nabh: { env: "NABH_API_KEY", kind: "openai", endpoint: "https://api.nabh.cloud/v1/chat/completions", quotaReset: "monthly", quota: "Free plan 50 credits on signup + 50/month, 5 RPM, 500/day, no card; GPT-OSS 20B only" },
   meldport: { env: "MELDPORT_API_KEY", kind: "openai", endpoint: "https://api.meldport.com/v1/chat/completions", quotaReset: "00:00 UTC on 1st of month", quota: "Eligible accounts 3,000,000 free tokens/month shared across :free models; wallet fallback MUST stay off on account and key" },
+  blaze: { env: "BLAZE_API_KEY", kind: "openai", endpoint: "https://api.blazeapi.org/paid/v1/chat/completions", quotaReset: "daily", quota: "Free account 1,000,000 tokens/day on free/* models, 10 RPM, Google verification, no card; base URL is /paid/v1 even on Free per official docs" },
 };
 // How each provider proves a model is free (zero-cost guard evidence):
 export const FREE_EVIDENCE = {
@@ -38,6 +39,7 @@ export const FREE_EVIDENCE = {
   freemodel: "freemodel.in/docs/free-plan: 1M free tokens/30-day cycle, no card, only the six named free-plan models; premium models return upgrade_required on free accounts",
   nabh: "nabh.cloud/free-llm-api-india: Free Rs 0/mo, 50 credits signup + 50/month, no card, GPT-OSS 20B only on free plan; every other model blocked",
   meldport: "meldport.com/free-models: eligible accounts 3M free tokens/month shared across :free aliases, resets 00:00 UTC 1st; wallet fallback can bill if enabled on account+key, so NEXUS allows :free ids only and requires fallback off",
+  blaze: "blazeapi.org/docs+faq: base https://api.blazeapi.org/paid/v1 even on Free, 1M tokens/day free models 10 RPM no card Google verification; NEXUS allows free/* chat ids only, all paid ids blocked",
 };
 export const DISABLED_UNVERIFIED = [
   { provider:"mistral-api", reason:"no permanent free API tier (402 without credits)" },
@@ -100,7 +102,11 @@ export const CATALOG = [
   { provider: "nabh", model: "gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   // Meldport :free aliases only; discovery adds current eligible :free ids, paid ids blocked.
   { provider: "meldport", model: "mistral-medium-3.5:free", free: true, family: "Mistral", context: 262144, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 3 } },
+  { provider: "meldport", model: "gpt-5.6-luna:free", free: true, family: "GPT", context: 272000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
   { provider: "meldport", model: "gpt-6-luna:free", free: true, family: "GPT", context: 262144, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
+  // Blaze free/* seeds verified in live public catalog 2026-12-30; discovery adds current free/* chat ids.
+  { provider: "blaze", model: "free/qwen3.8-27b", free: true, family: "Qwen", context: 128000, scores: { reasoning: 5, coding: 4, vision: 0, tool: 4, speed: 3 } },
+  { provider: "blaze", model: "free/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
 ];
 
 const cleanKey = (k) => String(k || "").trim().replace(/^["']+|["']+$/g, "");
@@ -162,6 +168,12 @@ export function isVerifiedFree(provider, model, meta = {}) {
       if (meta.pricing) return Number(meta.pricing.prompt ?? 0) === 0 && Number(meta.pricing.completion ?? 0) === 0;
       return true;
     }
+    case "blaze": {
+      if (!id.startsWith("free/") || /image|nano-banana/.test(id)) return false; // paid ids + image models blocked
+      if (meta.tags && !String(meta.tags).split(/[, ]+/).includes("free")) return false;
+      if (meta.pricing) return Number(meta.pricing.prompt ?? 0) === 0 && Number(meta.pricing.completion ?? 0) === 0;
+      return true;
+    }
     default: return false;
   }
 }
@@ -214,6 +226,10 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://api.meldport.com/v1/models", { Authorization: "Bearer " + cleanKey(env.MELDPORT_API_KEY) });
     (d.data || []).forEach((m) => add("meldport", m.id, { context_length: m.context_length || m.context, pricing: m.pricing }));
   })().catch((e) => errors.meldport = e.message));
+  if (env.BLAZE_API_KEY) jobs.push((async () => {
+    const d = await fetchJson("https://api.blazeapi.org/paid/v1/models", { Authorization: "Bearer " + cleanKey(env.BLAZE_API_KEY) });
+    (d.data || []).forEach((m) => add("blaze", m.id, { context_length: m.context_window || m.context_length, pricing: m.pricing, tags: m.tags }));
+  })().catch((e) => errors.blaze = e.message));
   // Z.AI + Cloudflare: no public model-list for our scope; seed allowlist stands, marked as such.
   sources.zai = "seed-only ($0 Flash allowlist)"; sources.cloudflare = env.AI ? "seed (@cf catalog, env.AI bound)" : "seed (@cf catalog, env.AI NOT bound)";
   await Promise.all(jobs);
@@ -458,7 +474,8 @@ export const FREELLMAPI_REGISTRY = [
   ["nvidia-nim","integrated-optin","free prototyping only, NVIDIA_PROTOTYPING_OK=1 + key required"],
   ["freemodel","integrated","FREEMODEL_API_KEY secret, OpenAI-compatible https://freemodel.in/v1, six free-plan models only, 1M tokens/30d, live tested 2026-12-30"],
   ["nabh","integrated-tested-live","NABH_API_KEY secret, OpenAI-compatible https://api.nabh.cloud/v1, free plan GPT-OSS 20B only; live test 2026-12-30 NEXUS OK 1264ms"],
-  ["meldport","integrated-pending-secret","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
+  ["meldport","integrated-tested-live","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
+  ["blaze","integrated-pending-secret","BLAZE_API_KEY secret, OpenAI-compatible https://api.blazeapi.org/paid/v1 (official base even on Free), free/* chat models only, 1M tokens/day 10 RPM no card"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],
   ["modelscope","rejected","China account/verification, paid validation call noted upstream"],
@@ -466,7 +483,7 @@ export const FREELLMAPI_REGISTRY = [
   ["tavily/exa/brave/firecrawl/serpapi/linkup/parallel/keenable","rejected","search APIs, trial credits not recurring LLM free tier"],
   ["pinecone/roboflow/cloudinary-nyckel/moondream","rejected","not general LLM chat / paid"],
   ["gradium/rime/speechify/speechflow/freetts/voice-gateways","rejected","voice/TTS, not LLM chat"],
-  ["aclide/airforce/apinex/beatapi/blaze/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
+  ["aclide/airforce/apinex/beatapi/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
 ].map(([provider, status, reason]) => ({ provider, status, reason }));
 
 

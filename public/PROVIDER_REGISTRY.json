@@ -3,9 +3,9 @@
   "source": "https://github.com/tashfeenahmed/freellmapi",
   "total": 87,
   "counts": {
-    "eligible": 31,
-    "connected": 7,
-    "tested": 2,
+    "eligible": 30,
+    "connected": 8,
+    "tested": 3,
     "rejected": 39,
     "unverified": 10
   },
@@ -1386,23 +1386,23 @@
     {
       "n": 66,
       "id": "meldport",
-      "status": "eligible",
+      "status": "connected",
       "discovered": true,
       "eligible": true,
-      "connected": false,
-      "tested": false,
+      "connected": true,
+      "tested": true,
       "freeAvailability": "free tier verified",
       "india": "unverified",
       "quota": "3M free tok/mo shared :free",
       "quotaShared": "unknown",
       "freeModels": "rotating :free Luna/Mistral listed",
-      "reason": "Adapter integrated api.meldport.com/v1 :free only 3M tok/mo shared, wallet fallback must stay off; secret/live test pending",
+      "reason": "Live 2026-12-30 gpt-5.6-luna:free NEXUS OK 6494ms; mistral-medium-3.5:free timed out 30s fallback ok; wallet fallback must stay off",
       "official": "https://meldport.com/free-models",
       "envKey": "MELDPORT_API_KEY",
       "checked": "2026-12-30",
       "account": "verified email",
       "verification": "verified-official",
-      "integration": "integrated-pending-secret"
+      "integration": "integrated-tested-live"
     },
     {
       "n": 67,
