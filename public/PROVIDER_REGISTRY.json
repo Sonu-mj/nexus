@@ -3,8 +3,8 @@
   "source": "https://github.com/tashfeenahmed/freellmapi",
   "total": 87,
   "counts": {
-    "eligible": 33,
-    "connected": 5,
+    "eligible": 32,
+    "connected": 6,
     "tested": 0,
     "rejected": 39,
     "unverified": 10
@@ -1155,23 +1155,23 @@
     {
       "n": 55,
       "id": "freemodel",
-      "status": "eligible",
+      "status": "connected",
       "discovered": true,
       "eligible": true,
-      "connected": false,
+      "connected": true,
       "tested": false,
       "freeAvailability": "free tier verified",
       "india": "yes India UPI explicit",
       "quota": "1M tok/30d, 30/min",
       "quotaShared": "unknown",
       "freeModels": "GPT/Grok/Claude/GLM/DeepSeek listed",
-      "reason": "eligible India explicit, pending account",
+      "reason": "adapter integrated (OpenAI-compatible https://freemodel.in/v1, discovery /v1/models, six free-plan models allowlisted); secret configured, live inference test pending",
       "official": "https://freemodel.in/docs/free-plan",
-      "envKey": "",
+      "envKey": "FREEMODEL_API_KEY",
       "checked": "2026-12-30",
       "account": "account+Telegram verify no card",
       "verification": "verified-official",
-      "integration": "pending-account"
+      "integration": "connected-pending-test"
     },
     {
       "n": 56,

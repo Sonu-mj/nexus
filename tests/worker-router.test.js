@@ -1,7 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert';
 import worker, { CATALOG, classifyTask, rankModels, assertFree } from '../worker-single.js';
 
-const env = { GEMINI_API_KEY:'g', GROQ_API_KEY:'q', OPENROUTER_API_KEY:'o', COHERE_API_KEY:'c', ZAI_API_KEY:'z' };
+const env = { GEMINI_API_KEY:'g', GROQ_API_KEY:'q', OPENROUTER_API_KEY:'o', COHERE_API_KEY:'c', ZAI_API_KEY:'z' , FREEMODEL_API_KEY:'fm-test' };
 const req = (path, body) => new Request('https://nexus-api.crazzyjadu.workers.dev'+path, body
   ? { method:'POST', headers:{'content-type':'application/json', Origin:'https://sonu-mj.github.io'}, body: JSON.stringify(body) }
   : { headers:{ Origin:'https://sonu-mj.github.io' } });
@@ -26,7 +26,7 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 9);
+  assert.equal(h.providers.length, 10);
   assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
@@ -102,6 +102,8 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('cloudflare','@cf/openai/gpt-oss-20b'), true);
   assert.equal(isVerifiedFree('cloudflare','@cf/baai/bge-large-en-v1.5'), false);
   assert.equal(isVerifiedFree('mistral','mistral-large'), false);
+  assert.equal(isVerifiedFree('freemodel','deepseek-v4.1-flash-1017'), true);
+  assert.equal(isVerifiedFree('freemodel','claude-sonnet-5'), false); // premium, upgrade_required on free plan
 });
 test('capability detection', () => {
   const c = detectCapabilities('cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct');
@@ -115,6 +117,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const body = u.includes('openrouter') ? {data:[{id:'new/model-x:free',context_length:999000,architecture:{input_modalities:['text','image']}},{id:'openai/gpt-5',pricing:{prompt:'1',completion:'2'}}]}
       : u.includes('groq') ? {data:[{id:'openai/gpt-oss-120b',active:true,context_window:131072},{id:'llama-3.3-70b-versatile',active:true},{id:'whisper-large-v3',active:true}]}
       : u.includes('generativelanguage') ? {models:[{name:'models/gemini-3.6-flash',supportedGenerationMethods:['generateContent'],inputTokenLimit:1000000},{name:'models/gemini-3.6-pro',supportedGenerationMethods:['generateContent']}]}
+      : u.includes('freemodel.in') ? {data:[{id:'glm-5.3-flash',context_length:1000000},{id:'claude-sonnet-5'}]}
       : {models:[{name:'command-new-2026',context_length:128000}]};
     return { ok:true, status:200, headers:{get:()=>null}, json: async()=>body };
   };
@@ -127,11 +130,12 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     assert.ok(ids.includes('gemini:gemini-3.6-flash') && !ids.some(i=>i.includes('gemini-3.6-pro')));
     assert.ok(!ids.some(i=>i.includes('whisper'))); assert.ok(!ids.some(i=>i.includes('llama-3.3-70b-versatile')));
     assert.ok(ids.includes('cohere:command-new-2026'));
+    assert.ok(ids.includes('freemodel:glm-5.3-flash')); assert.ok(!ids.includes('freemodel:claude-sonnet-5')); assert.ok(calls.some(u=>u.includes('freemodel.in/v1/models')));
     const before=calls.length; await refreshRegistry(env2); assert.equal(calls.length,before,'cached');
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,9);
+    assert.equal(h.providers.length,10);
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);
