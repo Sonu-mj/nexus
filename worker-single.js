@@ -2,6 +2,7 @@ import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustme
 import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport } from "./src/storage.js";
 import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, previewOf, organizePlan, fileAnalytics, isSecretName, slugify } from "./src/files.js";
 import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64 } from "./src/limitations.js";
+import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -321,12 +322,14 @@ function corsHeaders(request) {
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request",
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Expose-Headers": "Retry-After",
     "Vary": "Origin",
   };
 }
-function json(request, body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...corsHeaders(request) } });
+function json(request, body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...corsHeaders(request), ...extraHeaders } });
 }
 
 async function recordD1(env, u) {
@@ -511,7 +514,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map() };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -548,6 +551,8 @@ async function ensureSchema(env) {
     "CREATE INDEX IF NOT EXISTS idx_file_hash ON file_index(content_hash,status)",
     "CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,file_id TEXT,version INTEGER,content_hash TEXT,size_bytes INTEGER,content_text TEXT,note TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS backup_records(id TEXT PRIMARY KEY,drive_file_id TEXT,checksum TEXT,size_bytes INTEGER,tables TEXT,status TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS admin_sessions(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,label TEXT,created_at TEXT,expires_at TEXT,last_seen_at TEXT,revoked_at TEXT,ua_hash TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_admin_sessions_hash ON admin_sessions(token_hash)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -569,6 +574,60 @@ async function logEvent(env, event, detail) {
 }
 function persistence(env) { return env.DB ? "d1" : "memory (bind D1 env.DB for durable persistence)"; }
 function adminOk(request, env) { return adminAuth(request, env).ok; } // fail-closed
+// ---- Secure login sessions: admin token exchanged once for revocable session.
+// Only SHA-256 hashes stored. Bearer session, HttpOnly cookie, or direct
+// admin token (scripts/automation) authorize. Cookie-only mutations need
+// X-Nexus-Request header (CSRF guard).
+async function findSession(env, token) {
+  if (!isSessionToken(token)) return null;
+  const hash = await sessionHash(token);
+  const rows = await dbAll(env, "SELECT * FROM admin_sessions WHERE token_hash=?", [hash]);
+  if (rows) return rows[0] || null;
+  return memStore.sessions.get(hash) || null;
+}
+async function authorize(request, env) {
+  if (!adminConfigured(env)) return checkAdminToken(env, "");
+  const bearer = bearerOf(request);
+  const cookie = cookieOf(request);
+  const token = bearer || cookie;
+  if (token && isSessionToken(token)) {
+    const sess = await findSession(env, token);
+    if (!sess || sess.revoked_at || Date.parse(sess.expires_at) <= Date.now())
+      return { ok: false, status: 401, error: "session invalid, expired or revoked; login again" };
+    if (!bearer && request.method !== "GET" && request.headers.get("X-Nexus-Request") !== "1")
+      return { ok: false, status: 403, error: "cookie-authenticated mutations require X-Nexus-Request: 1 header" };
+    if (!sess.last_seen_at || Date.now() - Date.parse(sess.last_seen_at) > 3600_000) { // throttle D1 writes
+      sess.last_seen_at = nowIso();
+      await dbRun(env, "UPDATE admin_sessions SET last_seen_at=? WHERE id=?", [sess.last_seen_at, sess.id]);
+    }
+    return { ok: true, via: bearer ? "session" : "session-cookie", session: sess };
+  }
+  return checkAdminToken(env, bearer);
+}
+async function createSession(env, request, body) {
+  const ttlDays = clampTtlDays(body?.ttlDays);
+  const token = newSessionToken();
+  const row = { id: uid("sess"), token_hash: await sessionHash(token),
+    label: String(body?.label || "dashboard").slice(0, 60), created_at: nowIso(),
+    expires_at: new Date(Date.now() + ttlDays * 86400_000).toISOString(),
+    last_seen_at: nowIso(), revoked_at: null,
+    ua_hash: (await sessionHash(request.headers.get("User-Agent") || "")).slice(0, 16) };
+  const saved = await dbRun(env, "INSERT INTO admin_sessions(id,token_hash,label,created_at,expires_at,last_seen_at,revoked_at,ua_hash) VALUES(?,?,?,?,?,?,NULL,?)",
+    [row.id, row.token_hash, row.label, row.created_at, row.expires_at, row.last_seen_at, row.ua_hash]);
+  if (!saved) memStore.sessions.set(row.token_hash, row);
+  await dbRun(env, "DELETE FROM admin_sessions WHERE expires_at<?", [nowIso()]); // opportunistic cleanup
+  return { token, row, ttlDays, persistence: saved ? "d1" : "memory (sessions lost on isolate restart; bind D1)" };
+}
+async function revokeSession(env, id) {
+  const at = nowIso();
+  const done = await dbRun(env, "UPDATE admin_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL", [at, id]);
+  for (const sess of memStore.sessions.values()) if (sess.id === id && !sess.revoked_at) sess.revoked_at = at;
+  return done;
+}
+async function listSessions(env) {
+  const rows = await dbAll(env, "SELECT * FROM admin_sessions ORDER BY created_at DESC LIMIT 50");
+  return rows || [...memStore.sessions.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
 
 // ---- Continuous Improvement Engine (experience, benchmarks, proposals) ----
 // Deterministic + approval-gated. Recording outcomes spends no quota; cron
@@ -1118,7 +1177,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: String(env.NEXUS_ADMIN_TOKEN||"").length>=16, drive: driveConfig(env), backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: driveConfig(env), backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -1136,10 +1195,49 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       await ensureSchema(env);
       const mutating = request.method !== "GET";
-      const auth = adminAuth(request, env); // fail-closed: private APIs need admin token
-      if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       let body = {}; if (mutating) { try { body = await request.json(); } catch { body = {}; } }
       const seg = url.pathname.split("/").filter(Boolean); // api, resource, id?, action?
+      if (seg[1] === "auth" && seg[2] === "login" && request.method === "POST") {
+        const ipKey = (await sessionHash(request.headers.get("CF-Connecting-IP") || "unknown")).slice(0, 16);
+        const rate = loginRateCheck(ipKey);
+        if (!rate.ok) return json(request, { ok:false, error:rate.error }, 429, { "Retry-After": String(rate.retryAfterSec) });
+        const chk = checkAdminToken(env, String(body.adminToken || ""));
+        if (!chk.ok) { if (chk.status === 401) loginRateFail(ipKey); return json(request, { ok:false, error:chk.error }, chk.status); }
+        loginRateClear(ipKey);
+        const { token, row, ttlDays, persistence: sessPersistence } = await createSession(env, request, body);
+        await logEvent(env, "admin_login", row.id + " " + row.label); // id only, never token
+        return json(request, { ok:true, sessionToken: token, session: publicSession(row, row.id),
+          expiresAt: row.expires_at, persistence: sessPersistence,
+          note: "store session token only; admin token is not stored by the dashboard" },
+          200, { "Set-Cookie": sessionCookie(token, ttlDays) });
+      }
+      const auth = await authorize(request, env); // fail-closed: session or admin token
+      if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
+      if (seg[1] === "auth") {
+        const curId = auth.session?.id || null;
+        if (seg[2] === "session" && request.method === "GET")
+          return json(request, { ok:true, via:auth.via, session: auth.session ? publicSession(auth.session, curId) : null });
+        if (seg[2] === "logout" && request.method === "POST") {
+          if (auth.session) { await revokeSession(env, auth.session.id); await logEvent(env, "admin_logout", auth.session.id); }
+          return json(request, { ok:true, loggedOut:true, via:auth.via,
+            note: auth.session ? "session revoked" : "admin-token auth has no session to revoke" },
+            200, { "Set-Cookie": clearSessionCookie() });
+        }
+        if (seg[2] === "sessions" && request.method === "GET" && !seg[3])
+          return json(request, { ok:true, sessions:(await listSessions(env)).map(x => publicSession(x, curId)), persistence:persistence(env) });
+        if (seg[2] === "sessions" && seg[3] === "revoke-all" && request.method === "POST") {
+          let n = 0; for (const x of await listSessions(env)) {
+            if (!x.revoked_at && !(body.keepCurrent && x.id === curId)) { await revokeSession(env, x.id); n++; } }
+          await logEvent(env, "admin_sessions_revoked", String(n));
+          return json(request, { ok:true, revoked:n, keptCurrent: Boolean(body.keepCurrent && curId) });
+        }
+        if (seg[2] === "sessions" && seg[3] && seg[4] === "revoke" && request.method === "POST") {
+          await revokeSession(env, seg[3]); await logEvent(env, "admin_session_revoked", seg[3]);
+          return json(request, { ok:true, revoked:seg[3] });
+        }
+        return json(request, { ok:false, error:"unknown auth route",
+          routes:["POST /api/auth/login","GET /api/auth/session","POST /api/auth/logout","GET /api/auth/sessions","POST /api/auth/sessions/:id/revoke","POST /api/auth/sessions/revoke-all"] }, 404);
+      }
       if (seg[1] === "tools" && request.method === "GET")
         return json(request, { ok:true, tools: TOOLS, browserConfigured: Boolean(env.BROWSER_ENGINE_URL), persistence: persistence(env) });
       if (seg[1] === "stop" && request.method === "POST") { memStore.stopped = true; await logEvent(env,"emergency_stop","dashboard"); return json(request,{ok:true,stopped:true}); }
@@ -1709,7 +1807,8 @@ export default {
     }
 
     if (url.pathname === "/chat" && request.method === "POST") {
-      const auth = adminAuth(request, env);
+      await ensureSchema(env);
+      const auth = await authorize(request, env);
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       let body;
       try { body = await request.json(); } catch { return json(request, { ok: false, error: "invalid JSON" }, 400); }

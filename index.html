@@ -54,15 +54,24 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
-<label><small>Admin token required, fail-closed (stored only in this browser; same value as NEXUS_ADMIN_TOKEN Worker secret)</small></label><input id="token" type="password">
-<button onclick="saveSettings()">Save Settings</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets / server .env only.</small></p></section>
+<label><small>Admin token (exchanged once for a revocable 30-day session; the admin token itself is never stored in this browser)</small></label><input id="token" type="password" autocomplete="current-password">
+<button onclick="loginUI()">Login</button><button class="ghost" onclick="logoutUI()">Logout</button>
+<button class="ghost" onclick="sessionsUI()">My Sessions</button><button class="ghost" onclick="revokeAllUI()">Revoke Other Sessions</button>
+<p><small id="authstate">Not logged in. Private APIs fail closed.</small></p>
+<button onclick="saveSettings()">Save API URL</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets only.</small></p></section>
 </main><script>
 const $=id=>document.getElementById(id);
 let local={tasks:JSON.parse(localStorage.getItem('nexus_tasks')||'[]'),memory:JSON.parse(localStorage.getItem('nexus_memory')||'[]')};
 const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){return localStorage.getItem('nexus_api')||DEFAULT_API}
-function headers(){const t=localStorage.getItem('nexus_token');return{'content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})}}
-async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,headers:headers()});if(!r.ok)throw new Error(await r.text());return r.json()}
-function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());localStorage.setItem('nexus_token',$('token').value);loadAll()}
+function headers(){const t=localStorage.getItem('nexus_session');return{'content-type':'application/json','x-nexus-request':'1',...(t?{authorization:'Bearer '+t}:{})}}
+async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,credentials:'include',headers:{...headers(),...(opt.headers||{})}});if(r.status===401){localStorage.removeItem('nexus_session');authState()}if(!r.ok)throw new Error(await r.text());return r.json()}
+function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());loadAll()}
+function authState(msg){const el=$('authstate');if(el)el.textContent=msg||(localStorage.getItem('nexus_session')?'Logged in (revocable session stored in this browser).':'Not logged in. Private APIs fail closed.')}
+async function loginUI(){try{localStorage.setItem('nexus_api',$('api').value.trim());const r=await fetch(apiBase()+'/api/auth/login',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({adminToken:$('token').value,label:'dashboard'})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);localStorage.setItem('nexus_session',j.sessionToken);localStorage.removeItem('nexus_token');$('token').value='';authState('Logged in. Session expires '+new Date(j.expiresAt).toLocaleString()+'.');loadAll()}catch(e){authState('Login failed: '+e.message)}}
+async function logoutUI(){try{await api('/api/auth/logout',{method:'POST',body:'{}'})}catch(e){}localStorage.removeItem('nexus_session');authState('Logged out. Session revoked.')}
+async function sessionsUI(){try{const j=await api('/api/auth/sessions');authState(j.sessions.map(x=>x.id+' '+(x.label||'')+' '+(x.active?'active':'inactive')+(x.current?' (this browser)':'')+' expires '+new Date(x.expiresAt).toLocaleDateString()).join(' | ')||'No sessions.')}catch(e){authState('Sessions failed: '+e.message)}}
+async function revokeAllUI(){try{const j=await api('/api/auth/sessions/revoke-all',{method:'POST',body:JSON.stringify({keepCurrent:true})});authState('Revoked '+j.revoked+' other session(s).')}catch(e){authState('Revoke failed: '+e.message)}}
+localStorage.removeItem('nexus_token');authState();
 async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Agent running: plan, execute, observe, verify...';
  try{const body={goal,maxSteps:8};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
   const r=await api('/api/tasks',{method:'POST',body:JSON.stringify(body)});const t=r.task||r;

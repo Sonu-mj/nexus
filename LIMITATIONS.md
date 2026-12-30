@@ -7,8 +7,22 @@ Monthly cost Rs 0. Nothing marked complete without a test below.
 - Now: `/api/*` (all methods) and `/chat` require Bearer admin token.
   Unset/weak (<16 chars) token => 503 setup error. Wrong token => 401.
   `/health` and `/models` stay public status only, no keys, no private data.
-  Constant-time compare. Dashboard Settings token field sends the header.
-- User action: set `NEXUS_ADMIN_TOKEN` Worker secret, paste same value in
+  Constant-time compare.
+- Secure login sessions (2026-12-30): `POST /api/auth/login` exchanges the
+  admin token ONCE for a 256-bit revocable session token (default 30d,
+  max 90d). Only its SHA-256 hash is stored (D1 `admin_sessions`, memory
+  fallback reported honestly). Dashboard stores only the session token,
+  never the admin token; old stored admin token is wiped on load.
+  HttpOnly Secure SameSite=None cookie also set; cookie-only mutations
+  require `X-Nexus-Request: 1` (CSRF guard). `GET /api/auth/session`,
+  `POST /api/auth/logout` (revokes), `GET /api/auth/sessions` (hashes
+  never exposed), `POST /api/auth/sessions/:id/revoke`,
+  `POST /api/auth/sessions/revoke-all` (keepCurrent). Login rate limit:
+  5 failures/15min per hashed IP => 429. Direct admin Bearer still works
+  for scripts. Tokens never in chat, frontend code, URLs or logs
+  (login/logout log session id only).
+- User action: generate a cryptographically secure token, set it as
+  `NEXUS_ADMIN_TOKEN` Worker secret (browser paste), then login once in
   dashboard Settings. Until then private APIs intentionally refuse.
 
 ## 2. Provider reliability

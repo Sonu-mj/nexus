@@ -110,3 +110,13 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   GET /api/quota/status 503 (fail-closed until NEXUS_ADMIN_TOKEN set).
   Full local suite 86/86 pass. CI workflow push rejected: OAuth token
   lacks workflow scope; ci.yml kept local at .github/workflows/ci.yml.
+
+## Secure login sessions 2026-12-30 (local fake-D1 + suite)
+- tests/sessions.test.js 3/3: token shape/ttl clamp/hash hidden; login
+  exchange stores SHA-256 hash only (raw session + admin token absent from
+  DB rows), HttpOnly cookie, session + cookie auth, CSRF 403 without
+  header, list hides hashes, logout revokes (401 after), direct admin
+  Bearer still ok; revoke-all keepCurrent, expired session 401, login
+  rate limit 429 after 5 failures. Full suite 89/89 pass.
+- Live authenticated chat pending NEXUS_ADMIN_TOKEN secret (browser paste,
+  never chat). Until set, login/private APIs return 503 fail-closed.
