@@ -81,3 +81,6 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   duplicate 409 + credential 400 + content not stored, approval-gated
   soft delete with direct-delete refusal, status/audit/seed/demo).
 - Full suite: 64/64 pass. No model quota spent (deterministic policy).
+
+## File Organization tests (2026-12-30)
+- tests/files.test.js 3/3: classification/naming/secrets, search/tree/version/archive/overview/analytics, worker projects/organize/search/preview/version/transfer+delete approval/demo/status. Full suite 71/71 pass.

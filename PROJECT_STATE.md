@@ -65,3 +65,6 @@ with warnings (backup gap, quota, duplicates, stale, Drive not connected),
 approval-gated soft delete only. Dashboard panel. Google Drive NOT yet
 connected: needs user OAuth consent per account, tokens to Worker secrets.
 See STORAGE_INTELLIGENCE.md. Tests 64/64.
+
+## File Organization (2026-12-30)
+- Project-first workspaces + shared/resources, classification, naming convention, central D1 file_index, unified virtual FS (authorized only), semantic keyword search, meaningful versions, archive suggestions, approval-gated delete/transfer, project overviews, dashboard tree/search/preview/analytics. Tests 71/71.

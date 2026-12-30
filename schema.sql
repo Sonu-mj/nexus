@@ -47,3 +47,10 @@ CREATE TABLE IF NOT EXISTS storage_registry(id TEXT PRIMARY KEY,name TEXT,size_b
 CREATE INDEX IF NOT EXISTS idx_storage_hash ON storage_registry(content_hash,status);
 CREATE INDEX IF NOT EXISTS idx_storage_loc ON storage_registry(location,status);
 CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT,verified_available_bytes INTEGER,verified_at TEXT);
+
+-- Intelligent File Organization: central index + project continuity + versions
+CREATE TABLE IF NOT EXISTS file_projects(id TEXT PRIMARY KEY,name TEXT,objective TEXT,progress TEXT,next_steps TEXT,status TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS file_index(id TEXT PRIMARY KEY,name TEXT,logical_path TEXT,location TEXT,account_id TEXT,project TEXT,category TEXT,purpose TEXT,type TEXT,size_bytes INTEGER,content_hash TEXT,tags TEXT,version INTEGER,retention TEXT,storage_class TEXT,importance TEXT,task_id TEXT,status TEXT,content_text TEXT,created_at TEXT,updated_at TEXT,last_accessed_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_file_project ON file_index(project,category,status);
+CREATE INDEX IF NOT EXISTS idx_file_hash ON file_index(content_hash,status);
+CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,file_id TEXT,version INTEGER,content_hash TEXT,size_bytes INTEGER,content_text TEXT,note TEXT,created_at TEXT);

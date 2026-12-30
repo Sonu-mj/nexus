@@ -45,6 +45,12 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="storageAction('policy')">Check Policy</button><button class="ghost" onclick="storageAction('register')">Register Artifact</button>
 <button class="ghost" onclick="storageAction('seed')">Seed Audit Registry</button><button class="ghost" onclick="storageAction('demo')">Run Demo</button><button class="ghost" onclick="storageAction('policy-report')">30% Policy Report</button><button class="ghost" onclick="storageAction('optimize')">Optimize Plan</button>
 <pre id="storageout">Storage-first: normal use at or below 30% of VERIFIED capacity, 70% reserved. Over 30% needs justification, over 50% your approval. Classes: Permanent, Active, Temporary, Archive, Backup. Metadata only, never credentials. Nothing deleted without consent; only clearly temporary files expire under an approved rule.</pre></section>
+<section class="card"><h2>File Organization</h2><div id="files">-</div>
+<input id="fileq" placeholder="Search files: name, content, project, type"><button onclick="searchFilesUI()">Search</button>
+<input id="filename" placeholder="New file name, e.g. revenue-report.md"><input id="fileproj" placeholder="Project">
+<textarea id="filecontent" placeholder="File content (small text stored in D1 index; secrets refused)"></textarea>
+<button onclick="organizeUI()">Organize File</button><button class="ghost" onclick="filesDemo()">Run Demo</button><button class="ghost" onclick="loadFiles()">Refresh Tree</button>
+<pre id="filesout">Project-first workspaces + shared/resources. Naming project__purpose_YYYY-MM-DD_vN. Unified virtual filesystem over authorized locations only; personal Drive files never exposed. Delete/transfer need approval.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
@@ -159,5 +165,17 @@ async function storageAction(act){$('storageout').textContent='Running '+act+'..
   else r=await api('/api/storage/'+act,{method:'POST',body:'{}'});
   $('storageout').textContent=JSON.stringify(r,null,2).slice(0,4000);
  }catch(e){$('storageout').textContent=act+' result: '+e.message} loadStorage();}
-$('regfilter').onchange=loadRegistry;loadStorage();loadLearn();loadImprove();loadDev();$('api').value=apiBase();loadAll();loadRegistry();
+$('regfilter').onchange=loadRegistry;
+function treeText(n,d=0){let out=' '.repeat(d*2)+(n.type==='folder'?'[dir] ':'')+n.name+(n.type==='folder'?' ('+n.files+' files, '+n.sizeBytes+' B)':' v'+(n.version||1)+' '+n.sizeBytes+' B @'+n.location)+'\n';for(const c of (n.children||[]))out+=treeText(c,d+1);return out}
+async function loadFiles(){try{const d=await api('/api/files/status');const t=await api('/api/files/tree');const r=await api('/api/files/recent');
+ $('files').innerHTML='<b>'+d.analytics.files+' files, '+d.analytics.totalBytes+' B</b> '+(d.analytics.utilizationPct!=null?d.analytics.utilizationPct+'% of verified capacity':'capacity unverified (Drive pending)')+'<br>'+d.projects.map(p=>'<b>'+p.name+'</b> '+p.status+': '+p.objective+' | next: '+p.nextSteps+' | '+p.files+' files').join('<br>')+'<br><small>Recent: '+r.recent.slice(0,5).map(f=>f.name).join(', ')+'</small>';
+ $('filesout').textContent=treeText(t.tree)+'\nAnalytics: '+JSON.stringify(d.analytics.byCategory)+'\n'+d.rules;
+ }catch(e){$('filesout').textContent='Files: '+e.message}}
+async function searchFilesUI(){try{const d=await api('/api/files/search?q='+encodeURIComponent($('fileq').value));
+ $('filesout').textContent=d.results.map(f=>f.logicalPath+' v'+f.version+' score '+f.score+' @'+f.location+(f.preview?'\n  '+f.preview:'')).join('\n')||'No matches';}catch(e){$('filesout').textContent=e.message}}
+async function organizeUI(){try{const d=await api('/api/files/organize',{method:'POST',body:JSON.stringify({name:$('filename').value,project:$('fileproj').value||'inbox',content:$('filecontent').value})});
+ $('filesout').textContent=JSON.stringify(d,null,1);loadFiles();}catch(e){$('filesout').textContent=e.message}}
+async function filesDemo(){try{const d=await api('/api/files/demo',{method:'POST',body:'{}'});
+ $('filesout').textContent='Created '+d.created+':\n'+d.paths.join('\n')+'\nDuplicate blocked: '+d.duplicateBlocked+'\nArchive suggestions: '+JSON.stringify(d.archive);loadFiles();}catch(e){$('filesout').textContent=e.message}}
+loadStorage();loadFiles();loadLearn();loadImprove();loadDev();$('api').value=apiBase();loadAll();loadRegistry();
 </script></body></html>

@@ -1,5 +1,6 @@
 import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
 import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport } from "./src/storage.js";
+import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, previewOf, organizePlan, fileAnalytics, isSecretName, slugify } from "./src/files.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -447,7 +448,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -478,6 +479,11 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT,verified_available_bytes INTEGER,verified_at TEXT)",
     "ALTER TABLE storage_registry ADD COLUMN storage_class TEXT","ALTER TABLE storage_registry ADD COLUMN account_id TEXT","ALTER TABLE storage_registry ADD COLUMN compressed_bytes INTEGER",
     "ALTER TABLE storage_accounts ADD COLUMN verified_available_bytes INTEGER","ALTER TABLE storage_accounts ADD COLUMN verified_at TEXT",
+    "CREATE TABLE IF NOT EXISTS file_projects(id TEXT PRIMARY KEY,name TEXT,objective TEXT,progress TEXT,next_steps TEXT,status TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS file_index(id TEXT PRIMARY KEY,name TEXT,logical_path TEXT,location TEXT,account_id TEXT,project TEXT,category TEXT,purpose TEXT,type TEXT,size_bytes INTEGER,content_hash TEXT,tags TEXT,version INTEGER,retention TEXT,storage_class TEXT,importance TEXT,task_id TEXT,status TEXT,content_text TEXT,created_at TEXT,updated_at TEXT,last_accessed_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_file_project ON file_index(project,category,status)",
+    "CREATE INDEX IF NOT EXISTS idx_file_hash ON file_index(content_hash,status)",
+    "CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,file_id TEXT,version INTEGER,content_hash TEXT,size_bytes INTEGER,content_text TEXT,note TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -662,6 +668,45 @@ async function registerArtifact(env,body){
     return {duplicate:true,decision,duplicates:dup,note:"exact hash duplicate: reuse existing copy, second copy not registered (allowDuplicate:true to override)"};
   const saved=await saveStorage(env,n.entry);
   return {saved,decision,duplicates:dup,admission};
+}
+
+// ---- Intelligent File Organization + Lifecycle ----
+// Central D1 index + unified virtual FS over AUTHORIZED locations only
+// (GitHub source, D1 records/small text, Drive after OAuth). Existing
+// personal Drive files are never listed/exposed. Delete/transfer approval-gated.
+const fileRow=(r)=>({id:r.id,name:r.name,logicalPath:r.logical_path,location:r.location,accountId:r.account_id,project:r.project,category:r.category,purpose:r.purpose,type:r.type,sizeBytes:r.size_bytes,contentHash:r.content_hash,tags:JSON.parse(r.tags||"[]"),version:r.version,retention:r.retention,storageClass:r.storage_class,importance:r.importance,taskId:r.task_id,status:r.status,contentText:r.content_text,createdAt:r.created_at,updatedAt:r.updated_at,lastAccessedAt:r.last_accessed_at});
+async function listFiles(env){ const rows=await dbAll(env,"SELECT * FROM file_index ORDER BY updated_at DESC LIMIT 2000"); return rows?rows.map(fileRow):memStore.fileIndex; }
+async function saveFile(env,e){ e.updatedAt=nowIso(); e.createdAt=e.createdAt||e.updatedAt; e.lastAccessedAt=e.lastAccessedAt||e.createdAt;
+  const i=memStore.fileIndex.findIndex(x=>x.id===e.id); if(i>=0)memStore.fileIndex[i]=e; else memStore.fileIndex.unshift(e);
+  await dbRun(env,"INSERT INTO file_index(id,name,logical_path,location,account_id,project,category,purpose,type,size_bytes,content_hash,tags,version,retention,storage_class,importance,task_id,status,content_text,created_at,updated_at,last_accessed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,logical_path=excluded.logical_path,location=excluded.location,account_id=excluded.account_id,project=excluded.project,category=excluded.category,purpose=excluded.purpose,type=excluded.type,size_bytes=excluded.size_bytes,content_hash=excluded.content_hash,tags=excluded.tags,version=excluded.version,retention=excluded.retention,storage_class=excluded.storage_class,importance=excluded.importance,task_id=excluded.task_id,status=excluded.status,content_text=excluded.content_text,updated_at=excluded.updated_at,last_accessed_at=excluded.last_accessed_at",
+  [e.id,e.name,e.logicalPath,e.location,e.accountId||null,e.project,e.category,e.purpose,e.type,e.sizeBytes,e.contentHash,JSON.stringify(e.tags||[]),e.version,e.retention,e.storageClass,e.importance,e.taskId||null,e.status,e.contentText||null,e.createdAt,e.updatedAt,e.lastAccessedAt]); return e; }
+async function listFileProjects(env){ const rows=await dbAll(env,"SELECT * FROM file_projects ORDER BY updated_at DESC");
+  return rows?rows.map(r=>({id:r.id,name:r.name,objective:r.objective,progress:r.progress,nextSteps:r.next_steps,status:r.status,createdAt:r.created_at,updatedAt:r.updated_at})):memStore.fileProjects; }
+async function saveFileProject(env,pr){ pr.id=pr.id||"proj_"+slugify(pr.name); pr.updatedAt=nowIso(); pr.createdAt=pr.createdAt||pr.updatedAt;
+  const i=memStore.fileProjects.findIndex(x=>x.id===pr.id); if(i>=0)memStore.fileProjects[i]=pr; else memStore.fileProjects.unshift(pr);
+  await dbRun(env,"INSERT INTO file_projects(id,name,objective,progress,next_steps,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,objective=excluded.objective,progress=excluded.progress,next_steps=excluded.next_steps,status=excluded.status,updated_at=excluded.updated_at",
+  [pr.id,pr.name,pr.objective||"",pr.progress||"",pr.nextSteps||"",pr.status||"active",pr.createdAt,pr.updatedAt]); return pr; }
+async function organizeFile(env,body){
+  if(isSecretName(body.name,body.type)||containsSecret(String(body.content||""))) return {error:"credentials/secrets/OTPs are never filed; use Worker secrets / Secure Vault",status:403};
+  const cls=classifyArtifact(body); const project=body.shared?"shared":(body.project||"inbox");
+  const name=body.keepName?String(body.name):suggestName({name:body.name,project:body.shared?"":project,purpose:body.purpose,version:1});
+  const content=body.content!=null?String(body.content):null;
+  const hash=content!=null?await sha256Hex(content):(body.contentHash||null);
+  const existing=await listFiles(env);
+  const dup=hash?existing.find(e=>e.contentHash===hash&&e.status!=="deleted"):null;
+  if(dup&&!body.allowDuplicate) return {duplicate:true,entry:dup,note:"exact hash duplicate: reuse existing, no second copy"};
+  const reg=await registerArtifact(env,{name,type:body.type||cls.category,project,importance:cls.importance,content,sizeBytes:body.sizeBytes,allowDuplicate:true,justification:body.justification,storageApproved:body.storageApproved});
+  if(reg.error) return {error:reg.error,status:409,admission:reg.admission};
+  if(!(await listFileProjects(env)).some(p=>slugify(p.name)===slugify(project)))
+    await saveFileProject(env,{name:project,objective:body.objective||"auto-created workspace; set objective via POST /api/files/projects",status:"active"});
+  const texty=content!=null&&content.length<=100000&&!["image","archive","backup"].includes(cls.category);
+  const e=await saveFile(env,{id:uid("file"),name,logicalPath:logicalPath({project,category:cls.category,name,shared:body.shared}),
+    location:reg.decision?.location||"d1",accountId:body.accountId||null,project,category:cls.category,purpose:cls.purpose,
+    type:body.type||cls.category,sizeBytes:body.sizeBytes??(content!=null?new TextEncoder().encode(content).length:0),
+    contentHash:hash,tags:[...new Set([...(cls.tags||[]),...(body.tags||[])])],version:1,retention:cls.retention,
+    storageClass:cls.storageClass,importance:cls.importance,taskId:body.taskId||null,status:"active",contentText:texty?content:null});
+  await logEvent(env,"file_organized",e.logicalPath+" -> "+e.location);
+  return {entry:e,classification:cls,storageDecision:reg.decision,admission:reg.admission};
 }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
@@ -988,7 +1033,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -1455,6 +1500,83 @@ export default {
           return json(request,{ok:true,accounts:await listStorageAccounts(env),driveConnected,
             note:"register each authorized Drive account here after OAuth consent; tokens only in Worker secrets"}); }
         return json(request,{ok:false,error:"unknown storage route",routes:["GET /api/storage/status|audit|monitor|registry|accounts|policy-report","POST /api/storage/policy|admission|optimize|compress|log-summary|version-delta|screenshot|accounts|registry|seed|demo","POST /api/storage/registry/:id/access|backup|delete-request|delete"]},404);
+      }
+
+      if (seg[1] === "files") {
+        const entries=await listFiles(env); const projects=await listFileProjects(env);
+        const accounts=await listStorageAccounts(env);
+        const capacity=accounts.filter(a=>a.authorized).reduce((s,a)=>s+(a.verifiedAvailableBytes||0),0);
+        if(seg[2]==="status"&&request.method==="GET") return json(request,{ok:true,module:"file-organization",persistence:persistence(env),
+          analytics:fileAnalytics(entries,capacity),projects:projects.map(p=>projectOverview(p,entries)),
+          virtualFilesystem:{roots:["projects/","shared/resources/"],authorizedLocations:["github (source)","d1 (index/records/small text)",env.GOOGLE_DRIVE_CONNECTED?"google-drive (authorized)":"google-drive (pending OAuth, not listed)"],
+          note:"only NEXUS-managed authorized files appear; existing personal Drive files are never exposed"},
+          rules:"project-first; naming project__purpose_YYYY-MM-DD_vN; hash dedupe; meaningful versions; GitHub for source; <=30% verified capacity; delete/transfer approval only; no secrets/OTPs",zeroCost:true});
+        if(seg[2]==="tree"&&request.method==="GET") return json(request,{ok:true,tree:buildTree(entries)});
+        if(seg[2]==="recent"&&request.method==="GET") return json(request,{ok:true,recent:entries.filter(e=>e.status!=="deleted").slice(0,20).map(({contentText,...e})=>e)});
+        if(seg[2]==="search"&&request.method==="GET"){ const q=Object.fromEntries(url.searchParams);
+          return json(request,{ok:true,results:searchFiles(entries,q).map(({contentText,...e})=>({...e,preview:contentText?String(contentText).slice(0,200):null}))}); }
+        if(seg[2]==="projects"&&request.method==="GET"&&!seg[3]) return json(request,{ok:true,projects:projects.map(p=>projectOverview(p,entries))});
+        if(seg[2]==="projects"&&request.method==="POST"&&!seg[3]){ if(!body.name) return json(request,{ok:false,error:"name required"},400);
+          const pr=await saveFileProject(env,{name:body.name,objective:body.objective,progress:body.progress,nextSteps:body.nextSteps,status:body.status});
+          return json(request,{ok:true,project:pr,overview:projectOverview(pr,entries)}); }
+        if(seg[2]==="projects"&&seg[4]==="overview"&&request.method==="GET"){
+          const pr=projects.find(p=>p.id===seg[3]||slugify(p.name)===slugify(decodeURIComponent(seg[3])));
+          if(!pr) return json(request,{ok:false,error:"project not found"},404);
+          return json(request,{ok:true,overview:projectOverview(pr,entries),files:entries.filter(e=>slugify(e.project)===slugify(pr.name)).map(({contentText,...e})=>e)}); }
+        if(seg[2]==="organize"&&request.method==="POST"){ if(!body.name) return json(request,{ok:false,error:"name required"},400);
+          const r=await organizeFile(env,body); if(r.error) return json(request,{ok:false,...r},r.status||400);
+          return json(request,{ok:true,...r,entry:r.entry?(({contentText,...e})=>e)(r.entry):r.entry}); }
+        if(seg[2]==="organize-plan"&&request.method==="GET") return json(request,{ok:true,moves:organizePlan(entries),archive:archiveSuggestions(entries,projects),duplicates:fileAnalytics(entries).duplicates});
+        if(seg[2]==="archive-suggest"&&request.method==="POST") return json(request,{ok:true,suggestions:archiveSuggestions(entries,projects),note:"suggestion only; archive via POST /api/files/entries/:id/archive, never auto-delete"});
+        if(seg[2]==="demo"&&request.method==="POST"){
+          await saveFileProject(env,{name:"demo-alpha",objective:"Demo project continuity overview",progress:"organizing",nextSteps:"review files",status:"active"});
+          await saveFileProject(env,{name:"demo-beta",objective:"Finished demo",status:"done"});
+          const stamp=Date.now(); const made=[];
+          for(const f of [
+            {name:"revenue-report.md",project:"demo-alpha",content:"# Revenue report "+stamp+"\nanalysis dashboard findings",taskId:"demo"},
+            {name:"sales.csv",project:"demo-alpha",content:"city,sales\nBangalore,"+stamp},
+            {name:"app.js",project:"demo-alpha",content:"export const demo="+stamp+";"},
+            {name:"old-notes.md",project:"demo-beta",content:"# Old notes "+stamp},
+            {name:"logo.png",shared:true,sizeBytes:2048,contentHash:"demo-logo-"+stamp}]){
+            const r=await organizeFile(env,f); if(r.entry) made.push(r.entry.logicalPath); }
+          const dup=await organizeFile(env,{name:"revenue-copy.md",project:"demo-alpha",content:"# Revenue report "+stamp+"\nanalysis dashboard findings"});
+          return json(request,{ok:true,created:made.length,paths:made,duplicateBlocked:Boolean(dup.duplicate),
+            archive:archiveSuggestions(await listFiles(env),await listFileProjects(env)),tree:buildTree(await listFiles(env))}); }
+        if(seg[2]==="entries"&&seg[3]){
+          const e=entries.find(x=>x.id===seg[3]); if(!e) return json(request,{ok:false,error:"file not found"},404);
+          if(!seg[4]&&request.method==="GET"){ e.lastAccessedAt=nowIso(); await saveFile(env,e);
+            const {contentText,...pub}=e; return json(request,{ok:true,entry:pub,preview:previewOf(e)}); }
+          if(seg[4]==="preview"&&request.method==="GET") return json(request,{ok:true,id:e.id,name:e.name,preview:previewOf(e)});
+          if(seg[4]==="versions"&&request.method==="GET"){ const rows=await dbAll(env,"SELECT id,file_id,version,content_hash,size_bytes,note,created_at FROM file_versions WHERE file_id=? ORDER BY version DESC",[e.id]);
+            return json(request,{ok:true,current:e.version,versions:rows||memStore.fileVersions.filter(v=>v.fileId===e.id)}); }
+          if(seg[4]==="version"&&request.method==="POST"){ const content=String(body.content??"");
+            if(containsSecret(content)) return json(request,{ok:false,error:"secrets never filed"},403);
+            const hash=await sha256Hex(content); const plan=versionPlan(e,hash);
+            if(plan.action==="no-copy") return json(request,{ok:true,plan,entry:(({contentText,...x})=>x)(e)});
+            const ver={id:uid("fver"),fileId:e.id,version:e.version,contentHash:e.contentHash,sizeBytes:e.sizeBytes,contentText:e.contentText,note:body.note||"previous version",createdAt:nowIso()};
+            memStore.fileVersions.unshift(ver);
+            await dbRun(env,"INSERT INTO file_versions(id,file_id,version,content_hash,size_bytes,content_text,note,created_at) VALUES(?,?,?,?,?,?,?,?)",[ver.id,ver.fileId,ver.version,ver.contentHash,ver.sizeBytes,ver.contentText,ver.note,ver.createdAt]);
+            e.version=plan.version; e.contentHash=hash; e.sizeBytes=new TextEncoder().encode(content).length;
+            e.contentText=content.length<=100000?content:null;
+            e.name=e.name.replace(/_v\d+(\.[^.]+)?$/,"_v"+plan.version+"$1"); e.logicalPath=logicalPath({project:e.project,category:e.category,name:e.name});
+            await saveFile(env,e); return json(request,{ok:true,plan,entry:(({contentText,...x})=>x)(e)}); }
+          if(seg[4]==="move"&&request.method==="POST"){ // logical move inside authorized FS; account transfer separate+approval
+            if(body.project) e.project=body.project; if(body.category) e.category=body.category;
+            e.logicalPath=logicalPath({project:e.project,category:e.category,name:e.name,shared:e.category==="shared"});
+            await saveFile(env,e); return json(request,{ok:true,entry:(({contentText,...x})=>x)(e)}); }
+          if(seg[4]==="archive"&&request.method==="POST"){ e.storageClass="Archive"; e.retention="archive-review-180d"; e.status="archived";
+            await saveFile(env,e); return json(request,{ok:true,entry:(({contentText,...x})=>x)(e),note:"archived, not deleted"}); }
+          if(seg[4]==="transfer"&&request.method==="POST"){
+            const gate=await approvalGate(env,null,"file_transfer",e.id+" "+e.name+" -> "+(body.toAccount||body.toLocation||"?"),body.approvalId);
+            if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"transfer between accounts/locations needs user approval"},403);
+            e.accountId=body.toAccount||e.accountId; e.location=body.toLocation||e.location; await saveFile(env,e);
+            return json(request,{ok:true,entry:(({contentText,...x})=>x)(e)}); }
+          if(!seg[4]&&request.method==="DELETE"){
+            const gate=await approvalGate(env,null,"file_delete",e.id+" "+e.name,body.approvalId);
+            if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"never permanently delete without approval; approved delete is soft tombstone"},403);
+            e.status="deleted"; await saveFile(env,e); return json(request,{ok:true,deleted:e.id,soft:true}); }
+        }
+        return json(request,{ok:false,error:"unknown files route",routes:["GET /api/files/status|tree|recent|search|projects|projects/:id/overview|organize-plan","POST /api/files/projects|organize|archive-suggest|demo","GET /api/files/entries/:id|preview|versions","POST /api/files/entries/:id/version|move|archive|transfer","DELETE /api/files/entries/:id (approval)"]},404);
       }
       return json(request,{ok:false,error:"unknown api route",routes:["GET /api/tools","POST /api/tools/run","GET|POST /api/memory","GET|POST /api/conversations","GET /api/conversations/:id","GET|POST /api/tasks","POST /api/tasks/:id/pause|resume|cancel","GET|POST /api/workflows","GET /api/approvals","POST /api/approvals/:id/decide","GET /api/logs","GET /api/browser","POST /api/stop"]},404);
     }
