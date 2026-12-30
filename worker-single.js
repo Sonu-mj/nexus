@@ -13,7 +13,7 @@ const PROVIDERS = {
   zai:        { env: "ZAI_API_KEY",        kind: "openai", endpoint: "https://api.z.ai/api/paas/v4/chat/completions", quotaReset: "console only", quota: "Flash models listed $0, limits console-only" },
   cloudflare: { env: null, binding: "AI",   kind: "workersai", quotaReset: "00:00 UTC", quota: "Workers AI free 10,000 Neurons/day, then hard stop on free plan" },
   // --- FreeLLMAPI-inspired additions (MIT, see THIRD_PARTY_NOTICES.md), original code ---
-  pollinations: { env: null, keyless: true, kind: "pollinations", quotaReset: "00:00 UTC", quota: "Classic API free no signup, 1 text req/45s per IP, ~30/day, best-effort" },
+  pollinations: { env: "POLLINATIONS_API_KEY", optionalKey: true, kind: "pollinations", quotaReset: "00:00 UTC / account balance", quota: "gen.pollinations.ai text requires sk_ key + Quest/paid balance; Classic text anonymous 1 req/45s per IP, ~30/day, best-effort" },
   aihorde: { env: null, keyless: true, optIn: "allowCrowdsourced", kind: "aihorde", quotaReset: "queue/kudos", quota: "Anonymous free crowdsourced, lowest priority, prompts visible to volunteer workers - opt-in only" },
   nvidia: { env: "NVIDIA_API_KEY", optInEnv: "NVIDIA_PROTOTYPING_OK", kind: "openai", endpoint: "https://integrate.api.nvidia.com/v1/chat/completions", quotaReset: "rate limit", quota: "Free prototyping only up to ~40 RPM, NOT production - disabled unless NVIDIA_PROTOTYPING_OK=1" },
 };
@@ -25,8 +25,8 @@ export const FREE_EVIDENCE = {
   cohere: "Cohere trial key: Command chat models, 1000 calls/month, non-commercial",
   zai: "Z.AI pricing page lists Flash models at $0; all other GLM models excluded",
   cloudflare: "Workers AI free allocation 10,000 Neurons/day on Workers Free; @cf/@hf text models only",
-  pollinations: "Pollinations Classic docs: free, no signup, rate-limited per IP (github.com/pollinations/pollinations APIDOCS)",
-  aihorde: "AI Horde README: anyone can use free even anonymously, key 0000000000, lowest queue priority",
+  pollinations: "gen.pollinations.ai docs: generation requires sk_ key (Quest balance = no-card free route); Classic APIDOCS: anonymous text 1/45s per IP ~30/day. Key used if POLLINATIONS_API_KEY set, else Classic anonymous only",
+  aihorde: "AI Horde: anonymous free key 0000000000, lowest queue priority; NEXUS gate: allowCrowdsourced opt-in AND body.sensitive!==true, ranked last",
   nvidia: "build.nvidia.com FAQ: all models free to prototype, up to 40 RPM, no per-token billing; trial terms exclude production",
 };
 export const DISABLED_UNVERIFIED = [
@@ -182,7 +182,7 @@ export async function refreshRegistry(env, force = false) {
 export function registryModels() { return registry.models; }
 function configured(env, provider) {
   const p = PROVIDERS[provider];
-  if (p.keyless) return true;
+  if (p.keyless || p.optionalKey) return true;
   if (p.optInEnv && !(env && env[p.optInEnv] === "1")) return false;
   return p.binding ? Boolean(env && env[p.binding]) : Boolean(env && env[p.env]);
 }
@@ -220,6 +220,8 @@ export function rankModels(taskType, env, now = Date.now()) {
       if (taskType === "long_context") score += Math.min(10, m.context / 100000);
       if (u.requests) score += (u.success / u.requests) * 4;           // proven reliability
       if (u.lastLatencyMs) score -= Math.min(4, u.lastLatencyMs / 4000); // observed latency
+      if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
+      if (m.provider === "pollinations") score -= 10; // best-effort / balance-gated
       const keyConfigured = configured(env, m.provider);
       const cooling = u.cooldownUntil > now;
       return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(u.cooldownUntil).toISOString() : null };
@@ -278,6 +280,16 @@ async function callModel(entry, key, messages, env) {
       return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel: entry.model, neuronsEst: Math.ceil(text.length / 40) };
     }
     if (p.kind === "pollinations") {
+      if (key) { // gen.pollinations.ai: auth required, spends Quest/paid balance - only with user-configured key
+        const r = await fetch("https://gen.pollinations.ai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+          body: JSON.stringify({ model: entry.model, messages }) });
+        if (r.status === 402 || r.status === 429) throw Object.assign(new Error("pollinations balance/rate limit"), { status: 429, retryAfter: Number(r.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
+        if (!r.ok) throw Object.assign(new Error("provider HTTP " + r.status), { status: r.status, latencyMs: Date.now() - started });
+        const data = await r.json(); const text = data?.choices?.[0]?.message?.content || "";
+        if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
+        return { text, latencyMs: Date.now() - started, tokensEst: data?.usage?.total_tokens || Math.ceil(text.length / 4), servedModel: data?.model || entry.model };
+      }
       const prompt = messages.map((m) => m.role + ": " + m.content).join("\n").slice(0, 15000);
       const r = await fetch("https://text.pollinations.ai/" + encodeURIComponent(prompt) + "?model=openai-fast", { signal: ctrl.signal });
       const text = await r.text();
@@ -398,8 +410,8 @@ export const FREELLMAPI_REGISTRY = [
   ["gemini","integrated","existing secret, free tier"],["groq","integrated","existing secret, free plan"],
   ["openrouter","integrated","existing secret, :free only"],["cohere","integrated","existing secret, trial"],
   ["zhipu/zai","integrated","existing secret, $0 Flash"],["cloudflare","integrated","Workers AI binding, 10k neurons/day"],
-  ["pollinations","integrated","Classic free no signup, 45s/IP, best-effort"],
-  ["aihorde","integrated-optin","anonymous free crowdsourced, privacy warning, opt-in per request"],
+  ["pollinations","integrated","gen API key-required (Quest balance); Classic anonymous 45s/IP fallback; POLLINATIONS_API_KEY optional"],
+  ["aihorde","integrated-optin","anonymous crowdsourced, non-sensitive only, allowCrowdsourced opt-in, ranked last"],
   ["nvidia-nim","integrated-optin","free prototyping only, NVIDIA_PROTOTYPING_OK=1 + key required"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],
@@ -408,7 +420,7 @@ export const FREELLMAPI_REGISTRY = [
   ["tavily/exa/brave/firecrawl/serpapi/linkup/parallel/keenable","rejected","search APIs, trial credits not recurring LLM free tier"],
   ["pinecone/roboflow/cloudinary-nyckel/moondream","rejected","not general LLM chat / paid"],
   ["gradium/rime/speechify/speechflow/freetts/voice-gateways","rejected","voice/TTS, not LLM chat"],
-  ["aclide/airforce/apinex/beatapi/blaze/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/freemodel/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/meldport/nabh/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","rejected","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
+  ["aclide/airforce/apinex/beatapi/blaze/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/freemodel/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/meldport/nabh/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
 ].map(([provider, status, reason]) => ({ provider, status, reason }));
 
 export default {
@@ -457,6 +469,7 @@ export default {
       for (const entry of ranked) {
         const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
         if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
+        if (entry.provider === "aihorde" && body?.sensitive === true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "blocked: sensitive task, crowdsourced provider not allowed" }); continue; }
         if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
         const u = usageFor(entry.provider, entry.model);
         if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown until " + new Date(u.cooldownUntil).toISOString() }); continue; }

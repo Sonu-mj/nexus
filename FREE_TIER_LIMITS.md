@@ -51,3 +51,6 @@ Discovery: GET /models?refresh=1 pulls provider model-list endpoints (OpenRouter
 
 ## 87-provider registry - 30 Dec 2026
 Full table PROVIDER_REGISTRY.md/json: 87 discovered, 5 connected (Gemini/Groq/OpenRouter/Cohere/Z.AI secrets), 4 eligible (Cloudflare Workers AI binding, Pollinations keyless, AI Horde opt-in, NVIDIA NIM prototyping opt-in), 0 live-tested (deploy pending), 78 rejected. New checks: SambaNova payment required now, SiliconFlow $1 trial, Sarvam Rs100 trial, LLM7 free plan gone, OpenCode free models client-only/limited-time, Together $15 entry. No new recurring-free provider beyond NVIDIA opt-in found.
+
+## Audit correction 30 Dec 2026
+Pollinations gen.pollinations.ai text generation requires sk_ key + Quest/paid balance; Classic anonymous text 1/45s/IP ~30/day documented. POLLINATIONS_API_KEY optional secret, blank=Classic only. AI Horde non-sensitive opt-in ranked last. Registry audit: 5 connected, 33 eligible pending account/live test, 10 unverified, 39 rejected. See PROVIDER_REGISTRY.md.

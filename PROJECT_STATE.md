@@ -19,3 +19,5 @@ Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-s
 
 ## Dynamic registry 30 Dec 2026
 42 seed free models, 6 providers incl Cloudflare Workers AI env.AI ([ai] binding in wrangler.toml - deploy must include it), GET /models?refresh=1 discovery cached 1h, dashboard shows all providers/models/registry/disabled. Next: deploy, live /models?refresh=1, per-provider /chat tests.
+
+- 87-provider audit done: 5 connected, 33 eligible, 10 unverified, 39 rejected, 0 live tested. Pollinations optional-key corrected. Next: deploy, NVIDIA + India-explicit freemodel/nabh onboarding, live tests.

@@ -27,3 +27,5 @@ Result: 10/10 node tests pass.
 
 ## Dynamic registry - 30 Dec 2026
 42-model seed, discovery refresh free-only filtering (mocked provider lists: paid OpenRouter/Gemini Pro/Groq llama-enterprise/whisper rejected, new :free/Flash/Command accepted), cache hit, capability detection, Workers AI env.AI chat (mock binding), guard patterns. Tests 23/23 pass in worker-router+nexus suites at time of run (sibling FreeLLMAPI adapters landing in same file).
+
+- Registry audit tests updated counts/fields/Pollinations correction; live provider inference still pending deploy/accounts.
