@@ -26,8 +26,8 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 13);
-  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','blaze'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
+  assert.equal(h.providers.length, 14);
+  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','blaze','dreamprompting'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
 test('simulated 429 fallback preserves context, no real request to simulated provider', async () => {
@@ -114,6 +114,9 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('blaze','claude-sonnet-5'), false); // paid id blocked
   assert.equal(isVerifiedFree('blaze','free/gpt-image-1.5'), false); // image model blocked
   assert.equal(isVerifiedFree('blaze','free/x',{tags:'paid'}), false);
+  assert.equal(isVerifiedFree('dreamprompting','groq/openai/gpt-oss-120b'), true);
+  assert.equal(isVerifiedFree('dreamprompting','auto'), false); // auto chain includes trial-credit routes
+  assert.equal(isVerifiedFree('dreamprompting','openai/gpt-5'), false);
 });
 test('capability detection', () => {
   const c = detectCapabilities('cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct');
@@ -147,7 +150,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,13);
+    assert.equal(h.providers.length,14);
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);
