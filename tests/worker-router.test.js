@@ -26,8 +26,8 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 11);
-  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
+  assert.equal(h.providers.length, 12);
+  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
 test('simulated 429 fallback preserves context, no real request to simulated provider', async () => {
@@ -107,6 +107,9 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('nabh','gpt-oss-20b'), true);
   assert.equal(isVerifiedFree('nabh','gpt-oss-120b'), false); // free plan is 20B only
   assert.equal(isVerifiedFree('nabh','openai/gpt-oss-20b'), false); // exact id only
+  assert.equal(isVerifiedFree('meldport','mistral-medium-3.5:free'), true);
+  assert.equal(isVerifiedFree('meldport','mistral-medium-3.5'), false); // paid wallet model blocked
+  assert.equal(isVerifiedFree('meldport','gpt-6-luna:free',{pricing:{prompt:1,completion:1}}), false);
 });
 test('capability detection', () => {
   const c = detectCapabilities('cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct');
@@ -140,7 +143,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,11);
+    assert.equal(h.providers.length,12);
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);

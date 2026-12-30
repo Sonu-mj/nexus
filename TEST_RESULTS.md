@@ -89,3 +89,5 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - Real request: POST https://nexus-api.crazzyjadu.workers.dev/chat, prompt "Reply NEXUS OK", explicit provider freemodel, model deepseek-v4.1-flash-1017 (free-plan allowlisted).
 - Result: ok:true, provider freemodel, servedModel deepseek-v4.1-flash-1017, text "NEXUS OK", single attempt status ok (no fallback), latencyMs 8666, totalLatencyMs 10133, persistence d1.
 - Registry: freemodel tested=true, integration integrated-tested-live.
+
+- 2026-12-30 nabh live: gpt-oss-20b NEXUS OK latencyMs 1264 total 3359 no fallback. Meldport adapter integrated pending MELDPORT_API_KEY secret/live test.
