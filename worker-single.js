@@ -1,5 +1,5 @@
 import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
-import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact } from "./src/storage.js";
+import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport } from "./src/storage.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -447,7 +447,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -475,7 +475,9 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS storage_registry(id TEXT PRIMARY KEY,name TEXT,size_bytes INTEGER,type TEXT,project TEXT,importance TEXT,location TEXT,content_hash TEXT,retention TEXT,backup_status TEXT,sensitivity TEXT,status TEXT,notes TEXT,created_at TEXT,last_accessed_at TEXT,updated_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_storage_hash ON storage_registry(content_hash,status)",
     "CREATE INDEX IF NOT EXISTS idx_storage_loc ON storage_registry(location,status)",
-    "CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT,verified_available_bytes INTEGER,verified_at TEXT)",
+    "ALTER TABLE storage_registry ADD COLUMN storage_class TEXT","ALTER TABLE storage_registry ADD COLUMN account_id TEXT","ALTER TABLE storage_registry ADD COLUMN compressed_bytes INTEGER",
+    "ALTER TABLE storage_accounts ADD COLUMN verified_available_bytes INTEGER","ALTER TABLE storage_accounts ADD COLUMN verified_at TEXT",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -625,7 +627,7 @@ async function runDiscovery(env) {
 
 // ---- Storage Intelligence: registry (metadata only), policy, monitoring ----
 // Credentials refused; deletion approval-gated + soft; Drive pending OAuth.
-const storageRow=(r)=>({id:r.id,name:r.name,sizeBytes:r.size_bytes,type:r.type,project:r.project,importance:r.importance,location:r.location,contentHash:r.content_hash,retention:r.retention,backupStatus:r.backup_status,sensitivity:r.sensitivity,status:r.status,notes:r.notes,createdAt:r.created_at,lastAccessedAt:r.last_accessed_at,updatedAt:r.updated_at});
+const storageRow=(r)=>({id:r.id,name:r.name,sizeBytes:r.size_bytes,type:r.type,project:r.project,importance:r.importance,location:r.location,contentHash:r.content_hash,retention:r.retention,backupStatus:r.backup_status,sensitivity:r.sensitivity,status:r.status,notes:r.notes,createdAt:r.created_at,lastAccessedAt:r.last_accessed_at,updatedAt:r.updated_at,storageClass:r.storage_class||classifyFile({type:r.type,importance:r.importance,retention:r.retention,name:r.name}),accountId:r.account_id||null,compressedBytes:r.compressed_bytes??null});
 async function listStorage(env){
   const rows=await dbAll(env,"SELECT * FROM storage_registry ORDER BY updated_at DESC LIMIT 1000");
   return rows?rows.map(storageRow):memStore.storage;
@@ -634,9 +636,14 @@ async function saveStorage(env,e){
   e.id=e.id||uid("file"); e.updatedAt=nowIso(); e.createdAt=e.createdAt||e.updatedAt; e.lastAccessedAt=e.lastAccessedAt||e.createdAt;
   const i=memStore.storage.findIndex(x=>x.id===e.id); if(i>=0)memStore.storage[i]=e; else memStore.storage.unshift(e);
   memStore.storage=memStore.storage.slice(0,1000);
-  await dbRun(env,"INSERT INTO storage_registry(id,name,size_bytes,type,project,importance,location,content_hash,retention,backup_status,sensitivity,status,notes,created_at,last_accessed_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,size_bytes=excluded.size_bytes,type=excluded.type,project=excluded.project,importance=excluded.importance,location=excluded.location,content_hash=excluded.content_hash,retention=excluded.retention,backup_status=excluded.backup_status,sensitivity=excluded.sensitivity,status=excluded.status,notes=excluded.notes,last_accessed_at=excluded.last_accessed_at,updated_at=excluded.updated_at",
-    [e.id,e.name,e.sizeBytes,e.type,e.project,e.importance,e.location,e.contentHash,e.retention,e.backupStatus,e.sensitivity,e.status,e.notes,e.createdAt,e.lastAccessedAt,e.updatedAt]);
+  await dbRun(env,"INSERT INTO storage_registry(id,name,size_bytes,type,project,importance,location,content_hash,retention,backup_status,sensitivity,status,notes,created_at,last_accessed_at,updated_at,storage_class,account_id,compressed_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,size_bytes=excluded.size_bytes,type=excluded.type,project=excluded.project,importance=excluded.importance,location=excluded.location,content_hash=excluded.content_hash,retention=excluded.retention,backup_status=excluded.backup_status,sensitivity=excluded.sensitivity,status=excluded.status,notes=excluded.notes,last_accessed_at=excluded.last_accessed_at,updated_at=excluded.updated_at,storage_class=excluded.storage_class,account_id=excluded.account_id,compressed_bytes=excluded.compressed_bytes",
+    [e.id,e.name,e.sizeBytes,e.type,e.project,e.importance,e.location,e.contentHash,e.retention,e.backupStatus,e.sensitivity,e.status,e.notes,e.createdAt,e.lastAccessedAt,e.updatedAt,e.storageClass||classifyFile(e),e.accountId||null,e.compressedBytes??null]);
   return e;
+}
+async function listStorageAccounts(env){
+  const rows=await dbAll(env,"SELECT * FROM storage_accounts ORDER BY created_at");
+  if(rows) return rows.map(r=>({id:r.id,provider:r.provider,label:r.label,authorized:Boolean(r.authorized),quotaBytes:r.quota_bytes,usedBytes:r.used_bytes,status:r.status,verifiedAvailableBytes:r.verified_available_bytes??null,verifiedAt:r.verified_at||null}));
+  return memStore.storageAccounts;
 }
 async function registerArtifact(env,body){
   const driveConnected=Boolean(env.GOOGLE_DRIVE_CONNECTED);
@@ -647,11 +654,14 @@ async function registerArtifact(env,body){
   const n=normalizeRegistryEntry(input,decision,nowIso());
   if(n.error) return {error:n.error,decision};
   const existing=await listStorage(env);
+  const admission=admissionCheck(existing,await listStorageAccounts(env),n.entry,{justification:body.justification,approved:body.storageApproved===true,budgets:body.projectBudgets});
+  if(["block","approval-required","justification-required"].includes(admission.verdict) && !body.allowDuplicate)
+    return {error:"storage-first policy: "+admission.why,decision,admission};
   const dup=findDuplicates(existing,n.entry);
   if(dup.isDuplicate && !body.allowDuplicate)
     return {duplicate:true,decision,duplicates:dup,note:"exact hash duplicate: reuse existing copy, second copy not registered (allowDuplicate:true to override)"};
   const saved=await saveStorage(env,n.entry);
-  return {saved,decision,duplicates:dup};
+  return {saved,decision,duplicates:dup,admission};
 }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
@@ -1352,7 +1362,7 @@ export default {
           const entries=await listStorage(env);
           return json(request,{ok:true,module:"storage-intelligence",persistence:persistence(env),
             locations:Object.entries(LOCATIONS).map(([id,l])=>({id,...l,authorized:id==="google-drive"?driveConnected:l.authorized})),
-            monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),
+            monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN),accounts:await listStorageAccounts(env)}),policy:STORAGE_POLICY,
             drive:{connected:driveConnected,authNeeded:!driveConnected,
               note:driveConnected?"authorized Drive account(s) connected":"connect AFTER policies: user OAuth consent per Google account; tokens go to Worker secrets, never registry/files; multiple accounts registered in storage_accounts"},
             rules:"metadata only; credentials in secret store only; never delete without approval; duplicate hash reuse; no blind uploads",zeroCost:true}); }
@@ -1364,7 +1374,7 @@ export default {
           return json(request,{ok:true,decision:decideStorage(body,{driveConnected})});
         if (seg[2] === "monitor" && request.method === "GET") {
           const entries=await listStorage(env);
-          return json(request,{ok:true,monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),persistence:persistence(env)}); }
+          return json(request,{ok:true,monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN),accounts:await listStorageAccounts(env)}),policy:STORAGE_POLICY,persistence:persistence(env)}); }
         if (seg[2] === "registry" && request.method === "GET" && !seg[3]) {
           let entries=await listStorage(env);
           for(const k of ["location","type","project","importance","status"]) if(url.searchParams.get(k)) entries=entries.filter(e=>e[k]===url.searchParams.get(k));
@@ -1372,7 +1382,7 @@ export default {
           return json(request,{ok:true,entries,persistence:persistence(env)}); }
         if (seg[2] === "registry" && request.method === "POST" && !seg[3]) {
           const r=await registerArtifact(env,body);
-          if(r.error) return json(request,{ok:false,error:r.error,decision:r.decision},400);
+          if(r.error) return json(request,{ok:false,error:r.error,decision:r.decision,admission:r.admission},r.admission?403:400);
           if(r.duplicate) return json(request,{ok:false,duplicate:true,...r},409);
           return json(request,{ok:true,...r,persistence:persistence(env)}); }
         if (seg[2] === "registry" && seg[3] && seg[4] === "access" && request.method === "POST") {
@@ -1409,11 +1419,42 @@ export default {
           return json(request,{ok:true,demo:{registered:report.saved||report,duplicateAttempt:dup,credentialDecision:cred,screenshotDecision:shot,largeFileDecision:big},
             monitor:monitor(await listStorage(env),{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),
             note:"duplicate refused by hash; credential routed to secret store; screenshot temporary; large file held for Drive auth"}); }
+        if (seg[2] === "policy-report" && request.method === "GET") {
+          const entries=await listStorage(env), accounts=await listStorageAccounts(env);
+          return json(request,{ok:true,report:storagePolicyReport(entries,accounts,{approvedRetentionRule:env.STORAGE_TEMP_EXPIRY_APPROVED==="1"}),persistence:persistence(env)}); }
+        if (seg[2] === "admission" && request.method === "POST") {
+          const entries=await listStorage(env), accounts=await listStorageAccounts(env);
+          return json(request,{ok:true,admission:admissionCheck(entries,accounts,body,{justification:body.justification,approved:body.storageApproved===true,budgets:body.projectBudgets}),decision:decideStorage(body,{driveConnected}),class:classifyFile(body),compression:compressionPlan(body)}); }
+        if (seg[2] === "optimize" && request.method === "POST") {
+          const entries=await listStorage(env), accounts=await listStorageAccounts(env);
+          const opts={approvedRetentionRule:body.approvedRetentionRule===true};
+          return json(request,{ok:true,report:storagePolicyReport(entries,accounts,opts),
+            compression:entries.filter(e=>e.status==="active").map(e=>({name:e.name,...compressionPlan(e)})),
+            backupPlan:selectiveBackupPlan(entries),tempExpiry:tempExpiryPlan(entries,opts),
+            forecast:growthForecast(entries,storagePolicyReport(entries,accounts,opts).capacity.verifiedAvailableBytes),
+            savings:savingsReport(entries,opts),
+            note:"plan only: nothing deleted; auto-expire only clearly Temporary under approved rule; user files need consent"}); }
+        if (seg[2] === "compress" && request.method === "POST")
+          return json(request,{ok:true,...await compressLossless(body.content||""),plan:compressionPlan(body)});
+        if (seg[2] === "log-summary" && request.method === "POST")
+          return json(request,{ok:true,...await summarizeLogs(Array.isArray(body.logs)?body.logs:memStore.logs)});
+        if (seg[2] === "version-delta" && request.method === "POST")
+          return json(request,{ok:true,delta:incrementalVersion(body.previous||"",body.next||"")});
+        if (seg[2] === "screenshot" && request.method === "POST")
+          return json(request,{ok:true,decision:screenshotDecision(body)});
+        if (seg[2] === "accounts" && request.method === "POST") {
+          if(body.token||body.refreshToken||body.password) return json(request,{ok:false,error:"tokens never stored in registry: Worker secrets only"},400);
+          const ac={id:body.id||uid("acct"),provider:String(body.provider||"google-drive").slice(0,60),label:String(body.label||"").slice(0,120),
+            authorized:body.authorized===true,quotaBytes:body.quotaBytes??null,usedBytes:body.usedBytes??null,status:body.status||"registered",
+            verifiedAvailableBytes:body.verifiedAvailableBytes??null,verifiedAt:body.verifiedAt||null};
+          const i=memStore.storageAccounts.findIndex(x=>x.id===ac.id); if(i>=0)memStore.storageAccounts[i]=ac; else memStore.storageAccounts.push(ac);
+          await dbRun(env,"INSERT INTO storage_accounts(id,provider,label,authorized,quota_bytes,used_bytes,status,created_at,updated_at,verified_available_bytes,verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,label=excluded.label,authorized=excluded.authorized,quota_bytes=excluded.quota_bytes,used_bytes=excluded.used_bytes,status=excluded.status,updated_at=excluded.updated_at,verified_available_bytes=excluded.verified_available_bytes,verified_at=excluded.verified_at",
+            [ac.id,ac.provider,ac.label,ac.authorized?1:0,ac.quotaBytes,ac.usedBytes,ac.status,nowIso(),nowIso(),ac.verifiedAvailableBytes,ac.verifiedAt]);
+          return json(request,{ok:true,account:ac,report:storagePolicyReport(await listStorage(env),await listStorageAccounts(env))}); }
         if (seg[2] === "accounts" && request.method === "GET") {
-          const rows=await dbAll(env,"SELECT * FROM storage_accounts ORDER BY created_at");
-          return json(request,{ok:true,accounts:rows||[],driveConnected,
+          return json(request,{ok:true,accounts:await listStorageAccounts(env),driveConnected,
             note:"register each authorized Drive account here after OAuth consent; tokens only in Worker secrets"}); }
-        return json(request,{ok:false,error:"unknown storage route",routes:["GET /api/storage/status|audit|monitor|registry|accounts","POST /api/storage/policy|registry|seed|demo","POST /api/storage/registry/:id/access|backup|delete-request|delete"]},404);
+        return json(request,{ok:false,error:"unknown storage route",routes:["GET /api/storage/status|audit|monitor|registry|accounts|policy-report","POST /api/storage/policy|admission|optimize|compress|log-summary|version-delta|screenshot|accounts|registry|seed|demo","POST /api/storage/registry/:id/access|backup|delete-request|delete"]},404);
       }
       return json(request,{ok:false,error:"unknown api route",routes:["GET /api/tools","POST /api/tools/run","GET|POST /api/memory","GET|POST /api/conversations","GET /api/conversations/:id","GET|POST /api/tasks","POST /api/tasks/:id/pause|resume|cancel","GET|POST /api/workflows","GET /api/approvals","POST /api/approvals/:id/decide","GET /api/logs","GET /api/browser","POST /api/stop"]},404);
     }

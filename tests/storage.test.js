@@ -117,3 +117,95 @@ test("API: status/audit/seed/demo/monitor", async () => {
   const health = await call("/health", "GET", null, env);
   assert.equal(health.body.storageIntelligence, true);
 });
+
+import { STORAGE_POLICY, classifyFile, verifiedCapacity, admissionCheck, storagePolicyReport,
+  compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision,
+  incrementalVersion, summarizeLogs, growthForecast, savingsReport, projectBudgets } from "../src/storage.js";
+
+const ACCT = [{ id: "d1", provider: "d1", authorized: true, quotaBytes: 10000, usedBytes: 0, verifiedAt: "2026-12-30" },
+              { id: "drive-x", provider: "google-drive", authorized: false, quotaBytes: 15e9 }];
+const E = (o) => ({ status: "active", project: "nexus", createdAt: "2026-12-29T00:00:00Z", lastAccessedAt: "2026-12-29T00:00:00Z", ...o });
+
+test("30% policy: verified capacity only, nominal ignored, reserve 70%", () => {
+  const cap = verifiedCapacity(ACCT);
+  assert.equal(cap.verifiedAvailableBytes, 10000);
+  assert.equal(cap.targetBytes, 3000); assert.equal(cap.reserveBytes, 7000);
+  assert.equal(cap.ignoredAccounts.length, 1);
+  assert.equal(verifiedCapacity([{ id: "x", authorized: true, quotaBytes: 999 }]).verifiedAvailableBytes, 0);
+  assert.equal(STORAGE_POLICY.targetUtilization, 0.3);
+});
+
+test("classes + project budgets", () => {
+  assert.equal(classifyFile({ type: "source" }), "Permanent");
+  assert.equal(classifyFile({ type: "screenshot" }), "Temporary");
+  assert.equal(classifyFile({ type: "archive" }), "Archive");
+  assert.equal(classifyFile({ type: "backup" }), "Backup");
+  assert.equal(classifyFile({ type: "markdown", importance: "normal" }), "Active");
+  const b = projectBudgets([E({ name: "a", sizeBytes: 4000 })], 10000);
+  assert.equal(b[0].budgetBytes, 750); assert.match(b[0].status, /over-budget/);
+});
+
+test("admission: >30 justify, >50 approval, >100 block", () => {
+  const entries = [E({ name: "a", sizeBytes: 2500 })];
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 100, project: "other" }).verdict, "allow");
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 1000, project: "other" }).verdict, "justification-required");
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 1000, project: "other" }, { justification: "demo" }).verdict, "allow-justified");
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 3000, project: "other" }).verdict, "approval-required");
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 3000, project: "other" }, { approved: true }).verdict, "allow-approved");
+  assert.equal(admissionCheck(entries, ACCT, { sizeBytes: 9000, project: "other" }).verdict, "block");
+});
+
+test("compression lossless real gzip + plan skips binary", async () => {
+  const text = "nexus storage ".repeat(200);
+  const gz = await compressLossless(text);
+  assert.equal(gz.ok, true); assert.ok(gz.compressedBytes < gz.originalBytes / 5);
+  assert.equal(compressionPlan({ name: "a.zip", type: "archive", sizeBytes: 1000 }).compressible, false);
+  assert.ok(compressionPlan({ name: "a.log", type: "log", sizeBytes: 1000 }).estimatedSavedBytes > 800);
+});
+
+test("selective backup, temp expiry consent, screenshot retention", () => {
+  const entries = [E({ id: "1", name: "core.js", type: "source", sizeBytes: 500, importance: "critical", backupStatus: "backup-gap", contentHash: "h1" }),
+    E({ id: "2", name: "core-copy.js", type: "source", sizeBytes: 500, importance: "critical", contentHash: "h1" }),
+    E({ id: "3", name: "shot.png", type: "screenshot", sizeBytes: 200, retention: "task-duration" }),
+    E({ id: "4", name: "user-report.md", type: "markdown", sizeBytes: 300, retention: "7-days", lastAccessedAt: "2026-12-01T00:00:00Z" })];
+  const bp = selectiveBackupPlan(entries);
+  assert.equal(bp.include.length, 1); assert.equal(bp.gapBytes, 500);
+  const noRule = tempExpiryPlan(entries, { nowMs: Date.parse("2026-12-30T00:00:00Z") });
+  assert.equal(noRule.autoExpire.length, 0); assert.ok(noRule.needsConsent.length >= 2);
+  const rule = tempExpiryPlan(entries, { nowMs: Date.parse("2026-12-30T00:00:00Z"), approvedRetentionRule: true });
+  assert.deepEqual(rule.autoExpire.map((x) => x.name), ["shot.png"]); // user file never auto-expires
+  assert.equal(screenshotDecision({}).keep, false);
+  assert.equal(screenshotDecision({ useful: true }).keep, true);
+});
+
+test("incremental version, log summary, forecast, savings, report", async () => {
+  const prev = Array.from({ length: 100 }, (_, i) => "line " + i).join("\n");
+  const delta = incrementalVersion(prev, prev + "\nnew line");
+  assert.equal(delta.store, "delta"); assert.ok(delta.savedBytes > 0);
+  const logs = Array.from({ length: 50 }, (_, i) => ({ event: i % 5 ? "chat_ok" : "error", detail: "x".repeat(100), at: "2026-12-30" }));
+  const sum = await summarizeLogs(logs);
+  assert.equal(sum.summary.count, 50); assert.ok(sum.savedBytes > 0);
+  const entries = [E({ name: "a", sizeBytes: 1000, type: "log", contentHash: "h" }), E({ name: "b", sizeBytes: 1000, type: "log", contentHash: "h" })];
+  const fc = growthForecast(entries, 10000, { nowMs: Date.parse("2026-12-30T00:00:00Z") });
+  assert.ok(fc.bytesPerDay > 0); assert.ok(fc.forecast30DaysBytes > 2000);
+  const sav = savingsReport(entries);
+  assert.equal(sav.duplicateWastedBytes, 1000); assert.ok(sav.totalSavedBytes > 1000);
+  const rep = storagePolicyReport(entries, ACCT);
+  assert.equal(rep.utilizationPct, 20); assert.equal(rep.status, "within-30-target"); assert.equal(rep.reserveIntact, true);
+});
+
+test("API: account verified capacity, policy-report, admission gate on register", async () => {
+  const env = {};
+  const ac = await call("/api/storage/accounts", "POST", { id: "test-acct", provider: "d1", authorized: true, verifiedAvailableBytes: 10000000, verifiedAt: "2026-12-30" }, env);
+  assert.equal(ac.status, 200); assert.equal(ac.body.report.capacity.verifiedAvailableBytes, 10000000);
+  const tok = await call("/api/storage/accounts", "POST", { id: "bad", token: "secret" }, env);
+  assert.equal(tok.status, 400);
+  const rep = await call("/api/storage/policy-report", "GET", null, env);
+  assert.equal(rep.body.report.policy.targetUtilization, 0.3);
+  const big = await call("/api/storage/registry", "POST", { name: "gate-" + Date.now() + ".md", type: "markdown", sizeBytes: 6000000, project: "gate-test", content: "gate " + Date.now() }, env);
+  assert.equal(big.status, 403); assert.match(big.body.error, /storage-first/);
+  const ok = await call("/api/storage/registry", "POST", { name: "gate-ok-" + Date.now() + ".md", type: "markdown", sizeBytes: 6000000, project: "gate-test", storageApproved: true, content: "gate ok " + Date.now() }, env);
+  assert.equal(ok.status, 200); assert.equal(ok.body.saved.storageClass, "Active");
+  const opt = await call("/api/storage/optimize", "POST", {}, env);
+  assert.ok(opt.body.savings); assert.match(opt.body.note, /nothing deleted/);
+});

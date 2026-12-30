@@ -43,8 +43,8 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <input id="storname" placeholder="Artifact name, e.g. report.md"><input id="stortype" placeholder="Type: markdown, source, archive, screenshot, credential">
 <input id="storsize" placeholder="Size bytes (optional)"><select id="storimp"><option>normal</option><option>critical</option><option>high</option><option>low</option><option>disposable</option></select>
 <button onclick="storageAction('policy')">Check Policy</button><button class="ghost" onclick="storageAction('register')">Register Artifact</button>
-<button class="ghost" onclick="storageAction('seed')">Seed Audit Registry</button><button class="ghost" onclick="storageAction('demo')">Run Demo</button>
-<pre id="storageout">Registry holds metadata only, never content or credentials. Duplicates detected by SHA-256 hash. Nothing deleted without your approval. Google Drive connects only after your OAuth consent per account.</pre></section>
+<button class="ghost" onclick="storageAction('seed')">Seed Audit Registry</button><button class="ghost" onclick="storageAction('demo')">Run Demo</button><button class="ghost" onclick="storageAction('policy-report')">30% Policy Report</button><button class="ghost" onclick="storageAction('optimize')">Optimize Plan</button>
+<pre id="storageout">Storage-first: normal use at or below 30% of VERIFIED capacity, 70% reserved. Over 30% needs justification, over 50% your approval. Classes: Permanent, Active, Temporary, Archive, Backup. Metadata only, never credentials. Nothing deleted without consent; only clearly temporary files expire under an approved rule.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
@@ -142,7 +142,10 @@ async function learnAction(act){$('learnout').textContent='Running '+act+'...';
  }catch(e){$('learnout').textContent=act+' failed: '+e.message} loadLearn();}
 
 async function loadStorage(){try{const d=await api('/api/storage/status');const r=await api('/api/storage/registry');const m=d.monitor;
- $('storage').innerHTML='<small>'+m.totalEntries+' entries | '+m.totalBytes+' bytes registered | D1 quota '+m.quotas.d1.pct+'% of 5GB | Drive: '+(d.drive.connected?'connected':'NOT connected (OAuth consent needed)')+' | '+d.persistence+'</small>'
+ const pol=m.policy||{}; $('storage').innerHTML='<small>'+m.totalEntries+' entries | '+m.totalBytes+' bytes | utilization '+(pol.utilizationPct??'unknown (capacity unverified)')+'% of verified capacity (target <=30%, 70% reserve) | status '+(pol.status||'-')+' | savings '+(pol.savings?pol.savings.totalSavedBytes:0)+'B | Drive: '+(d.drive.connected?'connected':'NOT connected')+' | '+d.persistence+'</small>'
+ +'<br><small><b>Classes:</b> '+Object.entries(pol.byClass||{}).map(([k,v])=>k+' '+v.count+' ('+v.bytes+'B)').join(' | ')+'</small>'
+ +'<br><small><b>Project budgets:</b> '+(pol.projectBudgets||[]).map(b=>b.project+' '+b.bytes+'/'+b.budgetBytes+'B '+b.status).join(' | ')+'</small>'
+ +'<br><small><b>Forecast:</b> '+(pol.forecast?pol.forecast.bytesPerDay+'B/day, 30d '+pol.forecast.forecast30DaysBytes+'B, days to 30% '+(pol.forecast.daysTo30Pct??'unknown'):'-')+'</small>'
  +'<br><small><b>By location:</b> '+Object.entries(m.byLocation).map(([k,v])=>k+' '+v.count+' ('+v.bytes+'B)').join(' | ')+'</small>'
  +'<br><small><b>Warnings:</b> '+(m.warnings.join(' | ')||'none')+'</small>'
  +(r.entries||[]).slice(0,15).map(x=>`<div class="row"><span>${x.name}<br><small>${x.type} | ${x.project} | ${x.importance} | ${x.sizeBytes??'size unknown'}B | retention ${x.retention} | backup ${x.backupStatus}</small></span><span>${x.location}<br><button class="ghost" onclick="storageDelete('${x.id}')">Request Delete</button></span></div>`).join('');
@@ -152,6 +155,7 @@ async function storageAction(act){$('storageout').textContent='Running '+act+'..
  try{let r;const body={name:$('storname').value||'report.md',type:$('stortype').value||'markdown',sizeBytes:$('storsize').value?Number($('storsize').value):null,importance:$('storimp').value,project:'nexus'};
   if(act==='policy')r=await api('/api/storage/policy',{method:'POST',body:JSON.stringify(body)});
   else if(act==='register')r=await api('/api/storage/registry',{method:'POST',body:JSON.stringify(body)});
+  else if(act==='policy-report')r=await api('/api/storage/policy-report');
   else r=await api('/api/storage/'+act,{method:'POST',body:'{}'});
   $('storageout').textContent=JSON.stringify(r,null,2).slice(0,4000);
  }catch(e){$('storageout').textContent=act+' result: '+e.message} loadStorage();}

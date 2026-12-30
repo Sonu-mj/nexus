@@ -106,3 +106,53 @@ task-duration temp, 40 MB archive to held-for-Drive, returns monitor.
 `POST /api/storage/seed`: registers the real current system (repo,
 Worker, dashboard, D1, secrets class entry, registry exports, local
 workspace) so monitoring starts from truth, not empty.
+
+## Storage-first 30% optimization policy (2026-12-30)
+
+Normal utilization stays at or below **30% of verified authorized
+capacity**; 70% is reserved for future projects and exceptional
+workloads. Storage is never filled unnecessarily.
+
+- **Verified capacity only:** an account counts only when authorized
+  AND its available space is verified (`verifiedAvailableBytes`, or
+  verified quota minus used with `verifiedAt`). Nominal/advertised
+  quota (e.g. Drive 15 GB, D1 5 GB) is ignored until verified.
+  Register accounts via `POST /api/storage/accounts` (tokens refused:
+  Worker secrets only).
+- **Admission gate:** registering an artifact is checked against
+  verified capacity. Projected use over 30% requires a justification
+  (`justification`), over 50% requires user approval
+  (`storageApproved:true`), over 100% is blocked. Only authorized
+  cloud locations (GitHub/Pages/D1/Drive) count toward utilization;
+  temp/local/secret locations do not.
+- **Per-project budgets:** default 25% of the 30% target envelope per
+  project, explicit budgets override; over-budget needs justification.
+  Per-account quota monitoring reports used/verified/status per account.
+- **Classes:** Permanent, Active, Temporary, Archive, Backup
+  (`classifyFile`, stored as `storage_class` in the registry).
+- **Dedupe:** SHA-256 content hash, exact duplicate refused.
+- **Lossless compression:** real gzip (`POST /api/storage/compress`,
+  CompressionStream) for text/json/csv/log/code; already-compressed
+  binary formats skipped; per-type estimates in the optimize plan.
+- **Selective backup:** critical/high + Permanent only, one copy per
+  hash, Temporary/Backup excluded; gap bytes reported.
+- **Temporary expiry:** auto-expire ONLY clearly Temporary
+  (cache/screenshot/observation/temp/download) past retention under an
+  approved retention rule (`STORAGE_TEMP_EXPIRY_APPROVED=1` or explicit
+  plan flag). User files never auto-expire; everything else needs
+  consent, and deletion stays approval-gated soft delete.
+- **Incremental versions:** line-delta vs full snapshot, delta stored
+  only when smaller (`POST /api/storage/version-delta`); rollback from
+  base + deltas.
+- **Log summaries:** old logs become compressed summaries (counts,
+  error samples, time range) after 30 days with approval
+  (`POST /api/storage/log-summary`).
+- **Screenshots:** retained only when marked useful (30-day expiry),
+  otherwise task-duration and discarded (`POST /api/storage/screenshot`).
+- **Forecast + savings:** linear growth forecast (bytes/day, 30/90-day,
+  days to 30/50/100%) and savings tracking (duplicate waste +
+  compression + temp expiry, bytes and % of used).
+- API: `GET /api/storage/policy-report`,
+  `POST /api/storage/admission|optimize|compress|log-summary|version-delta|screenshot|accounts`.
+  Dashboard Storage panel shows utilization vs 30% target, classes,
+  project budgets, forecast and savings live.
