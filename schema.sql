@@ -37,3 +37,7 @@ CREATE TABLE IF NOT EXISTS provider_discoveries(id TEXT PRIMARY KEY,provider TEX
 CREATE TABLE IF NOT EXISTS deployment_versions(id TEXT PRIMARY KEY,version TEXT,note TEXT,status TEXT,created_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_experience_kind ON experience(kind,created_at);
 CREATE INDEX IF NOT EXISTS idx_bench_model ON model_benchmarks(provider,model,task_type);
+
+-- Adaptive learning: five systems (preference/correction/experience/approval/performance)
+CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_learning_system ON learning_entries(system,status,updated_at);

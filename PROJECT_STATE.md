@@ -44,3 +44,11 @@ workflow learning + recurring-failure proposals, read-only self-inspection
 branch proposals, deterministic regression gate, daily cron discovery/report
 (09:00 IST, no model quota), approval+regression safe deployment and rollback
 requests. Dashboard panel added. See CONTINUOUS_IMPROVEMENT.md. Tests 48/48.
+
+## Adaptive learning (2026-12-30)
+Five persistent systems (preference/correction/experience/approval/performance)
+in D1 learning_entries (memory fallback honest), deterministic extraction from
+chat/tasks/feedback, latest-explicit-wins, low-risk auto-apply via prompt
+injection + style enforcement, scoped expiring one-time approvals, secret/OTP
+refusal, correct/delete, dashboard panel, new-session correction demo.
+See ADAPTIVE_LEARNING.md. Tests 56/56.

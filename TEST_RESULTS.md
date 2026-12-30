@@ -57,3 +57,14 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - Discovery live: gemini 9, groq 3, openrouter 15, cohere 401 (wrong secret), registry 61 total before Gemini fix.
 - Unit tests 37/37 pass.
 - NVIDIA discovery live: 22 models, registry total 76. nemotron-3.5-lightning-30b-a3b OK 2941ms, qwen/qwen4-35b-a3b OK 3716ms. EOL seeds replaced, embed/guard models filtered.
+
+## Adaptive learning (2026-12-30)
+- tests/learning.test.js: 8/8 (extraction explicit vs inference, secret/OTP
+  refusal, latest-explicit-wins conflicts, approval scope/expiry/consumption,
+  performance verdicts, deterministic dash enforcement, full API
+  observe/status/correct/delete/approval-check, DEMO correction learned in
+  session 1 and applied in brand-new session 2 with empty history).
+- Full suite: 56/56 pass (also fixed stale worker-router test model id
+  @cf/meta/llama-3.3-70b... removed from catalog -> @cf/openai/gpt-oss-20b;
+  that test was failing 47/48 before this change).
+- No model quota spent: extraction/enforcement deterministic.

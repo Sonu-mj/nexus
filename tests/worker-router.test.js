@@ -99,7 +99,7 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('gemini','gemini-3.8-flash-tts'), false);
   assert.equal(isVerifiedFree('zai','glm-4.6'), false);
   assert.equal(isVerifiedFree('zai','glm-4.7-flash'), true);
-  assert.equal(isVerifiedFree('cloudflare','@cf/meta/llama-3.3-70b-instruct-fp8-fast'), true);
+  assert.equal(isVerifiedFree('cloudflare','@cf/openai/gpt-oss-20b'), true);
   assert.equal(isVerifiedFree('cloudflare','@cf/baai/bge-large-en-v1.5'), false);
   assert.equal(isVerifiedFree('mistral','mistral-large'), false);
 });
@@ -133,7 +133,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const h = await (await worker.fetch(req('/health'), env2)).json();
     assert.equal(h.providers.length,9);
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
-    const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}), env2)).json();
+    const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);
   } finally { globalThis.fetch = realFetch; }
 });
