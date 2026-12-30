@@ -2,6 +2,8 @@ name = "nexus-api"
 main = "worker-single.js"
 compatibility_date = "2026-12-30"
 workers_dev = true
+[vars]
+NVIDIA_PROTOTYPING_OK = "1"
 # Free plan only. Do NOT enable Workers Paid.
 # Secrets (set via dashboard/wrangler secret, never commit):
 # GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY

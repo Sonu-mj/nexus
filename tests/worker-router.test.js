@@ -94,7 +94,9 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('openrouter','x/y',{pricing:{prompt:'0',completion:'0'}}), false);
   assert.equal(isVerifiedFree('openrouter','x/y:free',{pricing:{prompt:'-1',completion:'-1'}}), false);
   assert.equal(isVerifiedFree('gemini','gemini-2.5-pro'), false);
-  assert.equal(isVerifiedFree('gemini','gemini-2.5-flash'), true);
+  assert.equal(isVerifiedFree('gemini','gemini-2.5-flash'), false); // retired live 404 2026-12-30
+  assert.equal(isVerifiedFree('gemini','gemini-3.5-flash-lite'), true);
+  assert.equal(isVerifiedFree('gemini','gemini-3.8-flash-tts'), false);
   assert.equal(isVerifiedFree('zai','glm-4.6'), false);
   assert.equal(isVerifiedFree('zai','glm-4.7-flash'), true);
   assert.equal(isVerifiedFree('cloudflare','@cf/meta/llama-3.3-70b-instruct-fp8-fast'), true);

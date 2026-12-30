@@ -42,8 +42,9 @@ export const DISABLED_UNVERIFIED = [
 
 // scores 0-5. free:true is the zero-cost allowlist; anything not listed is refused.
 export const CATALOG = [
-  { provider: "gemini", model: "gemini-2.5-flash", free: true, context: 1048576, scores: { reasoning: 5, coding: 4, vision: 5, tool: 5, speed: 3 } },
-  { provider: "gemini", model: "gemini-2.5-flash-lite", free: true, context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
+  // gemini-2.5-flash(-lite) retired for this account: live 404 on 2026-12-30, removed from seed+gate.
+  { provider: "gemini", model: "gemini-3.5-flash-lite", free: true, context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
+  { provider: "gemini", model: "gemini-3.6-flash", free: true, context: 1048576, scores: { reasoning: 5, coding: 4, vision: 5, tool: 5, speed: 3 } },
   { provider: "groq", model: "openai/gpt-oss-120b", free: true, context: 131072, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 4 } },
   { provider: "groq", model: "openai/gpt-oss-20b", free: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   { provider: "openrouter", model: "openrouter/free", free: true, context: 200000, scores: { reasoning: 3, coding: 3, vision: 3, tool: 4, speed: 2 } },
@@ -69,8 +70,6 @@ export const CATALOG = [
   { provider: "nvidia", model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", free: true, family: "Nemotron", openWeight: true, context: 131072, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 3 } },
   { provider: "nvidia", model: "deepseek-ai/deepseek-r1", free: true, family: "DeepSeek", openWeight: true, context: 128000, scores: { reasoning: 5, coding: 4, vision: 0, tool: 2, speed: 2 } },
   { provider: "nvidia", model: "meta/llama-3.3-70b-instruct", free: true, family: "Llama", openWeight: true, context: 131072, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 3 } },
-  { provider: "gemini", model: "gemini-3.6-flash", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 5, coding: 4, vision: 5, tool: 5, speed: 3 } },
-  { provider: "gemini", model: "gemini-3.5-flash-lite", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
   { provider: "gemini", model: "gemini-3.8-flash", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 5, coding: 4, vision: 5, tool: 5, speed: 3 } },
   { provider: "cohere", model: "command-a-plus-05-2026", free: true, family: "Command", openWeight: true, context: 128000, scores: { reasoning: 4, coding: 3, vision: 4, tool: 5, speed: 3 } },
   { provider: "cohere", model: "command-a-reasoning-08-2025", free: true, family: "Command", context: 256000, scores: { reasoning: 5, coding: 3, vision: 0, tool: 4, speed: 2 } },
@@ -130,7 +129,7 @@ export function isVerifiedFree(provider, model, meta = {}) {
         && (meta.pricing.request === undefined || Number(meta.pricing.request) === 0);
     }
     case "cloudflare": return /^@(cf|hf)\//.test(id) && !/guard|embedding|whisper|stable-diffusion|flux|rerank|bge|m2m|resnet|detr|deepseek-v4|glm-5|apertus|eurollm|clef|clairic/.test(id);
-    case "gemini": return /^(gemini-(2\.5-flash(-lite)?|3\.1-flash-lite|3\.5-flash-lite|3\.6-flash|3\.8-flash|3-flash-preview|4-hydrogen)|gemma-4)/.test(id);
+    case "gemini": return !/tts|image|embedding|aqa/.test(id) && /^(gemini-(3\.1-flash-lite|3\.5-flash-lite|3\.6-flash|3\.8-flash|3-flash-preview|4-hydrogen)|gemma-4)/.test(id); // 2.5 retired live 404
     case "groq": return /^(openai\/gpt-oss-(120b|20b)|qwen\/qwen3\.8-27b)$/.test(id); // official free-plan table only; llama/kimi now enterprise
     case "cohere": return /^(command|north-mini-code)/.test(id); // trial key scope
     case "zai": return /^glm-[\d.]+v?-flash$/.test(id); // $0-listed Flash only
@@ -243,7 +242,7 @@ function corsHeaders(request) {
   const allowed = origin === "https://sonu-mj.github.io" || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1");
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Vary": "Origin",
   };
@@ -262,7 +261,8 @@ async function recordD1(env, u) {
   } catch { /* D1 optional; in-memory usage still reported */ }
 }
 
-async function callModel(entry, key, messages, env) {
+const cleanKey = (k) => String(k || "").trim().replace(/^["']+|["']+$/g, "");
+async function callModel(entry, key0, messages, env) { const key = cleanKey(key0);
   assertFree(entry.provider, entry.model);
   const p = PROVIDERS[entry.provider];
   const ctrl = new AbortController();
@@ -323,7 +323,7 @@ async function callModel(entry, key, messages, env) {
     } else {
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}) },
         body: JSON.stringify({ model: entry.model, messages, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
@@ -332,7 +332,8 @@ async function callModel(entry, key, messages, env) {
       const retryAfter = Number(res.headers.get("Retry-After")) || 60;
       throw Object.assign(new Error("rate limited"), { status: 429, retryAfter, latencyMs });
     }
-    if (!res.ok) throw Object.assign(new Error("provider HTTP " + res.status), { status: res.status, latencyMs });
+    if (!res.ok) { let detail = ""; try { const e = await res.json(); detail = String(e?.error?.message || e?.message || e?.detail || "").slice(0, 160); } catch {}
+      throw Object.assign(new Error("provider HTTP " + res.status + (detail ? ": " + detail : "")), { status: res.status, latencyMs }); }
     const data = await res.json();
     let text = "";
     if (p.kind === "gemini") text = data?.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
@@ -427,7 +428,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false };
+const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -441,6 +442,11 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,name TEXT,goal TEXT,layer TEXT,steps TEXT,validated INTEGER,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,task_id TEXT,action TEXT,detail TEXT,status TEXT,created_at TEXT,decided_at TEXT)",
     "CREATE TABLE IF NOT EXISTS logs(id TEXT PRIMARY KEY,event TEXT,detail TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS dev_projects(id TEXT PRIMARY KEY,name TEXT,description TEXT,stack TEXT,repo TEXT,status TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS dev_files(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,updated_at TEXT,UNIQUE(project_id,path))",
+    "CREATE TABLE IF NOT EXISTS dev_versions(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,note TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS dev_runs(id TEXT PRIMARY KEY,project_id TEXT,kind TEXT,status TEXT,detail TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS demo_items(id TEXT PRIMARY KEY,title TEXT,done INTEGER,created_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
   schemaReady = true;
@@ -693,13 +699,100 @@ function safeJson(s) { try { const m = String(s).match(/\{[\s\S]*\}/); return m 
 function truncate(v, n) { const s = JSON.stringify(v); return s.length > n ? JSON.parse(JSON.stringify({ truncated: s.slice(0, n) })) : v; }
 
 
+// ---- NEXUS software engineering module ----
+// Workspace/files in D1 (env.DB) or memory fallback. Code generation via free
+// coding router. Build/test execution ONLY in legitimate GitHub Actions CI
+// (isolated, short-lived, never permanent compute) or local node --test.
+// Deployment (Pages/Workers free) and GitHub commits are approval-gated.
+export function sanitizeDevPath(path) {
+  const p = String(path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!p || p.includes("..") || p.length > 200 || /[\0<>:"|?*]/.test(p)) return null;
+  if (/(^|\/)(\.env|.*\.pem|.*\.key|id_rsa|credentials.*|.*secret.*)$/i.test(p)) return null; // never store secrets as files
+  return p;
+}
+export function securityReview(files) {
+  const findings = [];
+  for (const f of files) {
+    const c = String(f.content || "");
+    const rules = [
+      [/sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN .*PRIVATE KEY/, "hardcoded-secret", "critical"],
+      [/\beval\s*\(|new Function\s*\(/, "eval-code-execution", "high"],
+      [/innerHTML\s*=/, "xss-innerhtml", "medium"],
+      [/child_process|execSync|spawnSync/, "shell-execution", "high"],
+      [/http:\/\/(?!localhost)/, "insecure-http", "low"],
+      [/TODO|FIXME/, "todo-marker", "info"],
+      [/console\.log/, "console-log", "info"],
+    ];
+    for (const [re, rule, sev] of rules) if (re.test(c)) findings.push({ path: f.path, rule, severity: sev });
+    if (c.length > 100000) findings.push({ path: f.path, rule: "oversized-file", severity: "medium" });
+  }
+  const score = Math.max(0, 100 - findings.reduce((n, f) => n + ({critical:40,high:20,medium:10,low:3,info:1}[f.severity]||0), 0));
+  return { score, findings, verdict: score >= 80 ? "pass" : score >= 50 ? "review" : "block" };
+}
+export function architecturePlan(name, description) {
+  return { project: name, description: description || "",
+    stack: { frontend: "static HTML/JS on GitHub Pages (free)", backend: "Cloudflare Worker (free plan, workers.dev)",
+      database: "Cloudflare D1 free tier (env.DB) with in-memory fallback reported honestly",
+      ci: "GitHub Actions free minutes for public repo, node --test only, timeout 10m, permissions: contents:read",
+      models: "NEXUS free coding router (rankModels coding), zero-cost allowlist only" },
+    layers: ["UI (Pages)", "API (Worker, CORS allowlist, admin token for mutations)", "Data (D1)", "CI (Actions, isolated)", "Deploy (Workers Builds / Pages, approval-gated)"],
+    dependencies: { runtime: [], dev: ["node:test built-in"], policy: "prefer zero dependencies; any new dep needs license + size + security review" },
+    risks: ["free quotas reset daily/monthly - checkpoint, never paid fallback", "CI is build/test only, never permanent compute/hosting", "secrets only in Worker secrets / GitHub encrypted secrets, never repo"] };
+}
+export function ciWorkflowYaml() {
+  return ["name: nexus-ci","on: [push, pull_request]","permissions:","  contents: read","jobs:","  test:",
+    "    runs-on: ubuntu-latest","    timeout-minutes: 10","    steps:","      - uses: actions/checkout@v4",
+    "      - uses: actions/setup-node@v4","        with: { node-version: 20 }",
+    "      - run: node --check worker-single.js","      - run: npm test"].join("\n") + "\n";
+}
+async function devProject(env, id) {
+  if (memStore.devProjects.has(id)) return memStore.devProjects.get(id);
+  const rows = await dbAll(env, "SELECT * FROM dev_projects WHERE id=?", [id]);
+  if (!rows?.length) return null; const r = rows[0];
+  return { id: r.id, name: r.name, description: r.description, stack: r.stack, repo: r.repo, status: r.status, createdAt: r.created_at };
+}
+async function devFiles(env, projectId) {
+  const rows = await dbAll(env, "SELECT * FROM dev_files WHERE project_id=? ORDER BY path", [projectId]);
+  if (rows) return rows.map(r => ({ id: r.id, projectId: r.project_id, path: r.path, content: r.content, version: r.version, updatedAt: r.updated_at }));
+  return memStore.devFiles.filter(f => f.projectId === projectId);
+}
+async function devSaveFile(env, projectId, path, content, note) {
+  const clean = sanitizeDevPath(path);
+  if (!clean) return { ok: false, error: "invalid or secret-like path blocked: " + path };
+  const existing = (await devFiles(env, projectId)).find(f => f.path === clean);
+  const version = (existing?.version || 0) + 1;
+  const file = { id: existing?.id || uid("file"), projectId, path: clean, content: String(content).slice(0, 100000), version, updatedAt: nowIso() };
+  memStore.devFiles = memStore.devFiles.filter(f => !(f.projectId === projectId && f.path === clean)); memStore.devFiles.push(file);
+  const ver = { id: uid("ver"), projectId, path: clean, content: file.content, version, note: note || "save", createdAt: nowIso() };
+  memStore.devVersions.unshift(ver);
+  await dbRun(env, "INSERT INTO dev_files(id,project_id,path,content,version,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project_id,path) DO UPDATE SET content=excluded.content,version=excluded.version,updated_at=excluded.updated_at",
+    [file.id, projectId, clean, file.content, version, file.updatedAt]);
+  await dbRun(env, "INSERT INTO dev_versions(id,project_id,path,content,version,note,created_at) VALUES(?,?,?,?,?,?,?)",
+    [ver.id, projectId, clean, ver.content, version, ver.note, ver.createdAt]);
+  return { ok: true, file, versionId: ver.id, review: securityReview([file]) };
+}
+export const DEV_CAPABILITIES = {
+  workspace: "project + file CRUD, version snapshot on every save, rollback to any version",
+  codeGeneration: "POST /api/dev/projects/:id/generate via free coding router (taskType=coding), saved + security-reviewed",
+  github: "plan + approval-gated commit via GITHUB_TOKEN secret (contents API); repo Sonu-mj/nexus; never token in frontend/logs",
+  architecture: "deterministic plan: Pages + Worker + D1 + Actions CI, zero-dependency policy",
+  dependencies: "zero-dep default; review gate for new deps",
+  buildTest: "GitHub Actions CI only (isolated, 10m timeout, contents:read) + local node --test; Worker never executes generated code",
+  debug: "CI failure -> log -> coding model fix proposal -> new version -> re-run CI (approval for commit)",
+  review: "deterministic security review (secrets/eval/xss/shell/http) with score + verdict",
+  preview: "GitHub Pages static preview + workers.dev API; demo-app/ is the live example",
+  versionControl: "dev_versions snapshots + git history; rollback endpoint restores file content as new version",
+  deployment: "approval-gated; Workers Builds auto-deploy on push to main, Pages on push; free plans only, Rs 0",
+  isolation: "generated code runs only in Actions runner / browser sandbox, never in Worker, never permanent CI compute",
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -783,6 +876,88 @@ export default {
           memStore.stopped = false; task.status="running";
           const done = await runAgent(env, task, { resume:true, maxSteps: body.maxSteps||task.maxSteps||8, simulate: body.simulate, approvalId: body.approvalId });
           return json(request,{ok:true,task:done}); }
+      }
+
+      if (seg[1] === "demo") { // demo-app full-stack backend (Pages frontend + Worker API + D1/memory)
+        if (seg[2] === "items" && request.method === "GET") {
+          const rows = await dbAll(env, "SELECT * FROM demo_items ORDER BY created_at DESC LIMIT 100");
+          return json(request, { ok:true, persistence:persistence(env), items: rows ? rows.map(r=>({id:r.id,title:r.title,done:Boolean(r.done),createdAt:r.created_at})) : memStore.demoItems }); }
+        if (seg[2] === "items" && request.method === "POST") {
+          if (!body.title) return json(request,{ok:false,error:"title required"},400);
+          const item={id:uid("item"),title:String(body.title).slice(0,200),done:false,createdAt:nowIso()};
+          memStore.demoItems.unshift(item);
+          await dbRun(env,"INSERT INTO demo_items(id,title,done,created_at) VALUES(?,?,0,?)",[item.id,item.title,item.createdAt]);
+          return json(request,{ok:true,item,persistence:persistence(env)}); }
+        if (seg[2] === "items" && seg[3] && request.method === "POST") { // toggle
+          const it=memStore.demoItems.find(x=>x.id===seg[3]); if(it) it.done=!it.done;
+          await dbRun(env,"UPDATE demo_items SET done=1-done WHERE id=?",[seg[3]]);
+          return json(request,{ok:true,item:it||{id:seg[3],toggled:true}}); }
+        if (seg[2] === "health") return json(request,{ok:true,app:"nexus-demo",persistence:persistence(env),frontend:"https://sonu-mj.github.io/nexus/demo-app/",backend:"https://nexus-api.crazzyjadu.workers.dev/api/demo/items"});
+      }
+      if (seg[1] === "dev") {
+        if (seg[2] === "status" && request.method === "GET")
+          return json(request,{ok:true,module:"software-engineering",persistence:persistence(env),capabilities:DEV_CAPABILITIES,
+            codingModels: rankModels("coding", env).slice(0,8).map(m=>({provider:m.provider,model:m.model,score:m.score,keyConfigured:m.keyConfigured})),
+            github:{repo:"Sonu-mj/nexus",tokenConfigured:Boolean(env.GITHUB_TOKEN),commit:"approval-gated"},
+            ci:{provider:"GitHub Actions",workflow:".github/workflows/ci.yml",isolation:"short-lived runner, build/test only, never permanent compute"},
+            hosting:{frontend:"GitHub Pages free",backend:"Cloudflare Workers free",database:"D1 free"},zeroCost:true});
+        if (seg[2] === "projects" && request.method === "GET" && !seg[3]) {
+          const rows=await dbAll(env,"SELECT * FROM dev_projects ORDER BY created_at DESC LIMIT 50");
+          return json(request,{ok:true,persistence:persistence(env),projects:rows?rows.map(r=>({id:r.id,name:r.name,description:r.description,stack:r.stack,repo:r.repo,status:r.status,createdAt:r.created_at})):[...memStore.devProjects.values()].reverse()}); }
+        if (seg[2] === "projects" && request.method === "POST" && !seg[3]) {
+          if(!body.name) return json(request,{ok:false,error:"name required"},400);
+          const proj={id:uid("proj"),name:String(body.name).slice(0,120),description:String(body.description||"").slice(0,500),
+            stack:String(body.stack||"Pages + Worker + D1"),repo:String(body.repo||"Sonu-mj/nexus"),status:"active",createdAt:nowIso()};
+          memStore.devProjects.set(proj.id,proj);
+          await dbRun(env,"INSERT INTO dev_projects(id,name,description,stack,repo,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            [proj.id,proj.name,proj.description,proj.stack,proj.repo,proj.status,proj.createdAt,proj.createdAt]);
+          return json(request,{ok:true,project:proj,plan:architecturePlan(proj.name,proj.description),persistence:persistence(env)}); }
+        if (seg[2] === "projects" && seg[3]) {
+          const proj=await devProject(env,seg[3]); if(!proj) return json(request,{ok:false,error:"project not found"},404);
+          const action=seg[4];
+          if(!action && request.method==="GET") return json(request,{ok:true,project:proj,files:(await devFiles(env,proj.id)).map(f=>({path:f.path,version:f.version,bytes:f.content.length,updatedAt:f.updatedAt}))});
+          if(action==="files" && request.method==="GET") return json(request,{ok:true,files:await devFiles(env,proj.id)});
+          if(action==="files" && request.method==="POST") { const r=await devSaveFile(env,proj.id,body.path,body.content,body.note);
+            return json(request,r,r.ok?200:400); }
+          if(action==="plan" && request.method==="POST") return json(request,{ok:true,plan:architecturePlan(proj.name,body.description||proj.description),ciWorkflow:ciWorkflowYaml()});
+          if(action==="review" && request.method==="POST") return json(request,{ok:true,review:securityReview(await devFiles(env,proj.id))});
+          if(action==="generate" && request.method==="POST") {
+            if(!body.prompt) return json(request,{ok:false,error:"prompt required"},400);
+            const files=await devFiles(env,proj.id);
+            const msgs=[{role:"system",content:"You are NEXUS coding model. Output ONLY complete file code, no markdown fences, no secrets, zero dependencies unless asked."},
+              {role:"user",content:"Project: "+proj.name+"\nExisting files: "+files.map(f=>f.path).join(", ")+"\nTask: "+String(body.prompt).slice(0,4000)}];
+            const out=await modelChat(env,msgs,{taskType:"coding",simulate:body.simulate,sensitive:true});
+            if(!out.ok) return json(request,{ok:false,error:out.error,attempts:out.attempts,note:"checkpoint: retry after free quota reset, never paid"},503);
+            const code=out.text.replace(/^```[a-z]*\n?/i,"").replace(/\n?```$/,"");
+            const saved=body.path?await devSaveFile(env,proj.id,body.path,code,"generated by "+out.provider+"/"+out.model):null;
+            return json(request,{ok:true,provider:out.provider,model:out.model,latencyMs:out.latencyMs,attempts:out.attempts,code,saved}); }
+          if(action==="versions" && request.method==="GET") {
+            const rows=await dbAll(env,"SELECT id,project_id,path,version,note,created_at FROM dev_versions WHERE project_id=? ORDER BY created_at DESC LIMIT 50",[proj.id]);
+            return json(request,{ok:true,versions:rows?rows.map(r=>({id:r.id,path:r.path,version:r.version,note:r.note,createdAt:r.created_at}))
+              :memStore.devVersions.filter(v=>v.projectId===proj.id).map(v=>({id:v.id,path:v.path,version:v.version,note:v.note,createdAt:v.createdAt}))}); }
+          if(action==="rollback" && request.method==="POST") {
+            const rows=await dbAll(env,"SELECT * FROM dev_versions WHERE id=? AND project_id=?",[body.versionId,proj.id]);
+            const ver=rows?.length?{path:rows[0].path,content:rows[0].content,version:rows[0].version}
+              :memStore.devVersions.find(v=>v.id===body.versionId&&v.projectId===proj.id);
+            if(!ver) return json(request,{ok:false,error:"version not found"},404);
+            const r=await devSaveFile(env,proj.id,ver.path,ver.content,"rollback to v"+ver.version);
+            return json(request,{ok:true,rolledBackTo:{path:ver.path,version:ver.version},saved:r}); }
+          if(action==="deploy-request" && request.method==="POST") {
+            const gate=await approvalGate(env,null,"dev_deploy",proj.name+" -> Pages/Workers free ("+(body.target||"preview")+")",body.approvalId);
+            if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"deployment needs user approval"},403);
+            return json(request,{ok:true,approved:true,deploy:{frontend:"push to main -> GitHub Pages",backend:"push to main -> Workers Builds npx wrangler deploy",cost:"Rs 0 free plans only",preview:"https://sonu-mj.github.io/nexus/demo-app/"}}); }
+          if(action==="github-commit" && request.method==="POST") {
+            const gate=await approvalGate(env,null,"dev_github_commit",proj.repo+" "+(body.path||""),body.approvalId);
+            if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"GitHub commit needs user approval"},403);
+            if(!env.GITHUB_TOKEN) return json(request,{ok:false,error:"GITHUB_TOKEN secret not configured (fine-grained, contents:write, this repo only)"},503);
+            const clean=sanitizeDevPath(body.path); if(!clean) return json(request,{ok:false,error:"invalid path"},400);
+            const file=(await devFiles(env,proj.id)).find(f=>f.path===clean); if(!file) return json(request,{ok:false,error:"file not in workspace"},404);
+            const gh=await fetch("https://api.github.com/repos/"+proj.repo+"/contents/"+clean,{method:"PUT",
+              headers:{Authorization:"Bearer "+env.GITHUB_TOKEN,"Content-Type":"application/json","User-Agent":"NEXUS"},
+              body:JSON.stringify({message:body.message||("NEXUS dev: "+clean),content:btoa(unescape(encodeURIComponent(file.content)))})});
+            return json(request,{ok:gh.ok,status:gh.status,path:clean,note:"token used server-side only"},gh.ok?200:502); }
+        }
+        return json(request,{ok:false,error:"unknown dev route",routes:["GET /api/dev/status","GET|POST /api/dev/projects","GET /api/dev/projects/:id","GET|POST /api/dev/projects/:id/files","POST /api/dev/projects/:id/plan|generate|review|rollback|deploy-request|github-commit","GET /api/dev/projects/:id/versions"]},404);
       }
       return json(request,{ok:false,error:"unknown api route",routes:["GET /api/tools","POST /api/tools/run","GET|POST /api/memory","GET|POST /api/conversations","GET /api/conversations/:id","GET|POST /api/tasks","POST /api/tasks/:id/pause|resume|cancel","GET|POST /api/workflows","GET /api/approvals","POST /api/approvals/:id/decide","GET /api/logs","GET /api/browser","POST /api/stop"]},404);
     }
