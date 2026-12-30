@@ -447,7 +447,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [] };
+const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -472,6 +472,10 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS improvement_reports(id TEXT PRIMARY KEY,report_date TEXT,body TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS provider_discoveries(id TEXT PRIMARY KEY,provider TEXT,model TEXT,status TEXT,evidence TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS deployment_versions(id TEXT PRIMARY KEY,version TEXT,note TEXT,status TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS storage_registry(id TEXT PRIMARY KEY,name TEXT,size_bytes INTEGER,type TEXT,project TEXT,importance TEXT,location TEXT,content_hash TEXT,retention TEXT,backup_status TEXT,sensitivity TEXT,status TEXT,notes TEXT,created_at TEXT,last_accessed_at TEXT,updated_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_storage_hash ON storage_registry(content_hash,status)",
+    "CREATE INDEX IF NOT EXISTS idx_storage_loc ON storage_registry(location,status)",
+    "CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -617,6 +621,37 @@ async function runDiscovery(env) {
     await dbRun(env,"INSERT INTO provider_discoveries(id,provider,model,status,evidence,created_at) VALUES(?,?,?,?,?,?)",[c.id,c.provider,c.model,c.status,c.evidence,c.at]);
   return { verifiedFreeModels: verified.length, sources: reg.sources, errors: reg.errors, candidates,
     note: "Candidates stay disabled; enabling requires official verification + key + live test." };
+}
+
+// ---- Storage Intelligence: registry (metadata only), policy, monitoring ----
+// Credentials refused; deletion approval-gated + soft; Drive pending OAuth.
+const storageRow=(r)=>({id:r.id,name:r.name,sizeBytes:r.size_bytes,type:r.type,project:r.project,importance:r.importance,location:r.location,contentHash:r.content_hash,retention:r.retention,backupStatus:r.backup_status,sensitivity:r.sensitivity,status:r.status,notes:r.notes,createdAt:r.created_at,lastAccessedAt:r.last_accessed_at,updatedAt:r.updated_at});
+async function listStorage(env){
+  const rows=await dbAll(env,"SELECT * FROM storage_registry ORDER BY updated_at DESC LIMIT 1000");
+  return rows?rows.map(storageRow):memStore.storage;
+}
+async function saveStorage(env,e){
+  e.id=e.id||uid("file"); e.updatedAt=nowIso(); e.createdAt=e.createdAt||e.updatedAt; e.lastAccessedAt=e.lastAccessedAt||e.createdAt;
+  const i=memStore.storage.findIndex(x=>x.id===e.id); if(i>=0)memStore.storage[i]=e; else memStore.storage.unshift(e);
+  memStore.storage=memStore.storage.slice(0,1000);
+  await dbRun(env,"INSERT INTO storage_registry(id,name,size_bytes,type,project,importance,location,content_hash,retention,backup_status,sensitivity,status,notes,created_at,last_accessed_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,size_bytes=excluded.size_bytes,type=excluded.type,project=excluded.project,importance=excluded.importance,location=excluded.location,content_hash=excluded.content_hash,retention=excluded.retention,backup_status=excluded.backup_status,sensitivity=excluded.sensitivity,status=excluded.status,notes=excluded.notes,last_accessed_at=excluded.last_accessed_at,updated_at=excluded.updated_at",
+    [e.id,e.name,e.sizeBytes,e.type,e.project,e.importance,e.location,e.contentHash,e.retention,e.backupStatus,e.sensitivity,e.status,e.notes,e.createdAt,e.lastAccessedAt,e.updatedAt]);
+  return e;
+}
+async function registerArtifact(env,body){
+  const driveConnected=Boolean(env.GOOGLE_DRIVE_CONNECTED);
+  const decision=decideStorage(body,{driveConnected});
+  const input={...body};
+  if(body.content!=null && !isCredentialArtifact(body)){ input.contentHash=await sha256Hex(body.content); input.sizeBytes=input.sizeBytes??new TextEncoder().encode(String(body.content)).length; }
+  delete input.content; // content never stored in registry
+  const n=normalizeRegistryEntry(input,decision,nowIso());
+  if(n.error) return {error:n.error,decision};
+  const existing=await listStorage(env);
+  const dup=findDuplicates(existing,n.entry);
+  if(dup.isDuplicate && !body.allowDuplicate)
+    return {duplicate:true,decision,duplicates:dup,note:"exact hash duplicate: reuse existing copy, second copy not registered (allowDuplicate:true to override)"};
+  const saved=await saveStorage(env,n.entry);
+  return {saved,decision,duplicates:dup};
 }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
@@ -943,7 +978,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -1309,6 +1344,76 @@ export default {
             return json(request,{ok:gh.ok,status:gh.status,path:clean,note:"token used server-side only"},gh.ok?200:502); }
         }
         return json(request,{ok:false,error:"unknown dev route",routes:["GET /api/dev/status","GET|POST /api/dev/projects","GET /api/dev/projects/:id","GET|POST /api/dev/projects/:id/files","POST /api/dev/projects/:id/plan|generate|review|rollback|deploy-request|github-commit","GET /api/dev/projects/:id/versions"]},404);
+      }
+
+      if (seg[1] === "storage") {
+        const driveConnected=Boolean(env.GOOGLE_DRIVE_CONNECTED);
+        if (seg[2] === "status" && request.method === "GET") {
+          const entries=await listStorage(env);
+          return json(request,{ok:true,module:"storage-intelligence",persistence:persistence(env),
+            locations:Object.entries(LOCATIONS).map(([id,l])=>({id,...l,authorized:id==="google-drive"?driveConnected:l.authorized})),
+            monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),
+            drive:{connected:driveConnected,authNeeded:!driveConnected,
+              note:driveConnected?"authorized Drive account(s) connected":"connect AFTER policies: user OAuth consent per Google account; tokens go to Worker secrets, never registry/files; multiple accounts registered in storage_accounts"},
+            rules:"metadata only; credentials in secret store only; never delete without approval; duplicate hash reuse; no blind uploads",zeroCost:true}); }
+        if (seg[2] === "audit" && request.method === "GET")
+          return json(request,{ok:true,audit:AUDIT,checkedAt:"2026-12-30",
+            neverRetain:["passwords","OTPs","API keys in files","card data","private keys","browser cookies exported to files"],
+            backupGaps:["D1 has no automated backup until Drive export connected","dashboard localStorage is not backup"]});
+        if (seg[2] === "policy" && request.method === "POST")
+          return json(request,{ok:true,decision:decideStorage(body,{driveConnected})});
+        if (seg[2] === "monitor" && request.method === "GET") {
+          const entries=await listStorage(env);
+          return json(request,{ok:true,monitor:monitor(entries,{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),persistence:persistence(env)}); }
+        if (seg[2] === "registry" && request.method === "GET" && !seg[3]) {
+          let entries=await listStorage(env);
+          for(const k of ["location","type","project","importance","status"]) if(url.searchParams.get(k)) entries=entries.filter(e=>e[k]===url.searchParams.get(k));
+          if(url.searchParams.get("q")) entries=entries.filter(e=>e.name.toLowerCase().includes(url.searchParams.get("q").toLowerCase()));
+          return json(request,{ok:true,entries,persistence:persistence(env)}); }
+        if (seg[2] === "registry" && request.method === "POST" && !seg[3]) {
+          const r=await registerArtifact(env,body);
+          if(r.error) return json(request,{ok:false,error:r.error,decision:r.decision},400);
+          if(r.duplicate) return json(request,{ok:false,duplicate:true,...r},409);
+          return json(request,{ok:true,...r,persistence:persistence(env)}); }
+        if (seg[2] === "registry" && seg[3] && seg[4] === "access" && request.method === "POST") {
+          const e=(await listStorage(env)).find(x=>x.id===seg[3]); if(!e) return json(request,{ok:false,error:"entry not found"},404);
+          e.lastAccessedAt=nowIso(); return json(request,{ok:true,saved:await saveStorage(env,e)}); }
+        if (seg[2] === "registry" && seg[3] && seg[4] === "backup" && request.method === "POST") {
+          const e=(await listStorage(env)).find(x=>x.id===seg[3]); if(!e) return json(request,{ok:false,error:"entry not found"},404);
+          if(!["backed-up","backup-gap","not-required"].includes(body.backupStatus)) return json(request,{ok:false,error:"backupStatus must be backed-up|backup-gap|not-required"},400);
+          e.backupStatus=body.backupStatus; return json(request,{ok:true,saved:await saveStorage(env,e)}); }
+        if (seg[2] === "registry" && seg[3] && seg[4] === "delete-request" && request.method === "POST") {
+          const e=(await listStorage(env)).find(x=>x.id===seg[3]); if(!e) return json(request,{ok:false,error:"entry not found"},404);
+          const approval=await makeApproval(env,"storage_delete",e.id+" "+e.name);
+          return json(request,{ok:true,approval,note:"nothing deleted; approve in dashboard, then POST delete with approvalId"},403); }
+        if (seg[2] === "registry" && seg[3] && seg[4] === "delete" && request.method === "POST") {
+          const e=(await listStorage(env)).find(x=>x.id===seg[3]); if(!e) return json(request,{ok:false,error:"entry not found"},404);
+          const rows=await dbAll(env,"SELECT * FROM approvals WHERE id=?",[body.approvalId||""]);
+          const appr=rows?.[0]||memStore.approvals.find(x=>x.id===body.approvalId);
+          if(!appr||appr.status!=="approved"||appr.action!=="storage_delete"||!String(appr.detail).startsWith(e.id))
+            return json(request,{ok:false,error:"approved storage_delete approval for this entry required; never delete without approval"},403);
+          e.status="deleted"; const saved=await saveStorage(env,e);
+          await logEvent(env,"storage_deleted",e.id+" "+e.name);
+          return json(request,{ok:true,deleted:saved,note:"soft delete (registry tombstone); underlying file removal follows its location process"}); }
+        if (seg[2] === "registry" && seg[3] && request.method === "DELETE")
+          return json(request,{ok:false,error:"direct delete refused: use delete-request + approval"},403);
+        if (seg[2] === "seed" && request.method === "POST") {
+          const saved=[]; for(const seed of SEED_ENTRIES){ const r=await registerArtifact(env,{...seed,allowDuplicate:true}); if(r.saved)saved.push(r.saved); }
+          return json(request,{ok:true,seeded:saved.length,entries:saved,monitor:monitor(await listStorage(env),{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)})}); }
+        if (seg[2] === "demo" && request.method === "POST") {
+          const report=await registerArtifact(env,{name:"storage-demo-report.md",type:"markdown",project:"storage-demo",importance:"high",content:"# Demo report\nStorage Intelligence demo artifact."});
+          const dup=await registerArtifact(env,{name:"storage-demo-report-copy.md",type:"markdown",project:"storage-demo",importance:"high",content:"# Demo report\nStorage Intelligence demo artifact."});
+          const cred=decideStorage({name:".env",type:"credential"},{driveConnected});
+          const shot=decideStorage({name:"page.png",type:"screenshot",sizeBytes:180000},{driveConnected});
+          const big=decideStorage({name:"dataset.zip",type:"archive",sizeBytes:40*1024*1024,importance:"high"},{driveConnected});
+          return json(request,{ok:true,demo:{registered:report.saved||report,duplicateAttempt:dup,credentialDecision:cred,screenshotDecision:shot,largeFileDecision:big},
+            monitor:monitor(await listStorage(env),{driveConnected,adminTokenSet:Boolean(env.NEXUS_ADMIN_TOKEN)}),
+            note:"duplicate refused by hash; credential routed to secret store; screenshot temporary; large file held for Drive auth"}); }
+        if (seg[2] === "accounts" && request.method === "GET") {
+          const rows=await dbAll(env,"SELECT * FROM storage_accounts ORDER BY created_at");
+          return json(request,{ok:true,accounts:rows||[],driveConnected,
+            note:"register each authorized Drive account here after OAuth consent; tokens only in Worker secrets"}); }
+        return json(request,{ok:false,error:"unknown storage route",routes:["GET /api/storage/status|audit|monitor|registry|accounts","POST /api/storage/policy|registry|seed|demo","POST /api/storage/registry/:id/access|backup|delete-request|delete"]},404);
       }
       return json(request,{ok:false,error:"unknown api route",routes:["GET /api/tools","POST /api/tools/run","GET|POST /api/memory","GET|POST /api/conversations","GET /api/conversations/:id","GET|POST /api/tasks","POST /api/tasks/:id/pause|resume|cancel","GET|POST /api/workflows","GET /api/approvals","POST /api/approvals/:id/decide","GET /api/logs","GET /api/browser","POST /api/stop"]},404);
     }

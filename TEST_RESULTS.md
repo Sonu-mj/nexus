@@ -73,3 +73,11 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - Real request: POST https://nexus-api.crazzyjadu.workers.dev/chat, prompt "Reply NEXUS OK", explicit model command-a-03-2025.
 - Result: HTTP 200, ok:true, provider cohere, servedModel command-a-03-2025, single attempt status ok (no fallback), latencyMs 3041, totalLatencyMs 3709, persistence d1. Response text was a verbose explanation about "NEXUS OK" rather than the exact two words, but a genuine Cohere completion.
 - This supersedes the earlier Cohere HTTP 401 above: COHERE_API_KEY secret now holds a valid Cohere trial key (previously the OpenRouter key had been pasted). Cohere is connected and tested live.
+
+## Storage Intelligence (2026-12-30)
+- tests/storage.test.js: 8/8 (audit coverage, credential/OTP policy,
+  source/records/screenshot/large-file routing, SHA-256 duplicate +
+  probable detection, monitor totals/warnings/growth, API register +
+  duplicate 409 + credential 400 + content not stored, approval-gated
+  soft delete with direct-delete refusal, status/audit/seed/demo).
+- Full suite: 64/64 pass. No model quota spent (deterministic policy).

@@ -41,3 +41,9 @@ CREATE INDEX IF NOT EXISTS idx_bench_model ON model_benchmarks(provider,model,ta
 -- Adaptive learning: five systems (preference/correction/experience/approval/performance)
 CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_learning_system ON learning_entries(system,status,updated_at);
+
+-- Storage Intelligence: registry is METADATA ONLY (never content/credentials)
+CREATE TABLE IF NOT EXISTS storage_registry(id TEXT PRIMARY KEY,name TEXT,size_bytes INTEGER,type TEXT,project TEXT,importance TEXT,location TEXT,content_hash TEXT,retention TEXT,backup_status TEXT,sensitivity TEXT,status TEXT,notes TEXT,created_at TEXT,last_accessed_at TEXT,updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_storage_hash ON storage_registry(content_hash,status);
+CREATE INDEX IF NOT EXISTS idx_storage_loc ON storage_registry(location,status);
+CREATE TABLE IF NOT EXISTS storage_accounts(id TEXT PRIMARY KEY,provider TEXT,label TEXT,authorized INTEGER,quota_bytes INTEGER,used_bytes INTEGER,status TEXT,created_at TEXT,updated_at TEXT);

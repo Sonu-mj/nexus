@@ -52,3 +52,16 @@ chat/tasks/feedback, latest-explicit-wins, low-risk auto-apply via prompt
 injection + style enforcement, scoped expiring one-time approvals, secret/OTP
 refusal, correct/delete, dashboard panel, new-session correction demo.
 See ADAPTIVE_LEARNING.md. Tests 56/56.
+
+## Storage Intelligence (2026-12-30)
+Audit of all data locations (GitHub/Pages/D1/secrets/memory/localStorage/
+temp/never-retain) with permanence, growth, backup, retention. Centralized
+D1 storage_registry (metadata only, SHA-256 hash, importance, location,
+retention, backup status, created/accessed) + storage_accounts for future
+Drive accounts. Deterministic policy engine routes artifacts (credentials
+to secret store only, temp to memory, source to GitHub, records to D1,
+large files held for Drive), exact-duplicate refusal by hash, monitoring
+with warnings (backup gap, quota, duplicates, stale, Drive not connected),
+approval-gated soft delete only. Dashboard panel. Google Drive NOT yet
+connected: needs user OAuth consent per account, tokens to Worker secrets.
+See STORAGE_INTELLIGENCE.md. Tests 64/64.

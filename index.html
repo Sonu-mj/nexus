@@ -39,7 +39,12 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <small>Five systems: preference, correction, experience, approval, performance. Wrong memory? Correct or delete it below.</small></section>
 <section class="card"><h2>Approvals</h2><div id="approvals">-</div><small>Send/post/submit actions always need your approval.</small></section>
 <section class="card"><h2>Scheduled Tasks</h2><p><small>Cloudflare Cron Trigger config is in wrangler.toml (daily 09:00 IST example). Enable after Worker deploy. No fake schedules shown.</small></p></section>
-<section class="card"><h2>Files / Artifacts</h2><p><small>Generated files appear in task results. Cloud storage: Cloudflare D1/R2 free or Supabase free after account setup.</small></p></section>
+<section class="card"><h2>Storage Intelligence</h2><div id="storage">-</div>
+<input id="storname" placeholder="Artifact name, e.g. report.md"><input id="stortype" placeholder="Type: markdown, source, archive, screenshot, credential">
+<input id="storsize" placeholder="Size bytes (optional)"><select id="storimp"><option>normal</option><option>critical</option><option>high</option><option>low</option><option>disposable</option></select>
+<button onclick="storageAction('policy')">Check Policy</button><button class="ghost" onclick="storageAction('register')">Register Artifact</button>
+<button class="ghost" onclick="storageAction('seed')">Seed Audit Registry</button><button class="ghost" onclick="storageAction('demo')">Run Demo</button>
+<pre id="storageout">Registry holds metadata only, never content or credentials. Duplicates detected by SHA-256 hash. Nothing deleted without your approval. Google Drive connects only after your OAuth consent per account.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
@@ -135,5 +140,20 @@ async function learnAction(act){$('learnout').textContent='Running '+act+'...';
   :await api('/api/learn/observe',{method:'POST',body:JSON.stringify({message:$('learntext').value})});
   $('learnout').textContent=JSON.stringify(r,null,2).slice(0,4000);
  }catch(e){$('learnout').textContent=act+' failed: '+e.message} loadLearn();}
-$('regfilter').onchange=loadRegistry;loadLearn();loadImprove();loadDev();$('api').value=apiBase();loadAll();loadRegistry();
+
+async function loadStorage(){try{const d=await api('/api/storage/status');const r=await api('/api/storage/registry');const m=d.monitor;
+ $('storage').innerHTML='<small>'+m.totalEntries+' entries | '+m.totalBytes+' bytes registered | D1 quota '+m.quotas.d1.pct+'% of 5GB | Drive: '+(d.drive.connected?'connected':'NOT connected (OAuth consent needed)')+' | '+d.persistence+'</small>'
+ +'<br><small><b>By location:</b> '+Object.entries(m.byLocation).map(([k,v])=>k+' '+v.count+' ('+v.bytes+'B)').join(' | ')+'</small>'
+ +'<br><small><b>Warnings:</b> '+(m.warnings.join(' | ')||'none')+'</small>'
+ +(r.entries||[]).slice(0,15).map(x=>`<div class="row"><span>${x.name}<br><small>${x.type} | ${x.project} | ${x.importance} | ${x.sizeBytes??'size unknown'}B | retention ${x.retention} | backup ${x.backupStatus}</small></span><span>${x.location}<br><button class="ghost" onclick="storageDelete('${x.id}')">Request Delete</button></span></div>`).join('');
+ }catch(e){$('storage').textContent='Storage unreachable: '+e.message}}
+async function storageDelete(id){try{const r=await fetch(apiBase()+'/api/storage/registry/'+id+'/delete-request',{method:'POST',headers:headers(),body:'{}'});$('storageout').textContent=JSON.stringify(await r.json(),null,2);}catch(e){$('storageout').textContent=e.message}loadAll();}
+async function storageAction(act){$('storageout').textContent='Running '+act+'...';
+ try{let r;const body={name:$('storname').value||'report.md',type:$('stortype').value||'markdown',sizeBytes:$('storsize').value?Number($('storsize').value):null,importance:$('storimp').value,project:'nexus'};
+  if(act==='policy')r=await api('/api/storage/policy',{method:'POST',body:JSON.stringify(body)});
+  else if(act==='register')r=await api('/api/storage/registry',{method:'POST',body:JSON.stringify(body)});
+  else r=await api('/api/storage/'+act,{method:'POST',body:'{}'});
+  $('storageout').textContent=JSON.stringify(r,null,2).slice(0,4000);
+ }catch(e){$('storageout').textContent=act+' result: '+e.message} loadStorage();}
+$('regfilter').onchange=loadRegistry;loadStorage();loadLearn();loadImprove();loadDev();$('api').value=apiBase();loadAll();loadRegistry();
 </script></body></html>
