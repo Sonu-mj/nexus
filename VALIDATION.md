@@ -28,7 +28,7 @@ Real-task quality: 0.875 -> 1.00 (8 real tasks). Total validation time
 1. `/models` live 206,516B / up to 16.7s cold (catalog+ranked duplicated),
    `/health` 30,751B. Fix: `?compact=1` (ranked top 25, catalog omitted,
    slim providers), `?limit=`; dashboard now uses compact. Local compact
-   models 90,886B -> 29,219B (-68%). Live compact takes effect on deploy.
+   models 90,886B -> 29,219B (-68%). Live verified after deploy: health compact 54,144B -> 1,761B, models compact 206,516B/12.1s -> 28,586B/0.40s (compact skips cold discovery + D1 schema stall).
 2. Device job result replay accepted twice (duplicate consequential risk).
    Fix: `jobResultGate` — terminal 409, wrong device 403, unclaimed 409,
    lease-expired 409, expired 410; idempotency-key dedupe on create;
