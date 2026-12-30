@@ -44,3 +44,15 @@ Result: 10/10 node tests pass.
   regression + deployment gate incl. security-ack, daily report, full API
   flow experience->learn->regression->approval->deploy gate, rollback gate).
 - Full suite: 48/48 pass. No live model quota spent by improvement tests.
+
+## Live provider tests 2026-12-30 evening IST (deployed Worker, real requests)
+Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", explicit model each.
+- Gemini gemini-3.5-flash-lite: OK, 7184ms (8911ms earlier). gemini-2.5-flash/-lite: HTTP 404 retired for this account, removed from seed+gate. gemini-3.6-flash: 503 transient, fallback OK.
+- Groq openai/gpt-oss-20b: OK 354ms. gpt-oss-120b fallback OK 177-484ms.
+- OpenRouter openrouter/free: OK 441ms, served liquid/lfm-3-1.7b:free.
+- Cohere command-a-03-2025: HTTP 401. Error detail shows stored secret is the OpenRouter key (masked ending 33b3), wrong paste. Adapter verified correct (v2/chat, Bearer, X-Client-Name, key trim). Needs Cohere trial key re-pasted into COHERE_API_KEY secret. Fallback to Groq OK.
+- Z.AI glm-4.7-flash: OK 3053ms. glm-4.5-flash: 429 rate limited, cooldown set, fallback OK.
+- Cloudflare Workers AI @cf/openai/gpt-oss-20b: OK 834ms, env.AI bound.
+- NVIDIA: auth OK after NVIDIA_PROTOTYPING_OK var moved into wrangler.toml (dashboard var was overwritten by Builds deploy). Seed models EOL (410 llama-3.3-70b/nemotron-super, 404 deepseek-r1); discovery via integrate.api.nvidia.com/v1/models added, pending deploy verification.
+- Discovery live: gemini 9, groq 3, openrouter 15, cohere 401 (wrong secret), registry 61 total before Gemini fix.
+- Unit tests 37/37 pass.
