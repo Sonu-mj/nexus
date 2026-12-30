@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEXUS - Personal Cloud AI Agent</title><style>
+body{font-family:system-ui,Arial,sans-serif;margin:0;background:#0b1020;color:#e8ecf8}header{padding:16px 20px;background:#121a33;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+h1{margin:0;font-size:22px}.badge{background:#1d2a52;padding:4px 10px;border-radius:20px;font-size:12px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;padding:16px}.card{background:#141d38;border:1px solid #26335f;border-radius:14px;padding:16px}
+input,textarea,select{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #33427a;background:#0b1020;color:#fff;margin:6px 0}
+button{background:#4f7cff;color:#fff;border:0;padding:10px 14px;border-radius:8px;cursor:pointer;margin:4px 4px 4px 0}button.danger{background:#d33}button.ghost{background:#26335f}
+pre{white-space:pre-wrap;word-break:break-word;background:#0b1020;padding:10px;border-radius:8px;max-height:300px;overflow:auto;font-size:13px}
+small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-bottom:1px solid #26335f;padding:6px 0;font-size:13px}
+</style></head><body>
+<header><div><h1>NEXUS</h1><small>Personal cloud AI agent for Jadhav Srinivas Maruti - zero rupee budget</small></div>
+<div><span class="badge" id="mode">checking...</span> <button class="danger" onclick="stopAll()">Emergency Stop</button></div></header>
+<main>
+<section class="card"><h2>AI Chat / New Task</h2>
+<textarea id="goal" rows="4" placeholder="Example: Research https://example.com and summarize it. Or: Plan my internship outreach for Bangalore startups"></textarea>
+<button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button>
+<pre id="out">Ready. Without API keys NEXUS runs in clearly labelled DEMO mode. Add free keys server-side for real LLM.</pre></section>
+<section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
+<section class="card"><h2>Model Providers / Quota</h2><div id="providers">-</div><small>Paid providers are blocked by zero-cost guard. Browser runtime free: Cloudflare 10 min/day, Browserbase 1 hr, Browserless 1000 units/mo. 8h/day browser is NOT possible free.</small></section>
+<section class="card"><h2>Memory</h2><input id="memq" placeholder="Search memory"><button onclick="searchMem()">Search</button>
+<input id="memtext" placeholder="Add memory: preference, fact, workflow note"><button onclick="addMem()">Save Memory</button><div id="memory">-</div></section>
+<section class="card"><h2>Workflows</h2><div id="workflows">-</div><small>Save a completed task as reusable workflow from Task History.</small></section>
+<section class="card"><h2>Approvals</h2><div id="approvals">-</div><small>Send/post/submit actions always need your approval.</small></section>
+<section class="card"><h2>Scheduled Tasks</h2><p><small>Cloudflare Cron Trigger config is in wrangler.toml (daily 09:00 IST example). Enable after Worker deploy. No fake schedules shown.</small></p></section>
+<section class="card"><h2>Files / Artifacts</h2><p><small>Generated files appear in task results. Cloud storage: Cloudflare D1/R2 free or Supabase free after account setup.</small></p></section>
+<section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
+<section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
+<input id="api" placeholder="https://nexus.your-subdomain.workers.dev">
+<label><small>Admin token (stored only in this browser)</small></label><input id="token" type="password">
+<button onclick="saveSettings()">Save Settings</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets / server .env only.</small></p></section>
+</main><script>
+const $=id=>document.getElementById(id);
+let local={tasks:JSON.parse(localStorage.getItem('nexus_tasks')||'[]'),memory:JSON.parse(localStorage.getItem('nexus_memory')||'[]')};
+function apiBase(){return localStorage.getItem('nexus_api')||''}
+function headers(){const t=localStorage.getItem('nexus_token');return{'content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})}}
+async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,headers:headers()});if(!r.ok)throw new Error(await r.text());return r.json()}
+function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());localStorage.setItem('nexus_token',$('token').value);loadAll()}
+async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Running...';
+ try{const t=await api('/api/tasks',{method:'POST',body:JSON.stringify({goal})});$('out').textContent=JSON.stringify(t,null,2);}
+ catch(e){ // GitHub Pages static fallback: honest demo in browser
+   const t={id:Date.now(),goal,status:'completed (browser demo)',result:{demo:true,text:'[DEMO - backend not connected] Task saved locally. Deploy Cloudflare Worker and set API URL in Settings for real execution. Goal: '+goal}};
+   local.tasks.unshift(t);localStorage.setItem('nexus_tasks',JSON.stringify(local.tasks));$('out').textContent=JSON.stringify(t,null,2);}
+ loadAll();}
+async function chat(){try{$('out').textContent=JSON.stringify(await api('/api/chat',{method:'POST',body:JSON.stringify({message:$('goal').value})}),null,2)}catch(e){$('out').textContent='[DEMO] Backend not connected. '+$('goal').value}}
+async function stopAll(){try{await api('/api/stop',{method:'POST',body:'{}'})}catch{} $('out').textContent='Emergency stop sent.'}
+async function addMem(){const text=$('memtext').value;try{await api('/api/memory',{method:'POST',body:JSON.stringify({text})})}catch{local.memory.unshift({text});localStorage.setItem('nexus_memory',JSON.stringify(local.memory))}searchMem()}
+async function searchMem(){let m;try{m=await api('/api/memory?q='+encodeURIComponent($('memq').value))}catch{m=local.memory}$('memory').innerHTML=m.map(x=>`<div class="row"><span>${x.text}</span></div>`).join('')||'No memory yet'}
+async function loadAll(){
+ try{const h=await api('/api/health');$('mode').textContent=h.mode||'connected';
+  $('providers').innerHTML=h.providers.map(p=>`<div class="row"><span>${p.name}</span><span>${p.enabled?(p.keyConfigured?'key set':'no key'):'BLOCKED paid'}</span></div>`).join('');
+  const tasks=await api('/api/tasks');$('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
+  $('workflows').innerHTML=(await api('/api/workflows')).map(w=>`<div class="row"><span>${w.name}</span><span>${w.validated?'validated':''}</span></div>`).join('')||'No workflows';
+  $('approvals').innerHTML=(await api('/api/approvals')).map(a=>`<div class="row"><span>${a.detail.slice(0,60)}</span><span>${a.status}</span></div>`).join('')||'No approvals pending';
+  $('logs').innerHTML=(await api('/api/logs')).slice(0,10).map(l=>`<div class="row"><span>${l.event}</span><span>${l.at.slice(0,16)}</span></div>`).join('')||'-';
+ }catch(e){$('mode').textContent='static demo - backend not connected';
+  $('providers').innerHTML='Gemini / Groq / OpenRouter :free / Cloudflare AI adapters ready server-side. Mistral, Cerebras, GitHub Models blocked: no permanent free tier.';
+  $('tasks').innerHTML=local.tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
+  $('workflows').textContent='No workflows';$('approvals').textContent='No approvals pending';$('logs').textContent='-';}
+ searchMem();}
+$('api').value=apiBase();loadAll();
+</script></body></html>

@@ -1,0 +1,2 @@
+# Security
+Admin token auth, secrets only in Worker secrets/.env, never frontend/chat. Policy layer: approval before send/post/submit/purchase/delete/create-account; blocked shell/banking/password/CAPTCHA-bypass/unauthorized access. Web content untrusted, injection flags. Audit logs. Emergency stop. Zero-cost guard blocks non-free providers and non-:free OpenRouter models. No multiple accounts to bypass quotas.
