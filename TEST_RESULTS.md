@@ -120,3 +120,9 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   rate limit 429 after 5 failures. Full suite 89/89 pass.
 - Live authenticated chat pending NEXUS_ADMIN_TOKEN secret (browser paste,
   never chat). Until set, login/private APIs return 503 fail-closed.
+- Live 2026-12-30 after push d2f3be2 (Workers Builds + Pages): /health ok,
+  adminAuthConfigured=true, secureLogin advertised; POST /api/auth/login
+  with wrong token 401, GET /api/auth/session unauthenticated 401,
+  POST /chat unauthenticated 401; dashboard Login button live.
+  Authenticated login/chat verification needs the user to login once in
+  the dashboard (admin token never shared with agent/chat).
