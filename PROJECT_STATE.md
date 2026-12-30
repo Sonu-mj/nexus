@@ -207,3 +207,13 @@ retire failing, hierarchical context assembly budget/conflict, replan
 temporary/permanent, quota-header parsing, benchmark aggregation, unit/full
 test split. Tests 126/126. Pending real: laptop pairing, provider fallback
 call, Drive OAuth, browser host, CI scope.
+
+## Real-world acceptance 2026-12-31
+ACCEPTANCE.md: live AI Horde reasoning/coding/planning quality 0.67
+(reasoning wrong), live fallback primary marked unavailable -> AI Horde real
+answer 23.1s, local Chromium multi-step, complete app build/test/debug,
+27.1-min actual long task 15 checkpoints interruption+resume errors 0,
+learning correction new session, lost-ack safety fix (consequential expired
+lease -> uncertain reconciliation, never re-offered; idempotency dedupe all
+statuses). Tests 128/128. Pending real: authenticated tool calling/laptop
+pairing/OAuth. Rs 0, 4 AI Horde + 1 Pollinations attempt quota.

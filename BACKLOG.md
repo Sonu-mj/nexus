@@ -426,3 +426,9 @@ compact payloads, secure job gate/idempotency/binding, versioned skills,
 context assembly, replan, quota headers, benchmark aggregation. Tests 126/126.
 OPEN: monolith gradual split, claim-level verification, semantic paraphrase,
 embeddings only if unseen-benchmark gain. BLOCKED-USER unchanged.
+
+## 2026-12-31 Acceptance
+DONE-VERIFIED: ACCEPTANCE.md 7 tests real vs pending labelled, lost-ack
+duplicate fix + uncertain reconciliation, tests 128/128.
+BLOCKED-USER: laptop extension pair, authenticated provider/tool test via
+dashboard session, Drive OAuth consent. OPEN: keyless reasoning quality weak.

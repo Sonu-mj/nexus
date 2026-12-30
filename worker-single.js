@@ -6,7 +6,7 @@ import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveV
 import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
 import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
-import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
+import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, reconcileExpiredJobs, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -1418,7 +1418,9 @@ export default {
         await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
         const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
         if (seg[3] === "poll") {
-          const job = nextJobForDevice(await listDeviceJobs(env), {...dev, capabilities:norm.capabilities});
+          const reconciled = reconcileExpiredJobs(await listDeviceJobs(env));
+          for (const j of reconciled) if (j.status === "uncertain") await saveDeviceJob(env, j);
+          const job = nextJobForDevice(reconciled, {...dev, capabilities:norm.capabilities});
           if (!job) return json(request,{ok:true,job:null,note:"no queued job for this device; poll again on heartbeat"});
           job.status="claimed"; job.deviceId=dev.id; job.leaseUntil=new Date(Date.now()+120000).toISOString();
           await saveDeviceJob(env,job); await logEvent(env,"device_job_claimed",job.id+" "+job.action);
@@ -1567,8 +1569,8 @@ export default {
             execution:"laptop Chrome extension = browser execution worker (queued jobs, poll+result); Android PWA = interface only (chat/approve/view), cannot execute browser actions"}); }
         if (request.method==="POST" && seg[2]==="jobs" && !seg[3]) {
           const v=validateDeviceJob(body); if(v.error) return json(request,{ok:false,error:v.error},400);
-          if (v.job.binding?.idempotencyKey) { const dup=(await listDeviceJobs(env)).find(j=>j.binding?.idempotencyKey===v.job.binding.idempotencyKey && !["done","checkpoint"].includes(j.status));
-            if (dup) return json(request,{ok:true,job:dup,duplicate:true,note:"idempotency key already queued; no duplicate job created"}); }
+          if (v.job.binding?.idempotencyKey) { const dup=(await listDeviceJobs(env)).find(j=>j.binding?.idempotencyKey===v.job.binding.idempotencyKey);
+            if (dup) return json(request,{ok:true,job:dup,duplicate:true,note:"idempotency key already used (status "+dup.status+"); no duplicate job created, even after completion"}); }
           const job={id:uid("job"),...v.job,status:"queued",attempts:0,deviceId:null,leaseUntil:null,createdAt:nowIso()};
           await saveDeviceJob(env,job); await logEvent(env,"device_job_queued",job.id+" "+job.action);
           const sel=selectDevice(await listDevices(env),{capability:job.capability});

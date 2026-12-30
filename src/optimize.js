@@ -299,9 +299,19 @@ export function nextJobForDevice(jobs = [], device = {}, now = Date.now()) {
   if (device.interfaceOnly || device.browserExecution === false) return null;
   const caps = device.capabilities || [];
   return (jobs || []).filter((j) => (j.attempts || 0) < 3 &&
-      (j.status === "queued" || (j.status === "claimed" && j.leaseUntil && Date.parse(j.leaseUntil) <= now)) &&
+      // Lost-ack safety: a consequential job claimed but never acknowledged
+      // may already have succeeded externally. Never re-offer it; it pauses
+      // for reconciliation (see reconcileExpiredJobs) instead of duplicating.
+      (j.status === "queued" || (j.status === "claimed" && !j.consequential && j.leaseUntil && Date.parse(j.leaseUntil) <= now)) &&
       caps.includes(j.capability))
     .sort((a, b) => (a.priority - b.priority) || String(a.createdAt).localeCompare(String(b.createdAt)))[0] || null;
+}
+export function reconcileExpiredJobs(jobs = [], now = Date.now()) {
+  return (jobs || []).map((j) => (j.status === "claimed" && j.consequential &&
+      j.leaseUntil && Date.parse(j.leaseUntil) <= now)
+    ? { ...j, status: "uncertain", leaseUntil: null, updatedAt: new Date(now).toISOString(),
+        note: "consequential action claimed but result acknowledgment lost; paused for reconciliation, never blindly retried" }
+    : j);
 }
 export function jobResultTransition(job, result = {}, now = Date.now()) {
   if (result.ok) return { ...job, status: "done", result: String(result.detail || "ok").slice(0, 2000),
@@ -359,7 +369,7 @@ export function assembleContext(entries = [], query = "", opts = {}) {
 // terminal (replay), not expired. Client approved flag never trusted here.
 export function jobResultGate(job = {}, deviceId, now = Date.now()) {
   if (!job || !job.id) return { ok: false, status: 404, error: "job not found" };
-  if (["done", "checkpoint"].includes(job.status))
+  if (["done", "checkpoint", "uncertain"].includes(job.status))
     return { ok: false, status: 409, error: "duplicate result refused: job already " + job.status + " (no repeat consequential action)" };
   if (job.deviceId && job.deviceId !== deviceId)
     return { ok: false, status: 403, error: "job bound to another device" };
