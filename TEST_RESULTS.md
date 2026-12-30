@@ -56,3 +56,4 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - NVIDIA: auth OK after NVIDIA_PROTOTYPING_OK var moved into wrangler.toml (dashboard var was overwritten by Builds deploy). Seed models EOL (410 llama-3.3-70b/nemotron-super, 404 deepseek-r1); discovery via integrate.api.nvidia.com/v1/models added, pending deploy verification.
 - Discovery live: gemini 9, groq 3, openrouter 15, cohere 401 (wrong secret), registry 61 total before Gemini fix.
 - Unit tests 37/37 pass.
+- NVIDIA discovery live: 22 models, registry total 76. nemotron-3.5-lightning-30b-a3b OK 2941ms, qwen/qwen4-35b-a3b OK 3716ms. EOL seeds replaced, embed/guard models filtered.
