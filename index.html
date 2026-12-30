@@ -59,6 +59,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button class="ghost" onclick="backupStatusUI()">Backup Status</button>
 <button onclick="backupRunUI()">Run Encrypted Backup Now</button>
 <button class="ghost" onclick="backupRestoreUI()">Restore-Test Latest Backup</button>
+<button class="ghost" onclick="driveQueueUI()">Deferred Queue</button><button class="ghost" onclick="driveQueueProcessUI()">Process Queue</button>
 <pre id="driveout">Not checked yet.</pre></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
@@ -90,6 +91,8 @@ async function driveTestUI(){try{driveOut('Uploading test file to Drive...');
  const dl=await api('/api/drive/download?id='+encodeURIComponent(fileId));
  driveOut({uploaded:up.file,deduped:!!up.deduped,verify:ver,downloadSha256:dl.sha256,downloadSizeBytes:dl.sizeBytes,contentMatches:atob(dl.contentBase64)===text,tokenRefresh:'proven: upload/download minted access token from refresh token'});
  }catch(e){driveOut('Drive test failed: '+e.message)}}
+async function driveQueueUI(){try{driveOut(await api('/api/drive/queue'))}catch(e){driveOut('Queue failed (login first?): '+e.message)}}
+async function driveQueueProcessUI(){try{driveOut(await api('/api/drive/queue/process',{method:'POST',body:'{}'}))}catch(e){driveOut('Queue process failed: '+e.message)}}
 async function backupStatusUI(){try{driveOut(await api('/api/backup/status'))}catch(e){driveOut('Backup status failed (login first?): '+e.message)}}
 async function backupRunUI(){try{driveOut('Running encrypted D1 backup to Drive...');driveOut(await api('/api/backup/run',{method:'POST',body:'{}'}))}catch(e){driveOut('Backup failed: '+e.message)}}
 async function backupRestoreUI(){try{const s=await api('/api/backup/status');const rec=(s.records||[])[0];
@@ -119,7 +122,7 @@ async function searchMem(){let m;try{m=await api('/api/memory?q='+encodeURICompo
 async function loadProviders(){try{const h=await (await fetch(apiBase()+'/health')).json();const m=await (await fetch(apiBase()+'/models?task='+($('tasktype')?$('tasktype').value:'general'))).json();
  $('mode').textContent='live router - '+h.providers.filter(p=>p.keyConfigured).length+'/'+h.providers.length+' providers connected - '+(h.registryTotal||'')+' free models';
  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.id}</b> <small>${p.connection} | ${p.modelCount||p.models.length} models | health: ${p.health} | quota: ${p.quota} | reset: ${p.quotaReset}</small>`+p.models.map(x=>`<br><small>${x.model} ctx ${Math.round(x.context/1000)}k R${x.scores.reasoning} C${x.scores.coding} V${x.scores.vision} T${x.scores.tool} S${x.scores.speed} | req ${x.usage.requests} ok ${x.usage.success} err ${x.usage.errors} 429:${x.usage.rateLimited} tok~${x.usage.tokensEst}${x.usage.lastLatencyMs!=null?' last '+x.usage.lastLatencyMs+'ms':''}${x.cooldown?' COOLDOWN until '+new Date(x.cooldownUntil).toLocaleTimeString():''}${x.usage.lastError?' lastErr: '+x.usage.lastError:''}</small>`).join('')+'</div>').join('')
- +'<br><small>Registry: '+(m.registry?m.registry.total+' models, discovered '+(m.registry.discoveredAt||'seed only'):'seed')+' | Disabled unverified: '+(m.registry?m.registry.disabledUnverified.map(d=>d.provider).join(', '):'')+'</small><br><small><b>Ranked for '+(m.taskType||'general')+':</b> '+m.ranked.slice(0,10).map(r=>r.provider+'/'+r.model.split('/').pop()+' ('+r.score+')').join(' > ')+'</small>';
+ +'<br><small>Registry: '+(m.registry?m.registry.total+' models, discovered '+(m.registry.discoveredAt||'seed only'):'seed')+' | Disabled unverified: '+(m.registry?m.registry.disabledUnverified.map(d=>d.provider).join(', '):'')+'</small><br><small><b>Ranked for '+(m.taskType||'general')+':</b> '+m.ranked.slice(0,10).map(r=>r.provider+'/'+r.model.split('/').pop()+' ('+r.score+(r.capabilities?', '+r.capabilities.tier+' q'+r.capabilities.quality:'')+')').join(' > ')+'</small>';
  }catch(e){$('mode').textContent='backend unreachable';$('providers').textContent='Backend unreachable: '+e.message}}
 async function taskAction(id,act){await api('/api/tasks/'+id+'/'+act,{method:'POST',body:'{}'});loadAll()}
 async function decide(id,d){await api('/api/approvals/'+id+'/decide',{method:'POST',body:JSON.stringify({decision:d})});loadAll()}

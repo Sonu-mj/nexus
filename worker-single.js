@@ -1,6 +1,7 @@
 import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
 import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport } from "./src/storage.js";
 import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, previewOf, organizePlan, fileAnalytics, isSecretName, slugify } from "./src/files.js";
+import { capabilityFor, classifyComplexity, complexityAdjustment, routingReason, sanitizeDriveQueuePayload, driveQueueDedupeKey, driveQueueRetry } from "./src/capabilities.js";
 import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64 } from "./src/limitations.js";
 import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
@@ -286,8 +287,15 @@ const WEIGHTS = {
   general:      { reasoning: 3, coding: 2, vision: 0, tool: 1, speed: 2 },
 };
 
-export function rankModels(taskType, env, now = Date.now()) {
+export function performanceFor(provider, model, taskType) {
+  const agg = benchmarkAggregate(memStore.benchmarks.filter(b=>b.provider===provider&&b.model===model&&(b.taskType===taskType||b.taskType==="general")));
+  const a = agg[0];
+  return a ? { samples:a.samples, verified:a.verified, successRate:a.successRate, avgLatencyMs:a.avgLatencyMs,
+    measuredScore:a.measuredScore, routingWeight:a.routingWeight } : { samples:0, verified:0, successRate:null, avgLatencyMs:null, measuredScore:null, routingWeight:0 };
+}
+export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const w = WEIGHTS[taskType] || WEIGHTS.general;
+  const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
     .filter((m) => m.free && isVerifiedFree(m.provider, m.model))
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
@@ -298,11 +306,14 @@ export function rankModels(taskType, env, now = Date.now()) {
       if (u.requests) score += (u.success / u.requests) * 4;           // proven reliability
       if (u.lastLatencyMs) score -= Math.min(4, u.lastLatencyMs / 4000); // observed latency
       score += measuredWeight(m.provider, m.model, taskType); // verified benchmark evidence, capped
+      const capabilities = capabilityFor(m, PROVIDERS[m.provider]);
+      score += complexityAdjustment(capabilities, complexity); // cheap-fast simple, strongest complex
       if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
       if (m.provider === "pollinations") score -= 10; // best-effort / balance-gated
       const keyConfigured = configured(env, m.provider);
       const cooling = u.cooldownUntil > now;
-      return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(u.cooldownUntil).toISOString() : null };
+      return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(u.cooldownUntil).toISOString() : null,
+        capabilities, performance: performanceFor(m.provider, m.model, taskType) };
     })
     .sort((a, b) => (b.keyConfigured - a.keyConfigured) || (a.cooldown - b.cooldown) || (b.score - a.score));
 }
@@ -514,7 +525,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map() };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -553,6 +564,7 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS backup_records(id TEXT PRIMARY KEY,drive_file_id TEXT,checksum TEXT,size_bytes INTEGER,tables TEXT,status TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS admin_sessions(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,label TEXT,created_at TEXT,expires_at TEXT,last_seen_at TEXT,revoked_at TEXT,ua_hash TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_admin_sessions_hash ON admin_sessions(token_hash)",
+    "CREATE TABLE IF NOT EXISTS drive_queue(id TEXT PRIMARY KEY,op TEXT,payload TEXT,status TEXT,attempts INTEGER,last_error TEXT,next_retry_at TEXT,dedupe_key TEXT UNIQUE,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -832,8 +844,11 @@ async function organizeFile(env,body){
 export async function modelChat(env, messages, opts = {}) {
   const compressed = compressMessages(messages);
   await refreshRegistry(env);
-  const taskType = classifyTask(messages.map((m) => m.content).join(" "), opts.taskType || "auto");
-  let ranked = rankModels(taskType, env);
+  const promptText = messages.map((m) => m.content).join(" ");
+  const cx = classifyComplexity(promptText, opts.complexity);
+  let taskType = classifyTask(promptText, opts.taskType || "auto");
+  if (cx.complexity === "simple" && taskType === "general") taskType = "fast"; // cheap-fast for trivia
+  let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity });
   if (opts.model) {
     if (!registry.models.find((m) => m.model === opts.model)) return { ok: false, status: 400, error: "zero-cost guard blocked non-allowlisted model " + opts.model, attempts: [] };
     ranked = [ranked.find((m) => m.model === opts.model), ...ranked.filter((m) => m.model !== opts.model)];
@@ -857,7 +872,8 @@ export async function modelChat(env, messages, opts = {}) {
       await recordD1(env, u);
       await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-      return { ok: true, taskType, provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
+      return { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
+        provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
         latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
         handoff: makeHandoff(compressed.messages, attempts) };
     } catch (err) {
@@ -871,6 +887,7 @@ export async function modelChat(env, messages, opts = {}) {
         latencyMs: err.latencyMs ?? null, error: u.lastError, simulated: Boolean(err.simulated),
         cooldownUntil: u.cooldownUntil > Date.now() ? new Date(u.cooldownUntil).toISOString() : null, consecutiveFailures: u.consecutiveFailures });
       await recordD1(env, u);
+      if (!err.simulated) await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:false,latencyMs:err.latencyMs??null,verified:true}); // failures teach routing too
     }
   }
   await recordExperience(env,{kind:"failure",task:messages[messages.length-1]?.content||"",error:"all free providers unavailable",detail:attempts.map(a=>a.provider+":"+a.status).join(", "),taskType,verified:true});
@@ -1158,6 +1175,59 @@ export const DEV_CAPABILITIES = {
 };
 
 
+
+// ---- Deferred Drive queue: OAuth deferred by user order, work queues safely.
+// Integrations unchanged; direct Drive calls still work when OAuth is live.
+// Failures/explicit requests persist in D1 (memory fallback), deduped, with
+// backoff + dead-letter. Nothing is deleted silently; no secrets queued.
+async function listDriveQueue(env) {
+  const rows = await dbAll(env, "SELECT * FROM drive_queue ORDER BY created_at DESC LIMIT 100");
+  if (rows) return rows.map(r=>({id:r.id,op:r.op,payload:JSON.parse(r.payload||"{}"),status:r.status,attempts:r.attempts,lastError:r.last_error,nextRetryAt:r.next_retry_at,dedupeKey:r.dedupe_key,createdAt:r.created_at,updatedAt:r.updated_at}));
+  return [...memStore.driveQueue];
+}
+async function enqueueDrive(env, op, body = {}, reason = "deferred") {
+  const payload = sanitizeDriveQueuePayload(op, body);
+  const dedupeKey = driveQueueDedupeKey(op, payload);
+  const existing = (await listDriveQueue(env)).find(q=>q.dedupeKey===dedupeKey && ["queued","needs_payload"].includes(q.status));
+  if (existing) return { queued:true, deduped:true, item:existing };
+  const item = { id:uid("dq"), op, payload, status: payload.needsPayload ? "needs_payload" : "queued",
+    attempts:0, lastError:String(reason).slice(0,200), nextRetryAt:null, dedupeKey, createdAt:nowIso(), updatedAt:nowIso() };
+  const saved = await dbRun(env,"INSERT INTO drive_queue(id,op,payload,status,attempts,last_error,next_retry_at,dedupe_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+    [item.id,item.op,JSON.stringify(item.payload),item.status,0,item.lastError,null,item.dedupeKey,item.createdAt,item.updatedAt]);
+  if (!saved) memStore.driveQueue.unshift(item);
+  await logEvent(env,"drive_queued",item.op+" "+item.dedupeKey);
+  return { queued:true, deduped:false, item, persistence: saved?"d1":"memory" };
+}
+async function updateDriveQueueItem(env, item) {
+  item.updatedAt = nowIso();
+  const saved = await dbRun(env,"UPDATE drive_queue SET status=?,attempts=?,last_error=?,next_retry_at=?,updated_at=? WHERE id=?",
+    [item.status,item.attempts,item.lastError,item.nextRetryAt,item.updatedAt,item.id]);
+  if (!saved) { const i=memStore.driveQueue.findIndex(q=>q.id===item.id); if(i>=0) memStore.driveQueue[i]=item; }
+}
+async function processDriveQueue(env) {
+  const cfg = driveConfig(env);
+  if (env.DRIVE_DEFERRED === "1" || !cfg.configured)
+    return { deferred:true, reason: env.DRIVE_DEFERRED==="1" ? "DRIVE_DEFERRED=1 (user-deferred OAuth)" : "drive not configured: missing "+cfg.missing.join(","),
+      processed:0, note:"items stay queued safely; no attempts burned while deferred" };
+  const now = Date.now(); let processed=0; const results=[];
+  for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,5)) {
+    processed++;
+    try {
+      let out;
+      if (item.op==="backup") out = await runBackup(env);
+      else if (item.op==="upload") out = await driveUpload(env,{name:item.payload.name,bytes:unb64(item.payload.contentBase64),mimeType:item.payload.mimeType||mimeFor(item.payload.name),folderId:item.payload.folderId,project:item.payload.project});
+      else out = await driveVerify(env,item.payload.fileId,item.payload.sha256);
+      item.status="done"; item.lastError=null; item.nextRetryAt=null;
+      results.push({id:item.id,op:item.op,status:"done"});
+    } catch(e) {
+      item.attempts++; item.lastError=String(e.message||e).slice(0,200);
+      Object.assign(item, driveQueueRetry(item.attempts));
+      results.push({id:item.id,op:item.op,status:item.status,attempts:item.attempts,error:item.lastError});
+    }
+    await updateDriveQueueItem(env,item);
+  }
+  return { deferred:false, processed, results };
+}
 async function runBackup(env) {
   const tables = {};
   for (const t of BACKUP_TABLES) { const rows = await dbAll(env, "SELECT * FROM " + t + " LIMIT 10000"); tables[t] = rows || []; }
@@ -1177,17 +1247,24 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: driveConfig(env), backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
-      const taskType = url.searchParams.get("task") || "general";
+      await ensureSchema(env); await loadBenchmarks(env);
+      const promptQ = url.searchParams.get("prompt") || "";
+      const cx = classifyComplexity(promptQ, url.searchParams.get("complexity") || undefined);
+      let taskType = url.searchParams.get("task") || (promptQ ? classifyTask(promptQ, "auto") : "general");
+      if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
       const reg = await refreshRegistry(env, url.searchParams.get("refresh") === "1");
-      return json(request, { ok: true, zeroCostGuard: true, taskType,
+      return json(request, { ok: true, zeroCostGuard: true, taskType, complexity: cx.complexity, complexityReasons: cx.reasons,
+        capabilityRegistry: { fields:["reasoning","coding","vision","toolCalling","contextWindow","speed","quality","tier","quotaCostClass","freeQuota"],
+          policy:"simple->cheap-fast low quota-cost; complex->strongest quality; measured performance+feedback adjust within caps; cooldown/quota gates always win; Rs 0 only" },
         registry: { total: reg.models.length, discoveredAt: reg.discoveredAt ? new Date(reg.discoveredAt).toISOString() : null,
           sources: reg.sources, errors: reg.errors, cacheTtlMs: REGISTRY_TTL_MS, freeEvidence: FREE_EVIDENCE, disabledUnverified: DISABLED_UNVERIFIED },
-        catalog: reg.models,
-        ranked: rankModels(taskType, env).map(({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores }) =>
-          ({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores })) });
+        catalog: reg.models.map(m => ({ ...m, capabilities: capabilityFor(m, PROVIDERS[m.provider]) })),
+        ranked: rankModels(taskType, env, Date.now(), { complexity: cx.complexity }).map(({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance }) =>
+          ({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance,
+             routing: routingReason(taskType, cx.complexity, capabilities) })) });
     }
 
 
@@ -1763,16 +1840,55 @@ export default {
         return json(request,{ok:false,error:"unknown files route",routes:["GET /api/files/status|tree|recent|search|projects|projects/:id/overview|organize-plan","POST /api/files/projects|organize|archive-suggest|demo","GET /api/files/entries/:id|preview|versions","POST /api/files/entries/:id/version|move|archive|transfer","DELETE /api/files/entries/:id (approval)"]},404);
       }
 
+      if (seg[1] === "router") {
+        await loadBenchmarks(env);
+        if (seg[2] === "status" && request.method === "GET") {
+          const caps = registry.models.map(m=>capabilityFor(m, PROVIDERS[m.provider]));
+          const tiers = {}; for (const c of caps) tiers[c.tier]=(tiers[c.tier]||0)+1;
+          return json(request,{ok:true,models:caps.length,tiers,
+            policy:{simple:"cheap-fast, low quota-cost, strongest penalised",standard:"balanced quality+speed",complex:"strongest quality/reasoning, weak models penalised",
+              fallback:"ranked walk, 429/timeout/5xx cooldown with backoff+Retry-After, context preserved, never paid",
+              learning:"verified success/failure benchmarks + explicit user feedback, capped routing weight, full weight at 10 samples"},
+            performance:benchmarkAggregate(memStore.benchmarks).slice(0,30),
+            providers:providerStatus(env).map(p=>({id:p.id,keyConfigured:p.keyConfigured,health:p.health,quota:p.quota,quotaReset:p.quotaReset,modelCount:p.modelCount}))}); }
+        if (seg[2] === "feedback" && request.method === "POST") {
+          const hit = registry.models.find(m=>m.provider===body.provider && m.model===body.model);
+          if (!hit) return json(request,{ok:false,error:"feedback target not in verified-free registry"},400);
+          const score = body.rating!=null ? Math.max(1,Math.min(5,Number(body.rating)||0))
+            : body.thumbs==="down" ? 1 : body.thumbs==="up" ? 5 : null;
+          if (score==null) return json(request,{ok:false,error:"rating 1-5 or thumbs up/down required"},400);
+          const saved = await recordBenchmark(env,{provider:body.provider,model:body.model,taskType:body.taskType||"general",
+            dimension:"quality",score,ok:score>=3,verified:true}); // explicit user feedback is verified evidence
+          const agg = benchmarkAggregate(memStore.benchmarks.filter(b=>b.provider===body.provider&&b.model===body.model));
+          return json(request,{ok:true,saved,performance:agg,note:"feedback moves routing within capped weight; zero-cost/cooldown gates unchanged"}); }
+        return json(request,{ok:false,error:"unknown router route",routes:["GET /api/router/status","POST /api/router/feedback"]},404);
+      }
       if (seg[1] === "drive") {
-        if (seg[2] === "status" && request.method === "GET")
-          return json(request, { ok:true, ...driveConfig(env), storageTargetPct:30, dedupe:"sha256 appProperties", delete:"never without approval (no delete endpoint)" });
+        if (seg[2] === "queue" && request.method === "GET") {
+          const items = await listDriveQueue(env);
+          return json(request,{ok:true,deferred:env.DRIVE_DEFERRED==="1"||!driveConfig(env).configured,drive:driveConfig(env),
+            counts:items.reduce((a,q)=>(a[q.status]=(a[q.status]||0)+1,a),{}),items,persistence:persistence(env),
+            note:"OAuth deferred: items persist safely, deduped, backoff on failure, dead-letter kept not deleted"}); }
+        if (seg[2] === "queue" && seg[3] === "process" && request.method === "POST")
+          return json(request,{ok:true,...await processDriveQueue(env)});
+        if (seg[2] === "queue" && request.method === "POST") {
+          try { const out = await enqueueDrive(env, body.op, body, body.reason || "explicitly queued while Drive OAuth deferred");
+            return json(request,{ok:true,...out},202); }
+          catch(e){ return json(request,{ok:false,error:e.message},400); } }
+        if (seg[2] === "status" && request.method === "GET") {
+          const q = await listDriveQueue(env);
+          return json(request, { ok:true, ...driveConfig(env), deferred: env.DRIVE_DEFERRED==="1",
+            queue:{ total:q.length, counts:q.reduce((a,x)=>(a[x.status]=(a[x.status]||0)+1,a),{}) },
+            storageTargetPct:30, dedupe:"sha256 appProperties", delete:"never without approval (no delete endpoint)" }); }
         if (seg[2] === "upload" && request.method === "POST") {
           if (!body.name || !body.contentBase64) return json(request,{ok:false,error:"name + contentBase64 required"},400);
           try { const out = await driveUpload(env,{name:String(body.name).slice(0,200),bytes:unb64(body.contentBase64),
               mimeType:body.mimeType||mimeFor(body.name),folderId:body.folderId,project:body.project});
             await logEvent(env,"drive_upload",out.file.id+" "+body.name+(out.deduped?" deduped":""));
             return json(request,{ok:true,...out}); }
-          catch(e){ return json(request,{ok:false,error:e.message,drive:driveConfig(env)},e.status||502); } }
+          catch(e){ const q = await enqueueDrive(env,"upload",body,"drive upload failed/deferred: "+e.message).catch(()=>null);
+            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,drive:driveConfig(env),
+              note:"queued safely in D1; process after OAuth resolved"},202); } }
         if (seg[2] === "download" && request.method === "GET") {
           try { const d = await driveDownload(env, url.searchParams.get("id")||"");
             return json(request,{ok:true,sha256:d.sha256,sizeBytes:d.sizeBytes,contentBase64:b64(d.bytes)}); }
@@ -1789,7 +1905,9 @@ export default {
             restore:"isolated test only; production restore requires approval and is not automated"}); }
         if (seg[2] === "run" && request.method === "POST") {
           try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
-          catch(e){ return json(request,{ok:false,error:e.message,drive:driveConfig(env)},e.status||502); } }
+          catch(e){ const q = await enqueueDrive(env,"backup",{note:"manual backup run"},"backup failed/deferred: "+e.message).catch(()=>null);
+            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,drive:driveConfig(env),
+              note:"backup queued safely (one per day dedupe); D1/checkpoints untouched"},202); } }
         if (seg[2] === "restore-test" && request.method === "POST") {
           try { let bundle = body.bundle;
             if (!bundle && body.fileId) { const d = await driveDownload(env,body.fileId); bundle = JSON.parse(new TextDecoder().decode(d.bytes)); }
@@ -1828,8 +1946,11 @@ export default {
       const compressed = compressMessages(withLearning);
       const sendMessages = compressed.messages;
       await refreshRegistry(env);
-      const taskType = classifyTask(messages.map((m) => m.content).join(" "), body?.taskType || "auto");
-      let ranked = rankModels(taskType, env);
+      const chatText = messages.map((m) => m.content).join(" ");
+      const cx = classifyComplexity(chatText, body?.complexity);
+      let taskType = classifyTask(chatText, body?.taskType || "auto");
+      if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
+      let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity });
       if (body?.model) { // explicit model: allowlist or refuse, never silently pay
         const hit = registry.models.find((m) => m.model === body.model);
         if (!hit) return json(request, { ok: false, error: "zero-cost guard blocked non-allowlisted model " + body.model }, 400);
@@ -1863,7 +1984,8 @@ export default {
           const enforced = enforceLearnings(out.text, learningsAll, "conversation");
           await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
           await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
-          return json(request, { ok: true, taskType, provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
+          return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
+            provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied},
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
@@ -1879,6 +2001,7 @@ export default {
             latencyMs: err.latencyMs ?? null, error: u.lastError, simulated: Boolean(err.simulated),
             cooldownUntil: u.cooldownUntil > Date.now() ? new Date(u.cooldownUntil).toISOString() : null, consecutiveFailures: u.consecutiveFailures });
           await recordD1(env, u);
+          if (!err.simulated) await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:false,latencyMs:err.latencyMs??null,verified:true});
           // fall through to next ranked free model with same messages/context
         }
       }
@@ -1895,7 +2018,10 @@ export default {
       const report = await generateDailyReport(env);
       await logEvent(env, "improvement_daily", "verifiedFreeModels=" + discovery.verifiedFreeModels + " report=" + report.date);
       try { const b = await runBackup(env); await logEvent(env,"backup_cron","ok "+b.backup.driveFileId); }
-      catch(e) { await logEvent(env,"backup_cron","skipped: "+e.message); }
+      catch(e) { const q = await enqueueDrive(env,"backup",{note:"daily cron backup"},"cron backup deferred: "+e.message).catch(()=>null);
+        await logEvent(env,"backup_cron","queued deferred: "+(q?.item?.id||"queue failed")+" "+e.message); }
+      const dq = await processDriveQueue(env).catch(e=>({deferred:true,reason:e.message}));
+      await logEvent(env,"drive_queue_process",JSON.stringify(dq).slice(0,300));
     })());
   },
 };

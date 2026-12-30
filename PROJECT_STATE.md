@@ -94,3 +94,21 @@ D1 backup + isolated restore test, CI workflow, 30% quota governor.
 See LIMITATIONS.md. Pending user/browser: admin token secret, Drive OAuth
 consent + secrets, backup key secret, provider key rotations, workflow
 scope if push rejects .github/workflows/ci.yml.
+
+## Capability registry + complexity routing + Drive queue 2026-12-30
+- Drive OAuth temporarily deferred by user order; integrations kept.
+  Drive-dependent work queues in D1 drive_queue (dedupe, backoff,
+  dead-letter kept, secret names refused, 256KB content cap); upload/backup
+  failures return 202 queued; cron backup failure queues 1/day. D1 memory
+  and checkpoints untouched. See CAPABILITY_REGISTRY.md.
+- Every model: reasoning/coding/vision/tool/context/speed/quality/tier
+  (cheap-fast|balanced|strongest)/quota-cost/free quota Rs 0, on /models
+  catalog+ranked with measured performance; GET /api/router/status (auth).
+- Complexity routing: simple -> cheap-fast low quota-cost, complex ->
+  strongest quality, standard balanced. Failures now record verified
+  benchmarks; POST /api/router/feedback rating/thumbs moves capped routing.
+- Tests 96/96. Real live API pre-push: /health ok d1, /models?refresh=1
+  discovered 114 verified-free models across 11 provider list APIs, 0 errors.
+- Still pending (not claimed): authenticated real /chat after user login,
+  Drive live upload/backup/restore test, key rotations, remaining provider
+  onboarding, browser compute. Monthly cost Rs 0.

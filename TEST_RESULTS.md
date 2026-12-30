@@ -126,3 +126,19 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   POST /chat unauthenticated 401; dashboard Login button live.
   Authenticated login/chat verification needs the user to login once in
   the dashboard (admin token never shared with agent/chat).
+
+## Capability registry / routing / Drive queue 2026-12-30
+- tests/capabilities.test.js 7/7: all catalog models full capability fields
+  + Rs 0 quota; complexity classifier; simple ranks cheap-fast first,
+  complex ranks strongest first; /models capabilities+performance+prompt
+  classification; feedback x10 rating 5 gives positive routing weight,
+  paid-model feedback 400; timeout falls back + cooldown set + recovery
+  after expiry; Drive queue sanitize/dedupe/backoff/dead-letter/secret
+  refusal/deferred process burns no attempts/backup-run failure 202 queued.
+- tests/limitations.test.js updated: Drive upload with OAuth missing now
+  202 queued+deferred (was 503) by design.
+- Full suite 96/96 pass.
+- Real API live Worker: /health ok, persistence d1, admin configured,
+  15 providers; /models?task=coding&refresh=1 total 114 discovered,
+  errors {}, top groq/openai/gpt-oss-120b. Authenticated chat not run
+  (needs user login; admin token never shared).

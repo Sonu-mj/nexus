@@ -72,5 +72,6 @@ test("drive status honest when oauth missing", async () => {
   const r = await call("/api/drive/status");
   assert.equal(r.j.configured,false); assert.ok(r.j.missing.length>=3);
   const up = await call("/api/drive/upload","POST",{name:"x.txt",contentBase64:btoa("hi")});
-  assert.equal(up.s,503);
+  assert.equal(up.s,202); // OAuth deferred: upload queues safely instead of dropping
+  assert.equal(up.j.queued,true); assert.equal(up.j.deferred,true);
 });
