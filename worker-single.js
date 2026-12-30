@@ -822,8 +822,15 @@ async function browserCall(env, action, args) {
 async function approvalGate(env, taskId, action, detail, approvalId) {
   const rows = await dbAll(env, "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 200");
   const all = rows ? rows.map((r) => ({ id: r.id, task_id: r.task_id, action: r.action, detail: r.detail, status: r.status, at: r.created_at })) : memStore.approvals;
-  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved");
-  if (hit) return { approved: true, approval: hit };
+  // NX-45: approval binds exact action + exact detail (payload/destination), one-time use.
+  const wantDetail = String(detail).slice(0, 500);
+  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved" && a.detail === wantDetail);
+  if (hit) {
+    hit.status = "consumed";
+    const mem = memStore.approvals.find((a) => a.id === hit.id); if (mem) mem.status = "consumed";
+    await dbRun(env, "UPDATE approvals SET status='consumed' WHERE id=?", [hit.id]);
+    return { approved: true, approval: hit };
+  }
   const row = { id: uid("appr"), task_id: taskId || null, action, detail: String(detail).slice(0, 500), status: "pending", at: nowIso() };
   memStore.approvals.unshift(row);
   await dbRun(env, "INSERT INTO approvals(id,task_id,action,detail,status,created_at) VALUES(?,?,?,?,?,?)",

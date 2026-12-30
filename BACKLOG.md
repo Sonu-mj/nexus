@@ -321,3 +321,73 @@ Current audit findings:
    exact result. Mocks must be labelled mocks.
 5. Keep `BACKLOG.md`, `ROADMAP.md`, `PROJECT_STATE.md`, registry files, and
    `TEST_RESULTS.md` consistent; stale claims are defects.
+
+## 50-point backlog import audit (2026-12-30)
+
+Source: user-uploaded `NEXUS-50-Point-Engineering-Backlog.md` v1.0.
+Statuses below use that document's definitions (Verified only after
+acceptance passes, live/mocked labelled).
+
+Audit findings fixed during import:
+1. `tests/files.test.js` was excluded from `npm test` and failing:
+   `isSecretName(".env")` returned false. Fixed `src/files.js`, suite added.
+2. Approval gate matched action name only (payload could change/replay).
+   Now exact-detail binding + one-time consumption (NX-45).
+3. Added `tests/backlog.test.js` P0 acceptance tests.
+
+| ID | Pri | Status | Evidence / next |
+|---|---|---|---|
+| NX-01 8h browser | P0 | Blocked | Engine local 41/41; no free host; never claim 8h |
+| NX-02 Cloud computer | P0 | Blocked | Planes separated; browser worker missing |
+| NX-03 Worker CPU | P0 | Reported | Live OK; instrument next |
+| NX-04 Heavy execution | P0 | Blocked | CI yaml local, unpushed (workflow scope) |
+| NX-05 Long tasks | P1 | Reported | Checkpoint tested mocked; leases next |
+| NX-06 Laptop control | P2 | Deferred | Out of scope |
+| NX-07 Downtime | P1 | Planned | Fallback exists; backup/restore next |
+| NX-08 Quotas | P1 | Reported | Usage/cooldown/Retry-After; header accounting next |
+| NX-09 All exhausted | P1 | Reported | 503 checkpoint; auto-resume next |
+| NX-10 Quality routing | P1 | Reported | Benchmark weights; fixed suite next |
+| NX-11 Reasoning reserve | P1 | Planned | Classifier only |
+| NX-12 Vision | P1 | Reported | Catalog+accessibility; live vision pending host |
+| NX-13 Hallucination | P0 | Reported | Verify step; false-claim test next |
+| NX-14 Context fallback | P1 | Verified (mocked) | Simulated 429 context preserved |
+| NX-15 Retirement | P1 | Verified (live) | Gemini 2.5 404 removed, discovery filter |
+| NX-16 Slow inference | P1 | Reported | Timeout/latency/circuit; bounded-retry test next |
+| NX-17 CAPTCHA | P0 | Reported | Blocked class; user pause in onboarding |
+| NX-18 Site restrictions | P0 | Verified (mocked) | Allowlist, private-IP blocked |
+| NX-19 Layout change | P1 | Planned | Accessibility engine local |
+| NX-20 Crash/session | P1 | Reported | Local restart recovery 14/14 |
+| NX-21 Forms | P0 | Reported | Approval-gated; live demo pending |
+| NX-22 Browser honesty | P1 | Reported | Runtime never claimed |
+| NX-23 Coding sandbox | P0 | Blocked | NX-04 |
+| NX-24 APK/Windows | P2 | Deferred | Source only |
+| NX-25 Large apps | P1 | Reported | Demo app live; rollback test next |
+| NX-26 Dependencies | P1 | Planned | Zero-dep policy; checker next |
+| NX-27 Testing | P1 | Reported | Mock/live labelled; exclusion fixed |
+| NX-28 ML training | P2 | Deferred | Hosted inference only |
+| NX-29 Bad learning | P0 | Verified (mocked) | Explicit/inference split, secret refusal |
+| NX-30 Conflicts | P1 | Verified (mocked) | Latest-explicit-wins |
+| NX-31 Stale memory | P1 | Planned | Timestamps; expiry next |
+| NX-32 Retrieval | P1 | Reported | Keyword+semantic synonyms |
+| NX-33 Repeat mistakes | P1 | Verified (live demo) | Correction applied new session, D1 |
+| NX-34 Retraining | P2 | Reported | Labelled memory learning |
+| NX-35 Self-update bugs | P0 | Reported | Regression+approval gate; CI pending |
+| NX-36 Storage 30% | P1 | Reported | Policy live; Drive capacity unverified |
+| NX-37 Revoked access | P0 | Planned | After Drive connect |
+| NX-38 Duplicates | P1 | Verified (mocked+live) | SHA-256 dedupe, versions, index |
+| NX-39 Large files | P1 | Reported | Caps, held for Drive |
+| NX-40 Backup | P0 | Planned | D1 no automated backup - gap |
+| NX-41 Injection | P0 | Verified (mocked) | Flags + broker allowlist |
+| NX-42 Key exposure | P0 | Reported | Secrets only, .env fixed; ROTATE FreeModel key (pasted in chat), set admin token |
+| NX-43 Unauthorized | P0 | Verified (mocked) | Default-deny gates |
+| NX-44 Privacy | P0 | Reported | AI Horde non-sensitive opt-in; redaction next |
+| NX-45 Approvals | P0 | Verified (mocked) | Exact payload + one-time (this import) |
+| NX-46 Billing | P0 | Verified (mocked+live) | Free allowlist, paid 400, no card |
+| NX-47 False completion | P0 | Reported | Verify step; fake-success test next |
+| NX-48 Recovery | P0 | Reported | Checkpoint mocked; live kill test next |
+| NX-49 Loops | P0 | Verified (mocked) | Cap 12, emergency stop |
+| NX-50 Live verification | P0 | Reported | 8 providers live; browser/coding E2E missing |
+
+Priority: rotate FreeModel key + admin token (NX-42), push CI (NX-04),
+D1 backup (NX-40), then NX-08/09/13/44, provider onboarding (nabh,
+Continue with Google), Drive OAuth (NX-36/37/40), browser host (NX-01).

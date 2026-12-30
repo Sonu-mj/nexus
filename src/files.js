@@ -34,7 +34,7 @@ export function logicalPath({project="",category="other",name="file",shared=fals
   if(shared||category==="shared") return `shared/resources/${name}`;
   return `projects/${slugify(project||"inbox")}/${category}/${name}`;
 }
-export const isSecretName=(name="",type="")=>/(^|[._/-])\.?env($|[._/-])|\.pem$|\.key$|credential|secret|password|api[-_]?key|otp/i.test(name+" "+type);
+export const isSecretName=(name="",type="")=>/(^|[._/\s-])\.?env($|[._/\s-])|\.pem($|\s)|\.key($|\s)|credential|secret|password|api[-_]?key|otp/i.test(name+" "+type);
 
 const SYN={report:["analysis","summary","findings","dashboard"],code:["source","script","function","program"],data:["dataset","csv","table","records"],image:["photo","picture","screenshot","visual"],backup:["snapshot","copy","restore"],plan:["roadmap","strategy","design"],log:["trace","execution","run"]};
 export const tokenize=(s="")=>[...new Set(String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2))];
