@@ -16,7 +16,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button>
 <pre id="out">Ready. Without API keys NEXUS runs in clearly labelled DEMO mode. Add free keys server-side for real LLM.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
-<section class="card"><h2>Model Providers / Quota</h2><div id="providers">-</div><small>Paid providers are blocked by zero-cost guard. Browser runtime free: Cloudflare 10 min/day, Browserbase 1 hr, Browserless 1000 units/mo. 8h/day browser is NOT possible free.</small></section>
+<section class="card"><h2>Provider Management</h2><div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
 <section class="card"><h2>Memory</h2><input id="memq" placeholder="Search memory"><button onclick="searchMem()">Search</button>
 <input id="memtext" placeholder="Add memory: preference, fact, workflow note"><button onclick="addMem()">Save Memory</button><div id="memory">-</div></section>
 <section class="card"><h2>Workflows</h2><div id="workflows">-</div><small>Save a completed task as reusable workflow from Task History.</small></section>
@@ -47,13 +47,13 @@ async function addMem(){const text=$('memtext').value;try{await api('/api/memory
 async function searchMem(){let m;try{m=await api('/api/memory?q='+encodeURIComponent($('memq').value))}catch{m=local.memory}$('memory').innerHTML=m.map(x=>`<div class="row"><span>${x.text}</span></div>`).join('')||'No memory yet'}
 async function loadAll(){
  try{const h=await api('/api/health');$('mode').textContent=h.mode||'connected';
-  $('providers').innerHTML=h.providers.map(p=>`<div class="row"><span>${p.name}</span><span>${p.enabled?(p.keyConfigured?'key set':'no key'):'BLOCKED paid'}</span></div>`).join('');
+  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.name}</b> <small>[${p.kind}] ${p.connection} | health: ${p.health}${p.cooldownActive?' | cooldown until '+new Date(p.cooldownUntil).toLocaleTimeString():''}</small><br><small>Models: ${(p.models||[]).join(', ')||p.model||'-'} | Capabilities: ${(p.capabilities||[]).join(', ')}</small><br><small>Quota: ${p.quota||'-'} | Reset: ${p.reset||'-'} | Remaining: ${p.estimatedRemainingQuota||'unknown'}</small><br><small>Usage (local): ${p.usage?('req '+p.usage.requests+' ok '+p.usage.success+' err '+p.usage.errors+(p.usage.lastLatencyMs?' '+p.usage.lastLatencyMs+'ms':'')):'not tracked (browser provider)'}</small></div>`).join('');
   const tasks=await api('/api/tasks');$('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
   $('workflows').innerHTML=(await api('/api/workflows')).map(w=>`<div class="row"><span>${w.name}</span><span>${w.validated?'validated':''}</span></div>`).join('')||'No workflows';
   $('approvals').innerHTML=(await api('/api/approvals')).map(a=>`<div class="row"><span>${a.detail.slice(0,60)}</span><span>${a.status}</span></div>`).join('')||'No approvals pending';
   $('logs').innerHTML=(await api('/api/logs')).slice(0,10).map(l=>`<div class="row"><span>${l.event}</span><span>${l.at.slice(0,16)}</span></div>`).join('')||'-';
  }catch(e){$('mode').textContent='static demo - backend not connected';
-  $('providers').innerHTML='Gemini / Groq / OpenRouter :free / Cloudflare AI adapters ready server-side. Mistral, Cerebras, GitHub Models blocked: no permanent free tier.';
+  $('providers').innerHTML='Backend not connected, so provider status is unknown here. Adapters ready server-side: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping), Z.AI free Flash, Cohere trial. Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser. Connect backend in Settings for live status.';
   $('tasks').innerHTML=local.tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
   $('workflows').textContent='No workflows';$('approvals').textContent='No approvals pending';$('logs').textContent='-';}
  searchMem();}

@@ -30,3 +30,14 @@ Unverified/marked: exact Gemini chat-model RPD (AI Studio console only), NVIDIA 
 | AWS Educate | Labs/badges only, no spendable credit. Student Rewards small credits | https://aws.amazon.com/education/awseducate/ |
 
 Capacity conclusion: 240 browser-hours/month needs a 2vCPU/4GB VM on 240h (not 24/7). Azure student free VM hours (750h/mo) cover runtime but free sizes have only 1GB RAM, Chromium will swap/OOM on heavy sites; use $100 credit for B2s 4GB at 240h/mo (~$10-14/mo with disk) = roughly 7-8 months, or Oracle Always Free 2OCPU/12GB = full 744h/mo indefinitely if capacity + card verification succeed. Oracle is the only permanent 240h+ route; Azure student is the no-card route he already has.
+
+## Provider configuration pass - 30 Dec 2026
+| Provider | Verdict | Free allowance / restriction | Official |
+|---|---|---|---|
+| NVIDIA NIM | ENABLED restricted | Free prototyping, up to ~40 RPM most models, no per-token billing; trial terms: development/research/testing only, NOT production | https://build.nvidia.com |
+| Z.AI | ENABLED restricted | GLM-4.5-Flash, GLM-4.7-Flash, GLM-4.6V-Flash listed $0; other models bill balance (guard allowlist); limits console-only | https://docs.z.ai/guides/overview/pricing |
+| Cohere | ENABLED restricted | Trial key free, 20 chat req/min/model, 1,000 calls/month, non-commercial/non-production | https://docs.cohere.com/docs/rate-limits |
+| Hugging Face Inference | DISABLED | Free users monthly credits: None, purchase required | https://huggingface.co/docs/inference-providers/en/pricing |
+| Northflank Sandbox | DISABLED for browser | Verified in his account 30 Dec: max 0.2 vCPU/512 MiB, card required to create service; Chromium measured ~941 MB RSS | https://northflank.com/pricing |
+| Steel | DISABLED | $30 one-time credits then paid, not recurring | https://steel.dev |
+Enabled model adapters: Gemini, Groq, OpenRouter :free, Cloudflare Workers AI, NVIDIA NIM, Z.AI free Flash, Cohere trial. Browser: self-hosted primary, Cloudflare Browser Run/Browserless/Browserbase fallback quotas. All keys server-side env only; no key = dashboard shows not connected, never fake-connected.

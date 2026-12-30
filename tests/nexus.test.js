@@ -2,7 +2,7 @@ import test from 'node:test'; import assert from 'node:assert'; import fs from '
 import {ModelRouter} from '../src/router.js'; import {Store} from '../src/store.js'; import {Agent,chooseLayer} from '../src/agent.js';
 import {checkAction,sanitizeWebContent} from '../src/policy.js'; import {PROVIDERS,assertZeroCost} from '../src/providers.js';
 
-test('zero-cost guard blocks paid providers',()=>{for(const id of ['mistral','cerebras','github-models']){const p=PROVIDERS.find(x=>x.id===id);assert.throws(()=>assertZeroCost(p),/Zero-cost guard/);} });
+test('zero-cost guard blocks paid providers',()=>{for(const id of ['mistral','cerebras','github-models','huggingface']){const p=PROVIDERS.find(x=>x.id===id);assert.throws(()=>assertZeroCost(p),/Zero-cost guard/);} });
 test('router fallback on simulated 429',async()=>{
   let calls=0; const fakeFetch=async()=>{calls++; if(calls===1) return {ok:false,status:429,headers:{get:()=>'1'}};
     return {ok:true,status:200,headers:{get:()=>null},json:async()=>({choices:[{message:{content:'fallback ok'}}]})} ;};
@@ -35,4 +35,27 @@ test('public website read (real network, skipped if offline)',async(t)=>{
   const task=agent.createTask('Read https://example.com and summarize'); const r=await agent.run(task.id);
   assert.equal(r.status,'completed'); assert.equal(r.result.source,'https://example.com');}
   catch(e){t.skip('network unavailable: '+e.message);}
+});
+
+test('new free adapters fallback chain simulated (nvidia 429 -> zai ok, cohere shape)',async()=>{
+  const seen=[]; const fake=async(url)=>{seen.push(url);
+    if(url.includes('nvidia')) return {ok:false,status:429,headers:{get:()=>'1'}};
+    return {ok:true,status:200,headers:{get:()=>null},json:async()=>({choices:[{message:{content:'zai ok'}}]})} ;};
+  const r=new ModelRouter({NVIDIA_API_KEY:'x',ZAI_API_KEY:'y'},fake);
+  const o=await r.complete('hi',{requireReal:true}); assert.equal(o.provider,'zai'); assert.equal(o.text,'zai ok');
+  const fake2=async()=>({ok:true,status:200,headers:{get:()=>null},json:async()=>({message:{content:[{type:'text',text:'cohere ok'}]}})});
+  const r2=new ModelRouter({COHERE_API_KEY:'z'},fake2);
+  const o2=await r2.complete('hi',{requireReal:true}); assert.equal(o2.provider,'cohere'); assert.equal(o2.text,'cohere ok');
+});
+test('zai guard blocks paid model, status honest not-connected',()=>{
+  const z={...PROVIDERS.find(x=>x.id==='zai'),model:'glm-5.4'}; assert.throws(()=>assertZeroCost(z),/allowlist/);
+  const s=new ModelRouter({}).status();
+  assert.equal(s.find(p=>p.id==='gemini').connection,'not connected - no key');
+  assert.equal(s.find(p=>p.id==='huggingface').connection,'disabled');
+  assert.ok(s.find(p=>p.id==='browserless')); assert.equal(s.find(p=>p.id==='northflank').connection,'disabled');
+});
+test('quota exhausted checkpoints instead of paid fallback',async()=>{
+  const fake=async()=>({ok:false,status:429,headers:{get:()=>'60'}});
+  const r=new ModelRouter({GROQ_API_KEY:'x'},fake);
+  await assert.rejects(()=>r.complete('hi',{requireReal:true}),/Checkpoint|exhausted/);
 });

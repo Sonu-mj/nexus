@@ -8,3 +8,6 @@ Blockers: his Azure account state unknown until he checks; Oracle needs card ver
 - Engine v2: isolated sessions, navigate/observe/click/type/scroll/extract/screenshot/close/health/metrics, token auth BROWSER_API_TOKEN, CDP never public, idle auto-shutdown + restart recovery.
 - Northflank Sandbox $20/mo resources; recommended 1 vCPU/2GB, 240h = $8.00, must pause outside active hours (always-on $24.80 exceeds free). Guide: browser-engine/NORTHFLANK.md
 - Next: user creates project nexus + service from Sonu-mj/nexus Dockerfile browser-engine/Dockerfile port 8787, sets BROWSER_API_TOKEN secret, then public-site verification.
+
+## Provider pass 30 Dec 2026
+Enabled adapters: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping only), Z.AI $0 Flash allowlist, Cohere trial (non-commercial). Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser (512MiB+card). Provider Management dashboard: status/models/capabilities/quota/reset/cooldown/usage/health, honest not-connected. Fallback+cooldown+QuotaExhausted checkpoint. Tests 13/13. Next: his account/key actions in priority order (Cloudflare, Gemini, Groq, NVIDIA, Z.AI, Cohere, OpenRouter, Browserless/Browserbase), keys into Worker secrets only, never chat.
