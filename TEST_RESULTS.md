@@ -142,3 +142,9 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   15 providers; /models?task=coding&refresh=1 total 114 discovered,
   errors {}, top groq/openai/gpt-oss-120b. Authenticated chat not run
   (needs user login; admin token never shared).
+- Live post-push 9d1dcb7 (Workers Builds + Pages): /models?prompt=translate
+  -> task fast, complexity simple, total 114, top nabh/gpt-oss-20b cheap-fast
+  q3.25 Rs 0 (2 verified samples, successRate 1, routingWeight 0.98 from
+  real history); complex architecture prompt -> reasoning/complex, top
+  groq/openai/gpt-oss-120b strongest q4.75. /health ok d1 with deferred
+  Drive queue note; dashboard Deferred Queue button live.
