@@ -33,3 +33,7 @@ Result: 10/10 node tests pass.
 ## Autonomous engine tests 30 Dec 2026
 - tests/agent-engine.test.js 6/6: tool allowlist/no-shell/injection/private-IP block; memory+conversation endpoints; simulated model tool loop with mocked example.com http_read + memory_add + final verified, plan/verify/checkpoint steps; pause/resume/cancel/step-limit checkpoint; browser click approval gate 403 -> approve -> honest BROWSER_ENGINE_URL not-configured; workflow save; simulated 429 agent fallback checkpoint with rate_limited attempts; admin token 401.
 - Simulated only for model responses/429; live provider inference pending deploy, not claimed.
+
+## Dev module 30 Dec 2026
+- dev-module.test.js 4/4: status/path guard/security review/plan/CI yaml; workspace files versions rollback; generate via mocked Groq coding fallback + deploy/GitHub approval gates; demo CRUD.
+- Full suite run before push (see CI). Live verification after push: /api/dev/status, /api/demo/health, demo-app Pages 200, GitHub Actions run.

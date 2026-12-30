@@ -882,7 +882,7 @@ export default {
         if (seg[2] === "items" && request.method === "GET") {
           const rows = await dbAll(env, "SELECT * FROM demo_items ORDER BY created_at DESC LIMIT 100");
           return json(request, { ok:true, persistence:persistence(env), items: rows ? rows.map(r=>({id:r.id,title:r.title,done:Boolean(r.done),createdAt:r.created_at})) : memStore.demoItems }); }
-        if (seg[2] === "items" && request.method === "POST") {
+        if (seg[2] === "items" && !seg[3] && request.method === "POST") {
           if (!body.title) return json(request,{ok:false,error:"title required"},400);
           const item={id:uid("item"),title:String(body.title).slice(0,200),done:false,createdAt:nowIso()};
           memStore.demoItems.unshift(item);

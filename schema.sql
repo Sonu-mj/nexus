@@ -20,3 +20,10 @@ CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,conversation_id TEXT,rol
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at);
 CREATE INDEX IF NOT EXISTS idx_memory_created ON memory(created_at);
+
+-- Software engineering module + demo app
+CREATE TABLE IF NOT EXISTS dev_projects(id TEXT PRIMARY KEY,name TEXT,description TEXT,stack TEXT,repo TEXT,status TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS dev_files(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,updated_at TEXT,UNIQUE(project_id,path));
+CREATE TABLE IF NOT EXISTS dev_versions(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,note TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS dev_runs(id TEXT PRIMARY KEY,project_id TEXT,kind TEXT,status TEXT,detail TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS demo_items(id TEXT PRIMARY KEY,title TEXT,done INTEGER,created_at TEXT);

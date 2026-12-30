@@ -29,3 +29,11 @@ Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-s
 - Dashboard: real task run (no fake demo), task history pause/resume/cancel, memory, workflows, approvals approve/reject, tools/browser status, logs, provider registry + PROVIDER_AUDIT.csv (87 rows).
 - Security: set NEXUS_ADMIN_TOKEN secret to lock mutations (dashboard Settings token). Keys server-side only.
 - Live inference still pending Worker deploy (nexus-api Hello World until GitHub integration/GitHub code + AI binding + D1 binding). After deploy: create D1, bind env.DB, run schema.sql, set BROWSER_ENGINE_URL/TOKEN + NEXUS_ADMIN_TOKEN, live-test /chat per provider and /api/tasks.
+
+## Software engineering module 30 Dec 2026
+- Dev APIs: GET /api/dev/status, projects/files CRUD (D1 dev_projects/dev_files/dev_versions or memory fallback), plan, generate (free coding router, security-reviewed save), review, versions, rollback, deploy-request + github-commit approval-gated (GITHUB_TOKEN secret optional, contents API).
+- Security: secret-like paths blocked (.env/.pem/.key), deterministic review score/verdict, generated code never executed in Worker.
+- CI: .github/workflows/ci.yml GitHub Actions isolated runner, contents:read, 10m timeout, node --check + npm test. Build/test only, never permanent compute.
+- Demo full-stack app: demo-app/index.html on GitHub Pages + Worker /api/demo/items (D1 demo_items or memory) - https://sonu-mj.github.io/nexus/demo-app/
+- Dashboard Software Engineering panel: status, coding models, create project, generate code.
+- Tests: dev-module 4 new. Hosting Pages + Workers free, Rs 0.
