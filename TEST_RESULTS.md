@@ -68,3 +68,8 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   @cf/meta/llama-3.3-70b... removed from catalog -> @cf/openai/gpt-oss-20b;
   that test was failing 47/48 before this change).
 - No model quota spent: extraction/enforcement deterministic.
+
+## Cohere live retest 2026-12-30 19:39 IST
+- Real request: POST https://nexus-api.crazzyjadu.workers.dev/chat, prompt "Reply NEXUS OK", explicit model command-a-03-2025.
+- Result: HTTP 200, ok:true, provider cohere, servedModel command-a-03-2025, single attempt status ok (no fallback), latencyMs 3041, totalLatencyMs 3709, persistence d1. Response text was a verbose explanation about "NEXUS OK" rather than the exact two words, but a genuine Cohere completion.
+- This supersedes the earlier Cohere HTTP 401 above: COHERE_API_KEY secret now holds a valid Cohere trial key (previously the OpenRouter key had been pasted). Cohere is connected and tested live.
