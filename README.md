@@ -17,3 +17,5 @@ GitHub Pages serves `index.html` (static dashboard, browser-local demo until bac
 Azure student VM: create Ubuntu B2s (2vCPU/4GB) in nearest region, auto-shutdown schedule, budget alert at $5, never upgrade PAYG. Or Oracle Always Free A1 2OCPU/12GB home region.
 On VM: install Docker, clone repo, `cd browser-engine && BROWSER_ENGINE_TOKEN=<long-random> docker compose up -d --build`, expose 127.0.0.1:8787 via Cloudflare Tunnel (free), set Worker secrets BROWSER_ENGINE_URL + BROWSER_ENGINE_TOKEN.
 Check Azure credits safely: portal.azure.com -> Cost Management + Billing -> credit balance/expiry. Never click Upgrade.
+
+<!-- Workers Builds deploy trigger: nexus-api -->
