@@ -1,0 +1,323 @@
+# NEXUS Engineering Backlog - Permanent Roadmap
+
+Last audited: 2026-12-30 (Asia/Kolkata)
+Budget rule: strict Rs 0. No paid plan, card, trial that converts, quota
+bypass, duplicate accounts, or CI/CD used as permanent compute.
+Account rule: Continue with Google using the authorized crazzyjadu account
+wherever Google sign-in is offered. Credentials and API keys go only to
+Secure Vault / Cloudflare Worker secrets, never chat, Git, logs, or frontend.
+
+This file is the permanent development roadmap. `ROADMAP.md` is the short
+phase view and `PROJECT_STATE.md` is the dated status log. When they conflict
+with a newer dated entry here, this backlog wins until all three are synced.
+
+## Status and evidence rules
+
+- `DONE-VERIFIED`: implemented and its acceptance test passed with evidence.
+- `IN-PROGRESS`: work started; not solved until the acceptance test passes.
+- `READY`: no known blocker; can be done without user action.
+- `BLOCKED-USER`: needs the user's login, consent, OTP/CAPTCHA, paste, or choice.
+- `BLOCKED-EXTERNAL`: provider, capacity, eligibility, or platform limitation.
+- `MONITOR`: working, but quota, terms, expiry, or health must be rechecked.
+- `REJECTED-CLOSED`: investigated and deliberately not used; reopen only on
+  new official evidence.
+- Never mark a limitation solved from a plan, mock, screenshot, or claim.
+  Record the real test, date, endpoint/model where relevant, and result.
+- A blocked item never stops independent work. Pick the next READY item.
+- Daily improvement cron and weekly review update status, evidence, quota and
+  provider terms. User feedback and failures create or reopen backlog items.
+- Production deployment, permission changes, account creation, key rotation,
+  deletion, and security-sensitive changes keep their approval gates.
+
+## Audit snapshot - 2026-12-30
+
+Verified working:
+
+- Dashboard: https://sonu-mj.github.io/nexus/
+- Worker: https://nexus-api.crazzyjadu.workers.dev (`/health` live,
+  zero-cost guard on, D1 persistence reported by live endpoints).
+- D1 database `nexus` bound as `env.DB`; Workers AI bound as `env.AI`;
+  Workers Builds deploys `main` with `npx wrangler deploy`.
+- Live-tested providers: Gemini, Groq, OpenRouter free, Cohere trial,
+  Z.AI $0 Flash, Cloudflare Workers AI, NVIDIA NIM prototyping, FreeModel.
+  Evidence and latencies: `TEST_RESULTS.md`.
+- Modules live: intelligent router/dynamic registry, agent engine, safe tools,
+  software-engineering module + demo app, Continuous Improvement Engine,
+  adaptive learning, Storage Intelligence with 30% policy, Intelligent File
+  Organization. Module docs are linked from `PROJECT_STATE.md`.
+- Provider audit: 87 discovered; registry currently records 6 connected,
+  32 eligible, 39 rejected, 10 unverified, and FreeModel live-tested.
+  Source of truth: `PROVIDER_REGISTRY.json`, `PROVIDER_AUDIT.csv`.
+- Browser engine mechanics: real local Chromium API test 14/14 and endurance
+  41/41 actions, 0 crashes. This does not prove public-site or 240h capacity.
+
+Current audit findings:
+
+- Full local suite at audit time: 70/71 pass. One provider-registry test is
+  internally inconsistent after FreeModel became tested, and the nabh row was
+  incorrectly copied from FreeModel in uncommitted registry work. See NEX-001.
+- `NEXUS_ADMIN_TOKEN` is not known to be set; code allows mutations when it is
+  unset. See NEX-002.
+- FreeModel key was exposed in chat on 2026-12-30 and must be rotated.
+  The value is deliberately not recorded here. See NEX-003.
+- D1 has no automated backup; Drive is not OAuth-connected; verified storage
+  capacity is not registered, so utilization % is honestly unknown.
+- Cloud browser compute is not deployed. Azure student credit state and
+  Oracle capacity/card verification are unresolved. Northflank is rejected.
+- CI workflow file is not in GitHub because the token lacks `workflow` scope;
+  `GITHUB_TOKEN` Worker secret is not configured.
+- Several older `PROJECT_STATE.md` sections say deploy/D1/live tests are
+  pending. Those statements are superseded by later dated sections and this
+  audit; do not use them as current status.
+
+## P0 - Security, integrity, and data safety
+
+### NEX-001 Provider registry integrity and green test suite
+- Status: IN-PROGRESS. Priority: P0.
+- Evidence: audit run 70/71; failing assertion still requires every provider
+  `tested=false` while FreeModel is `tested=true`; nabh registry row copied
+  FreeModel integration/test text although nabh onboarding is not complete.
+- Work: fix test semantics (tested count equals providers with tested=true),
+  restore nabh to its own eligible/pending state, regenerate MD/CSV/public
+  copies from JSON, keep counts derived rather than hand-edited.
+- Acceptance: `npm test` all pass; JSON/MD/CSV/public agree; only providers
+  with live evidence in `TEST_RESULTS.md` have `tested=true`.
+
+### NEX-002 Lock Worker mutations with admin authentication
+- Status: BLOCKED-USER. Priority: P0.
+- Evidence: `worker-single.js` `adminOk()` returns true when
+  `NEXUS_ADMIN_TOKEN` is unset; storage audit flags unauthenticated mutations.
+- Work: generate/set `NEXUS_ADMIN_TOKEN` as a Worker secret, configure the
+  dashboard token without exposing it in Git/logs, consider Cloudflare Access
+  for the dashboard/API as the stronger long-term gate.
+- Acceptance: unauthenticated mutating request returns 401; authenticated
+  dashboard task/memory/file action succeeds; read-only health stays safe;
+  no token appears in repo, frontend bundle, or logs.
+
+### NEX-003 Rotate exposed FreeModel API key
+- Status: BLOCKED-USER. Priority: P0.
+- Evidence: user pasted the Free Tier key in chat 2026-12-30; secret is live
+  in Cloudflare and FreeModel live test passed, so rotation must not break it.
+- Work: create replacement key in FreeModel, paste only into Cloudflare
+  `FREEMODEL_API_KEY` secret, live-test, then revoke/delete the exposed key.
+- Acceptance: new key serves an explicit FreeModel `/chat` request; old key
+  is revoked or rejected; registry/test evidence updated without any key value.
+
+### NEX-004 Automated D1 backup and restore drill
+- Status: BLOCKED-USER (depends on NEX-010 Drive OAuth or another authorized
+  free backup target). Priority: P0.
+- Evidence: `STORAGE_INTELLIGENCE.md` audit: D1 backup = none automated.
+- Work: scheduled export of critical tables, compressed, hash-registered in
+  Storage Intelligence, selective backup only, retention under 30% policy.
+- Acceptance: a real backup artifact exists with hash/size; restore into a
+  throwaway/test database or table succeeds and row counts/checksums match;
+  failure alerts instead of silently claiming backup.
+
+### NEX-005 Secret and permission audit
+- Status: READY. Priority: P0, then MONITOR monthly.
+- Work: inventory secret names only (never values), provider key expiry/scope,
+  GitHub/Cloudflare permissions, dashboard localStorage exposure, log redaction.
+- Acceptance: dated checklist in `SECURITY.md`; every secret has owner,
+  purpose, scope, rotation path; no secret found in Git history or frontend.
+
+## P1 - Core runtime completion
+
+### NEX-010 Connect authorized Google Drive accounts
+- Status: BLOCKED-USER. Priority: P1.
+- Evidence: Storage Intelligence and File Organization are live, but Drive
+  OAuth is deliberately not connected; large/binary artifacts are held as
+  metadata and D1 backup has no target.
+- Work: OAuth consent per authorized account, refresh tokens only as Worker
+  secrets, one `storage_accounts` row per account, verified free-space
+  measurement, NEXUS-owned folder only; never expose existing personal files.
+- Acceptance: upload/download/delete-approval test on a NEXUS test file;
+  verified capacity registered; utilization % becomes real; 30/50% gates
+  tested; personal files outside the NEXUS folder are not listed.
+
+### NEX-011 Cloud browser compute decision: Azure vs Oracle
+- Status: BLOCKED-USER / BLOCKED-EXTERNAL. Priority: P1.
+- Evidence: browser engine is built and locally tested; no
+  `BROWSER_ENGINE_URL` deployment. Azure for Students may have $100 credit
+  and free small VMs; Oracle Always Free A1 2 OCPU/12GB is the only identified
+  permanent 240h+/month route but needs card verification and capacity.
+- Work: user checks Azure remaining credit, offer, expiry, region without
+  clicking Upgrade/PAYG or removing the spending cap; or explicitly decides
+  on Oracle card verification. Deploy Docker engine on Azure B2s 4GB or
+  Oracle A1, tunnel it, set `BROWSER_ENGINE_URL` + `BROWSER_API_TOKEN`.
+- Acceptance: public website navigate/observe/click/type/extract/screenshot
+  through NEXUS approval gate; measured CPU/RAM/actions/runtime; auto-stop
+  outside active use; Rs 0 evidence. 240h/month is claimed only after
+  measured capacity and quota math support it.
+- Rejected alternative: Northflank Sandbox, 0.2 vCPU/512MiB and card required;
+  Chromium measured about 941MB summed RSS. Status REJECTED-CLOSED unless
+  official free limits materially change.
+
+### NEX-012 Browser vision and accessibility verification
+- Status: BLOCKED-EXTERNAL (depends on NEX-011). Priority: P1.
+- Work: accessibility-tree first, screenshot only when needed, vision model
+  through the free router, prompt-injection handling for page content.
+- Acceptance: real public-page task completed with observation evidence,
+  screenshot retention policy applied, sensitive click/type approval enforced.
+
+### NEX-013 GitHub Actions CI workflow in repo
+- Status: BLOCKED-USER. Priority: P1.
+- Evidence: workflow YAML exists in docs/local work but push was rejected;
+  GitHub token lacks `workflow` scope. Pages deployment runs, CI tests do not.
+- Work: user refreshes GitHub auth with workflow scope or adds the workflow
+  through GitHub UI. Keep `permissions: contents: read`, 10-minute timeout,
+  build/test only, never permanent compute.
+- Acceptance: a push triggers CI; `node --check` and full tests pass in the
+  isolated runner; failed test blocks the green claim.
+
+### NEX-014 Approval-gated GitHub commit from dev module
+- Status: BLOCKED-USER. Priority: P1.
+- Evidence: dev module returns honest 503 until `GITHUB_TOKEN` is set.
+- Work: fine-grained token, this repo only, contents write only, stored as
+  Worker secret; approval required before every commit/deploy.
+- Acceptance: approved test commit lands on a branch; unapproved request is
+  refused; token scope/expiry recorded without value.
+
+### NEX-015 Package test command covers every test file
+- Status: READY. Priority: P1.
+- Evidence: `tests/files.test.js` exists; verify `npm test` always includes
+  every `tests/*.test.js` instead of a hand-maintained list that can drift.
+- Acceptance: adding a test file cannot silently skip it; CI and local counts
+  match; full suite green after NEX-001.
+
+## P1 - Providers, quotas, and routing
+
+### NEX-020 Finish eligible provider onboarding queue
+- Status: IN-PROGRESS / BLOCKED-USER per provider. Priority: P1.
+- Evidence: 32 eligible in registry. FreeModel connected/tested. Nabh signup
+  was at Google sign-in; next high-value queue includes meldport, blaze,
+  dreamprompting, jamai, then remaining eligible providers in registry order.
+- Rules: official signup only, Continue with Google, Rs 0/no card, one
+  account, key copied to Cloudflare secret with user paste, adapter added,
+  free models allowlisted, real inference test before `tested=true`.
+- Acceptance per provider: registry status/evidence updated, explicit-model
+  live response with latency or honest failure, quota/reset recorded, paid
+  fallback impossible. Ineligible/card/region failures move to rejected with
+  official evidence; unverified providers are not rejected without checking.
+
+### NEX-021 Pollinations authenticated free route
+- Status: BLOCKED-USER. Priority: P2.
+- Evidence: current gen API text generation requires `sk_` authentication and
+  Quest/paid balance; Classic anonymous is about 1 request/45s/IP, ~30/day.
+  Adapter supports optional `POLLINATIONS_API_KEY`; no key is configured.
+- Work: only if a genuinely no-card Quest/free balance is available, create
+  key and store as Worker secret. Otherwise keep Classic as low-priority
+  best-effort and label it clearly.
+- Acceptance: real text response through NEXUS with quota evidence, or a
+  dated official-doc decision to keep it anonymous-only/disabled.
+
+### NEX-022 Quota truth from provider headers and consoles
+- Status: READY. Priority: P1.
+- Evidence: router tracks local usage/cooldowns, but several quotas are
+  console-only or estimated; free tiers shrink and models rotate.
+- Work: capture rate-limit headers where providers send them, persist
+  provider/model usage in D1, show reset times and remaining estimates with
+  confidence labels, daily discovery diff.
+- Acceptance: simulated and real 429 both set cooldown and fall back with
+  context preserved; dashboard distinguishes measured, reported, estimated,
+  and unknown quota; no paid endpoint can be selected.
+
+### NEX-023 Terms-sensitive provider guardrails
+- Status: MONITOR. Priority: P1.
+- Items: NVIDIA NIM prototyping only (`NVIDIA_PROTOTYPING_OK=1`), Cohere trial
+  non-commercial/non-production, Gemini free-tier data use, OpenRouter free
+  daily cap, AI Horde crowdsourced prompts only for non-sensitive opt-in
+  tasks, FreeModel Telegram/free-plan conditions.
+- Acceptance: router/dashboard labels match current official terms at each
+  monthly recheck; a terms change disables or reclassifies the provider
+  before further use.
+
+### NEX-024 Model catalog freshness and benchmark quality
+- Status: IN-PROGRESS. Priority: P2.
+- Evidence: discovery refresh exists and daily cron is configured; seed models
+  have already retired once (Gemini/NVIDIA), proving freshness is a real risk.
+- Work: discovery diff report, dead-model removal, capability revalidation,
+  benchmark samples from real tasks only, routing weight caps retained.
+- Acceptance: retired model is removed/disabled by evidence; new free model
+  appears only after free-evidence gate; benchmark change is traceable to
+  verified samples, not synthetic claims.
+
+## P2 - Product depth
+
+### NEX-030 Scheduled autonomous tasks
+- Status: READY. Priority: P2.
+- Evidence: cron exists for daily discovery/report; general user scheduled
+  tasks and quota-aware resume are not complete.
+- Acceptance: create/pause/resume/cancel a scheduled task; quota exhaustion
+  checkpoints and resumes after reset; approval gates still apply.
+
+### NEX-031 Embeddings and semantic memory search
+- Status: READY. Priority: P2.
+- Evidence: memory/file search is keyword/semantic-synonym based, not true
+  embedding retrieval.
+- Work: only verified free embedding route or deterministic local-in-Worker
+  approach within limits; private memory minimization.
+- Acceptance: retrieval test beats keyword baseline on a fixed set; sensitive
+  memory is not sent to providers unnecessarily; deletion removes vectors.
+
+### NEX-032 Artifact storage and previews
+- Status: BLOCKED-USER (Drive) / READY for small D1 artifacts. Priority: P2.
+- Evidence: large/binary files are metadata-indexed; preview unavailable until
+  authorized storage is connected. R2 free was in the old roadmap but is not
+  adopted without a fresh zero-cost/terms check.
+- Acceptance: generated report/image/code artifact is stored under policy,
+  previewed in dashboard, hash-registered, backed up if important, and
+  counted against the 30% storage budget.
+
+### NEX-033 Workflow runner UI and reusable workflow validation
+- Status: IN-PROGRESS. Priority: P2.
+- Evidence: workflow save/learning exists; full visual runner, edit, dry-run,
+  and pre-reuse validation need completion.
+- Acceptance: a validated successful task becomes a workflow, dry-runs without
+  side effects, then executes with approvals and verification.
+
+### NEX-034 Report generation
+- Status: READY. Priority: P2.
+- Acceptance: research task produces a sourced report artifact with citations,
+  stored through File Organization, and reopened in a later session.
+
+### NEX-035 Storage growth, pruning, and verified capacity
+- Status: IN-PROGRESS. Priority: P2.
+- Evidence: 30% policy, compression, dedupe, expiry, forecast exist; D1 logs,
+  experience, and benchmarks can grow unbounded; verified capacity unknown.
+- Acceptance: growth forecast matches measured registry over time; pruning
+  proposal requires approval; utilization uses verified capacity only;
+  savings from dedupe/compression/expiry are reported in bytes.
+
+### NEX-036 Dashboard authentication and usability audit
+- Status: BLOCKED-USER for Access setup, READY for UI checks. Priority: P2.
+- Acceptance: private dashboard requires authorized access; every button is
+  clicked in a real browser test; loading/error/empty states are honest;
+  mobile layout works; no fake statistics or simulated browser claims.
+
+## Rejected / closed - do not reopen without new official evidence
+
+- Northflank browser hosting: free sandbox 0.2 vCPU/512MiB, card required,
+  Chromium memory exceeds it. REJECTED-CLOSED.
+- Paid/trial-only or retired providers in `PROVIDER_REGISTRY.json`, including
+  Mistral API free tier, Cerebras trial, GitHub Models, Hugging Face free
+  inference credits, Steel credits, SambaNova payment requirement, and other
+  rejected rows with official links. REJECTED-CLOSED until terms change.
+- Premium FreeLLMAPI catalog subscription: not purchased; MIT components were
+  adapted with attribution in `THIRD_PARTY_NOTICES.md`. REJECTED-CLOSED.
+- Local deployment as the product runtime, laptop-on dependency, duplicate
+  accounts for quota, CAPTCHA bypass, arbitrary shell tools, banking/payment
+  automation: prohibited by design. REJECTED-CLOSED.
+
+## Maintenance protocol
+
+1. On every completed task, failure, correction, or provider change, update
+   the affected item status and evidence in the same commit where practical.
+2. Daily: improvement report reviews failures, recurring signatures, quota
+   cooldowns, discovery diffs, and storage warnings; create backlog items for
+   verified recurring problems.
+3. Weekly: recheck P0/P1 blockers, provider terms/quotas, key expiry, backup
+   status, storage utilization against verified capacity, and test health.
+4. Before marking DONE-VERIFIED, run the item acceptance test and record the
+   exact result. Mocks must be labelled mocks.
+5. Keep `BACKLOG.md`, `ROADMAP.md`, `PROJECT_STATE.md`, registry files, and
+   `TEST_RESULTS.md` consistent; stale claims are defects.

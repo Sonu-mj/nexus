@@ -68,3 +68,22 @@ See STORAGE_INTELLIGENCE.md. Tests 64/64.
 
 ## File Organization (2026-12-30)
 - Project-first workspaces + shared/resources, classification, naming convention, central D1 file_index, unified virtual FS (authorized only), semantic keyword search, meaningful versions, archive suggestions, approval-gated delete/transfer, project overviews, dashboard tree/search/preview/analytics. Tests 71/71.
+
+## Engineering backlog imported (2026-12-30)
+- Permanent roadmap is now BACKLOG.md (NEX-001..NEX-036) with priority,
+  status, evidence, blockers, and acceptance tests. ROADMAP.md rewritten as
+  the phase summary; older pending-deploy/D1/live-test statements above are
+  superseded by later sections and the backlog audit snapshot.
+- Audit evidence: Worker /health live with zero-cost guard; D1 and Workers AI
+  bound; live-tested Gemini/Groq/OpenRouter/Cohere/Z.AI/Cloudflare AI/NVIDIA/
+  FreeModel; modules through File Organization live.
+- Audit defects recorded, not hidden: local suite 70/71 at audit time
+  (provider-registry test inconsistency after FreeModel tested; nabh row
+  copied from FreeModel in uncommitted work) = NEX-001. NEXUS_ADMIN_TOKEN not
+  known set, mutations allowed when unset = NEX-002. FreeModel key exposed in
+  chat, rotation required = NEX-003. D1 automated backup absent = NEX-004.
+- Blocked items kept explicit: Drive OAuth, Azure/Oracle browser compute,
+  CI workflow scope, GITHUB_TOKEN, eligible provider onboarding queue,
+  Pollinations authenticated route, quota-header truth. Northflank rejected.
+- Rule: never mark a limitation solved without its BACKLOG acceptance test
+  passing; blocked items do not stop independent READY work; strict Rs 0.
