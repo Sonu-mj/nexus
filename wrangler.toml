@@ -12,11 +12,11 @@ NVIDIA_PROTOTYPING_OK = "1"
 [ai]
 binding = "AI"
 
-# D1 durable memory/tasks (free plan): create database, uncomment, run schema.sql
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "nexus"
-# database_id = "<from wrangler d1 create nexus>"
+# D1 durable memory/tasks (free plan)
+[[d1_databases]]
+binding = "DB"
+database_name = "nexus"
+database_id = "a4e0838a-7738-46d7-9309-f5854c585880"
 # Secrets to set: NEXUS_ADMIN_TOKEN, BROWSER_ENGINE_URL, BROWSER_API_TOKEN (never commit values)
 
 # Continuous Improvement Engine: daily provider discovery + report.
