@@ -1358,7 +1358,8 @@ export default {
       const cx = classifyComplexity(promptQ, url.searchParams.get("complexity") || undefined);
       let taskType = url.searchParams.get("task") || (promptQ ? classifyTask(promptQ, "auto") : "general");
       if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
-      const reg = await refreshRegistry(env, url.searchParams.get("refresh") === "1");
+      const reg = (url.searchParams.get("compact") === "1" && url.searchParams.get("refresh") !== "1")
+        ? registry : await refreshRegistry(env, url.searchParams.get("refresh") === "1"); // compact dashboard path: no cold discovery stall
       return json(request, { ok: true, zeroCostGuard: true, taskType, complexity: cx.complexity, complexityReasons: cx.reasons,
         capabilityRegistry: { fields:["reasoning","coding","vision","toolCalling","contextWindow","speed","quality","tier","quotaCostClass","freeQuota"],
           policy:"simple->cheap-fast low quota-cost; complex->strongest quality; measured performance+feedback adjust within caps; cooldown/quota gates always win; Rs 0 only" },
