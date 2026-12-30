@@ -5,7 +5,7 @@
   "counts": {
     "eligible": 32,
     "connected": 6,
-    "tested": 0,
+    "tested": 1,
     "rejected": 39,
     "unverified": 10
   },
@@ -1159,19 +1159,19 @@
       "discovered": true,
       "eligible": true,
       "connected": true,
-      "tested": false,
+      "tested": true,
       "freeAvailability": "free tier verified",
       "india": "yes India UPI explicit",
       "quota": "1M tok/30d, 30/min",
       "quotaShared": "unknown",
       "freeModels": "GPT/Grok/Claude/GLM/DeepSeek listed",
-      "reason": "adapter integrated (OpenAI-compatible https://freemodel.in/v1, discovery /v1/models, six free-plan models allowlisted); secret configured, live inference test pending",
+      "reason": "adapter integrated (OpenAI-compatible https://freemodel.in/v1, discovery /v1/models, six free-plan models allowlisted); secret configured; LIVE TESTED 2026-12-30 20:00 IST deepseek-v4.1-flash-1017 OK 8666ms single attempt no fallback",
       "official": "https://freemodel.in/docs/free-plan",
       "envKey": "FREEMODEL_API_KEY",
       "checked": "2026-12-30",
       "account": "account+Telegram verify no card",
       "verification": "verified-official",
-      "integration": "connected-pending-test"
+      "integration": "integrated-tested-live"
     },
     {
       "n": 56,

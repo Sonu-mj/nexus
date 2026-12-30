@@ -84,3 +84,8 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 
 ## File Organization tests (2026-12-30)
 - tests/files.test.js 3/3: classification/naming/secrets, search/tree/version/archive/overview/analytics, worker projects/organize/search/preview/version/transfer+delete approval/demo/status. Full suite 71/71 pass.
+
+## FreeModel live test 2026-12-30 20:00 IST
+- Real request: POST https://nexus-api.crazzyjadu.workers.dev/chat, prompt "Reply NEXUS OK", explicit provider freemodel, model deepseek-v4.1-flash-1017 (free-plan allowlisted).
+- Result: ok:true, provider freemodel, servedModel deepseek-v4.1-flash-1017, text "NEXUS OK", single attempt status ok (no fallback), latencyMs 8666, totalLatencyMs 10133, persistence d1.
+- Registry: freemodel tested=true, integration integrated-tested-live.
