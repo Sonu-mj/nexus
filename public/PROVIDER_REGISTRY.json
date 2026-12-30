@@ -975,14 +975,14 @@
       "india": "no exclusion found, untested",
       "quota": "1M tok/day free models, 10/min",
       "quotaShared": "unknown",
-      "freeModels": "~40 free/* claimed",
-      "reason": "eligible pending account, claims need live test",
+      "freeModels": "33 free/* in live public catalog 2026-12-30",
+      "reason": "Adapter integrated api.blazeapi.org/paid/v1 (official base even on Free) free/* chat only 1M tok/day 10 RPM; secret/live test pending",
       "official": "https://blazeapi.org/faq",
-      "envKey": "",
+      "envKey": "BLAZE_API_KEY",
       "checked": "2026-12-30",
       "account": "Google verification no card",
       "verification": "verified-official",
-      "integration": "pending-account"
+      "integration": "integrated-pending-secret"
     },
     {
       "n": 47,

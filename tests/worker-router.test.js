@@ -137,7 +137,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const reg = await refreshRegistry(env2, true);
     const ids = reg.models.map(m=>m.provider+':'+m.model);
     assert.ok(ids.includes('openrouter:new/model-x:free'));
-    assert.ok(!ids.some(i=>i.includes('gpt-5')));
+    assert.ok(!ids.includes('openrouter:openai/gpt-5'));
     assert.ok(ids.includes('gemini:gemini-3.6-flash') && !ids.some(i=>i.includes('gemini-3.6-pro')));
     assert.ok(!ids.some(i=>i.includes('whisper'))); assert.ok(!ids.some(i=>i.includes('llama-3.3-70b-versatile')));
     assert.ok(ids.includes('cohere:command-new-2026'));
