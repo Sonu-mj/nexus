@@ -1,1 +1,10 @@
-{"name":"nexus","version":"0.1.0","type":"module","private":true,"scripts":{"start":"node src/server.js","test":"node --test tests/nexus.test.js"}}
+{
+  "name": "nexus",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/nexus.test.js tests/worker-router.test.js"
+  }
+}

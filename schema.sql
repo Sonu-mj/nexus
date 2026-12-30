@@ -3,3 +3,13 @@ CREATE TABLE IF NOT EXISTS memory(id TEXT PRIMARY KEY,text TEXT,tags TEXT,create
 CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,name TEXT,goal TEXT,layer TEXT,steps TEXT,validated INTEGER,created_at TEXT);
 CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,task_id TEXT,action TEXT,detail TEXT,status TEXT,created_at TEXT);
 CREATE TABLE IF NOT EXISTS logs(id TEXT PRIMARY KEY,event TEXT,detail TEXT,created_at TEXT);
+
+-- Durable router usage (optional D1 binding env.DB in wrangler.toml)
+CREATE TABLE IF NOT EXISTS provider_usage (
+  provider TEXT NOT NULL, model TEXT NOT NULL,
+  requests INTEGER DEFAULT 0, success INTEGER DEFAULT 0, errors INTEGER DEFAULT 0,
+  rate_limited INTEGER DEFAULT 0, tokens_est INTEGER DEFAULT 0,
+  total_latency_ms INTEGER DEFAULT 0, last_error TEXT,
+  cooldown_until INTEGER DEFAULT 0, updated_at TEXT,
+  PRIMARY KEY (provider, model)
+);

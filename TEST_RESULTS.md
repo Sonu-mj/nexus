@@ -14,3 +14,11 @@ Result: 10/10 node tests pass.
 
 ## Provider pass 30 Dec 2026
 13/13 tests pass. Simulated: NVIDIA 429 -> Z.AI fallback, Cohere response shape, Z.AI paid-model guard, quota-exhausted checkpoint error, honest not-connected status. Real: example.com read. NOT tested live: any provider API (no keys configured yet) - no fabricated connections.
+
+## Intelligent multi-model router - 30 Dec 2026
+- worker-single.js: 12-model verified-free catalog (Gemini 2.5 Flash/Flash-Lite, Groq gpt-oss-120b/20b, OpenRouter free router + Nemotron Ultra :free + Gemma 4 31B :free, Cohere Command A/R7B trial, Z.AI GLM-4.7/4.5-Flash + 4.6V-Flash vision), scored reasoning/coding/vision/tool/speed/context.
+- Task classifier (vision/coding/tool/long_context/reasoning/fast/general) + weighted ranking with observed success/latency, cooldown skip, zero-cost allowlist guard.
+- Endpoints GET /health, GET /models?task=, POST /chat {messages|prompt, taskType:auto, simulate:{rateLimitProviders:[...]}} returning provider/model/servedModel/latencyMs/attempts[]/usage. Conversation preserved across fallback. Usage/cooldown/quota-reset tracked per provider+model in memory, D1-ready (provider_usage table, env.DB).
+- Dashboard defaults to https://nexus-api.crazzyjadu.workers.dev, live provider panel from /health+/models, chat shows actual response + provider/model/latency/attempts/errors, simulate-429 toggle.
+- Tests: 19/19 pass (13 existing + 6 worker-router: catalog/guard, classifier/ranking, /models+/health no keys, simulated-429 fallback to Z.AI with context preserved and zero real calls to simulated providers, real-429 cooldown fallback, paid model refused).
+- Live check 30 Dec: nexus-api Worker still serves Hello World template; real router code deploy pending Cloudflare Git integration/paste by parent. Provider live tests run after deploy via /chat per provider.

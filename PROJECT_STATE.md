@@ -11,3 +11,6 @@ Blockers: his Azure account state unknown until he checks; Oracle needs card ver
 
 ## Provider pass 30 Dec 2026
 Enabled adapters: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping only), Z.AI $0 Flash allowlist, Cohere trial (non-commercial). Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser (512MiB+card). Provider Management dashboard: status/models/capabilities/quota/reset/cooldown/usage/health, honest not-connected. Fallback+cooldown+QuotaExhausted checkpoint. Tests 13/13. Next: his account/key actions in priority order (Cloudflare, Gemini, Groq, NVIDIA, Z.AI, Cohere, OpenRouter, Browserless/Browserbase), keys into Worker secrets only, never chat.
+
+## Router upgrade 30 Dec 2026 evening
+Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-single.js to nexus-api (currently Hello World) via Cloudflare Workers Builds GitHub integration, then live-test each of 5 providers (force model field) and record latency/errors.

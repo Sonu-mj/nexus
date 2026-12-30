@@ -13,8 +13,8 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <main>
 <section class="card"><h2>AI Chat / New Task</h2>
 <textarea id="goal" rows="4" placeholder="Example: Research https://example.com and summarize it. Or: Plan my internship outreach for Bangalore startups"></textarea>
-<button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button>
-<pre id="out">Ready. Without API keys NEXUS runs in clearly labelled DEMO mode. Add free keys server-side for real LLM.</pre></section>
+<select id="tasktype"><option value="auto">Task: auto-detect</option><option>general</option><option>reasoning</option><option>coding</option><option>vision</option><option>tool</option><option>fast</option><option>long_context</option></select><label><small><input type="checkbox" id="sim429" style="width:auto"> Simulate rate-limit on top providers (fallback test, spends no quota)</small></label><br><button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button><div id="lastmeta"></div>
+<pre id="out">Live backend: nexus-api.crazzyjadu.workers.dev - intelligent router across Gemini, Groq, OpenRouter, Cohere, Z.AI free models.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
 <section class="card"><h2>Provider Management</h2><div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
 <section class="card"><h2>Memory</h2><input id="memq" placeholder="Search memory"><button onclick="searchMem()">Search</button>
@@ -25,35 +25,48 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <section class="card"><h2>Files / Artifacts</h2><p><small>Generated files appear in task results. Cloud storage: Cloudflare D1/R2 free or Supabase free after account setup.</small></p></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
-<input id="api" placeholder="https://nexus.your-subdomain.workers.dev">
+<input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
 <label><small>Admin token (stored only in this browser)</small></label><input id="token" type="password">
 <button onclick="saveSettings()">Save Settings</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets / server .env only.</small></p></section>
 </main><script>
 const $=id=>document.getElementById(id);
 let local={tasks:JSON.parse(localStorage.getItem('nexus_tasks')||'[]'),memory:JSON.parse(localStorage.getItem('nexus_memory')||'[]')};
-function apiBase(){return localStorage.getItem('nexus_api')||''}
+const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){return localStorage.getItem('nexus_api')||DEFAULT_API}
 function headers(){const t=localStorage.getItem('nexus_token');return{'content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})}}
 async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,headers:headers()});if(!r.ok)throw new Error(await r.text());return r.json()}
 function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());localStorage.setItem('nexus_token',$('token').value);loadAll()}
 async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Running...';
- try{const t=await api('/api/tasks',{method:'POST',body:JSON.stringify({goal})});$('out').textContent=JSON.stringify(t,null,2);}
+ try{await chat();const t=await api('/api/tasks',{method:'POST',body:JSON.stringify({goal})});$('out').textContent=JSON.stringify(t,null,2);}
  catch(e){ // GitHub Pages static fallback: honest demo in browser
    const t={id:Date.now(),goal,status:'completed (browser demo)',result:{demo:true,text:'[DEMO - backend not connected] Task saved locally. Deploy Cloudflare Worker and set API URL in Settings for real execution. Goal: '+goal}};
    local.tasks.unshift(t);localStorage.setItem('nexus_tasks',JSON.stringify(local.tasks));$('out').textContent=JSON.stringify(t,null,2);}
  loadAll();}
-async function chat(){try{$('out').textContent=JSON.stringify(await api('/api/chat',{method:'POST',body:JSON.stringify({message:$('goal').value})}),null,2)}catch(e){$('out').textContent='[DEMO] Backend not connected. '+$('goal').value}}
+let history=[];
+async function chat(){const msg=$('goal').value.trim();if(!msg)return;history.push({role:'user',content:msg});$('out').textContent='Routing to best free model...';
+ try{const body={messages:history,taskType:$('tasktype').value};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
+  const r=await fetch(apiBase()+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json();
+  if(d.ok){history.push({role:'assistant',content:d.text});$('out').textContent=d.text;
+   $('lastmeta').innerHTML='<small>Provider: <b>'+d.provider+'</b> | Model: '+d.model+' | Task: '+d.taskType+' | Latency: '+d.latencyMs+'ms | Attempts: '+d.attempts.map(a=>a.provider+'/'+a.model.split('/').pop()+':'+a.status+(a.latencyMs!=null?' '+a.latencyMs+'ms':'')+(a.error?' ('+a.error+')':'')).join(' -> ')+'</small>';}
+  else{$('out').textContent='Error: '+d.error;$('lastmeta').innerHTML='<small>Attempts: '+JSON.stringify(d.attempts)+'</small>';}
+ }catch(e){$('out').textContent='Backend unreachable: '+e.message}
+ loadProviders();}
 async function stopAll(){try{await api('/api/stop',{method:'POST',body:'{}'})}catch{} $('out').textContent='Emergency stop sent.'}
 async function addMem(){const text=$('memtext').value;try{await api('/api/memory',{method:'POST',body:JSON.stringify({text})})}catch{local.memory.unshift({text});localStorage.setItem('nexus_memory',JSON.stringify(local.memory))}searchMem()}
 async function searchMem(){let m;try{m=await api('/api/memory?q='+encodeURIComponent($('memq').value))}catch{m=local.memory}$('memory').innerHTML=m.map(x=>`<div class="row"><span>${x.text}</span></div>`).join('')||'No memory yet'}
-async function loadAll(){
+async function loadProviders(){try{const h=await (await fetch(apiBase()+'/health')).json();const m=await (await fetch(apiBase()+'/models?task='+($('tasktype')?$('tasktype').value:'general'))).json();
+ $('mode').textContent='live router - '+h.providers.filter(p=>p.keyConfigured).length+'/5 providers connected';
+ if(false)$('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.id}</b> <small>${p.connection} | health: ${p.health} | quota: ${p.quota} | reset: ${p.quotaReset}</small>`+p.models.map(x=>`<br><small>${x.model} ctx ${Math.round(x.context/1000)}k R${x.scores.reasoning} C${x.scores.coding} V${x.scores.vision} T${x.scores.tool} S${x.scores.speed} | req ${x.usage.requests} ok ${x.usage.success} err ${x.usage.errors} 429:${x.usage.rateLimited} tok~${x.usage.tokensEst}${x.usage.lastLatencyMs!=null?' last '+x.usage.lastLatencyMs+'ms':''}${x.cooldown?' COOLDOWN until '+new Date(x.cooldownUntil).toLocaleTimeString():''}${x.usage.lastError?' lastErr: '+x.usage.lastError:''}</small>`).join('')+'</div>').join('')
+ +'<br><small><b>Ranked for '+(m.taskType||'general')+':</b> '+m.ranked.slice(0,5).map(r=>r.provider+'/'+r.model.split('/').pop()+' ('+r.score+')').join(' > ')+'</small>';
+ }catch(e){$('mode').textContent='backend unreachable';$('providers').textContent='Backend unreachable: '+e.message}}
+async function loadAll(){loadProviders();
  try{const h=await api('/api/health');$('mode').textContent=h.mode||'connected';
-  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.name}</b> <small>[${p.kind}] ${p.connection} | health: ${p.health}${p.cooldownActive?' | cooldown until '+new Date(p.cooldownUntil).toLocaleTimeString():''}</small><br><small>Models: ${(p.models||[]).join(', ')||p.model||'-'} | Capabilities: ${(p.capabilities||[]).join(', ')}</small><br><small>Quota: ${p.quota||'-'} | Reset: ${p.reset||'-'} | Remaining: ${p.estimatedRemainingQuota||'unknown'}</small><br><small>Usage (local): ${p.usage?('req '+p.usage.requests+' ok '+p.usage.success+' err '+p.usage.errors+(p.usage.lastLatencyMs?' '+p.usage.lastLatencyMs+'ms':'')):'not tracked (browser provider)'}</small></div>`).join('');
+  if(false)$('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.name}</b> <small>[${p.kind}] ${p.connection} | health: ${p.health}${p.cooldownActive?' | cooldown until '+new Date(p.cooldownUntil).toLocaleTimeString():''}</small><br><small>Models: ${(p.models||[]).join(', ')||p.model||'-'} | Capabilities: ${(p.capabilities||[]).join(', ')}</small><br><small>Quota: ${p.quota||'-'} | Reset: ${p.reset||'-'} | Remaining: ${p.estimatedRemainingQuota||'unknown'}</small><br><small>Usage (local): ${p.usage?('req '+p.usage.requests+' ok '+p.usage.success+' err '+p.usage.errors+(p.usage.lastLatencyMs?' '+p.usage.lastLatencyMs+'ms':'')):'not tracked (browser provider)'}</small></div>`).join('');
   const tasks=await api('/api/tasks');$('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
   $('workflows').innerHTML=(await api('/api/workflows')).map(w=>`<div class="row"><span>${w.name}</span><span>${w.validated?'validated':''}</span></div>`).join('')||'No workflows';
   $('approvals').innerHTML=(await api('/api/approvals')).map(a=>`<div class="row"><span>${a.detail.slice(0,60)}</span><span>${a.status}</span></div>`).join('')||'No approvals pending';
   $('logs').innerHTML=(await api('/api/logs')).slice(0,10).map(l=>`<div class="row"><span>${l.event}</span><span>${l.at.slice(0,16)}</span></div>`).join('')||'-';
  }catch(e){$('mode').textContent='static demo - backend not connected';
-  $('providers').innerHTML='Backend not connected, so provider status is unknown here. Adapters ready server-side: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping), Z.AI free Flash, Cohere trial. Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser. Connect backend in Settings for live status.';
+  if(false)$('providers').innerHTML='Backend not connected, so provider status is unknown here. Adapters ready server-side: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping), Z.AI free Flash, Cohere trial. Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser. Connect backend in Settings for live status.';
   $('tasks').innerHTML=local.tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
   $('workflows').textContent='No workflows';$('approvals').textContent='No approvals pending';$('logs').textContent='-';}
  searchMem();}
