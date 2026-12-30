@@ -1,4 +1,5 @@
 # Project State - 30 Dec 2026
-Done: repo, dashboard, Worker+Node API, router+fallback+zero-cost guard, agent loop+checkpoints, memory CRUD/search, workflows, approvals, logs, emergency stop, HTTP read layer, tests 10/10, docs.
-Resume here: 1) His Cloudflare account + wrangler deploy + secrets 2) Free Gemini/Groq keys as secrets 3) D1 binding 4) Browser provider choice (Browserless free best monthly) + accessibility/vision layer 5) Scheduler cron enable 6) Auth hardening (Cloudflare Access free).
-Blockers: only his free accounts/keys. No paid anything.
+Done: MVP dashboard/API/router/memory/workflows/approvals, tests 10/10, Pages live. Browser engine built+tested locally 41/41 actions.
+Next (his login, 5 min): verify Azure for Students credits/expiry safely: portal.azure.com -> Cost Management -> check credit balance + subscription offer/expiry; Sponsorships portal for $100 balance. Do NOT click Upgrade/PAYG, do NOT remove spending cap. Report: remaining $, expiry date, region.
+Then deploy browser-engine: Azure B2s (credit) or Oracle Always Free A1 2OCPU/12GB; docker compose up, Cloudflare Tunnel, set BROWSER_ENGINE_URL+token in Worker secrets.
+Blockers: his Azure account state unknown until he checks; Oracle needs card verification + capacity.

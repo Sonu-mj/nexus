@@ -1,0 +1,14 @@
+services:
+  browser-engine:
+    build: .
+    restart: unless-stopped
+    environment:
+      BROWSER_ENGINE_TOKEN: ${BROWSER_ENGINE_TOKEN:?set a long random token}
+    ports: ["127.0.0.1:8787:8787"]  # localhost only; expose via Cloudflare Tunnel free, never raw
+    volumes: ["profile:/data"]
+    mem_limit: 1536m
+  # Optional virtual desktop, only if VM has 4GB+ RAM:
+  # novnc:
+  #   image: dorowu/ubuntu-desktop-lxde-vnc
+  #   ports: ["127.0.0.1:6080:80"]
+volumes: { profile: {} }

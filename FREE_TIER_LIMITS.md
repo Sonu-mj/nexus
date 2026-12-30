@@ -18,3 +18,15 @@ Verify before relying; limits change quarterly. Official links given.
 | Cerebras | $5 trial credits expiring 30 days - DISABLED | https://www.cerebras.ai |
 | GitHub Models | Retired / no verified permanent free - DISABLED | https://github.com/marketplace/models |
 Unverified/marked: exact Gemini chat-model RPD (AI Studio console only), NVIDIA NIM/Cohere/Z.AI/HF (not integrated until verified free).
+
+## Cloud browser compute - checked 30 Dec 2026
+| Route | Free capacity | Official |
+|---|---|---|
+| Azure for Students | $100 credit/12 months, no card, renewable yearly while student; credits exhausted or 12mo end = subscription disabled unless PAYG upgrade (do NOT). Free monthly VMs 750h each B1s, B2pts v2 (Arm), B2ats v2 for 12 months (new-customer free amounts) | https://azure.microsoft.com/en-in/free/students and https://azure.microsoft.com/offers/ms-azr-0170p/ |
+| Azure B2s Linux (2vCPU/4GB) | ~$0.0416/h East US retail; 240h = ~$9.98 compute + disk/IP/egress extra. $100 credit alone ~8 months at 240h/mo before extras. B1s $0.0104/h but 1GB RAM too small for Chromium | https://azure.microsoft.com/en-us/pricing/details/virtual-machines/linux/ |
+| Oracle Always Free (not upgraded) | Ampere A1 1,500 OCPU-h + 9,000 GB-h/mo = 2 OCPU/12GB 24/7 (744h), 200GB storage, home region only, card for verification, idle reclaim risk, capacity often unavailable. PAYG upgrade doubles allowance but breaks zero-risk rule, NOT recommended | https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm |
+| GitHub Student Pack | Azure $100 (same student offer), Heroku $13/mo x24 (card), DigitalOcean $200 ENDED 31 Jul 2026 | https://education.github.com/pack |
+| GCP student | 200 Skills credits = labs only, not hosting. $300/90d trial needs payment method | https://cloud.google.com/free |
+| AWS Educate | Labs/badges only, no spendable credit. Student Rewards small credits | https://aws.amazon.com/education/awseducate/ |
+
+Capacity conclusion: 240 browser-hours/month needs a 2vCPU/4GB VM on 240h (not 24/7). Azure student free VM hours (750h/mo) cover runtime but free sizes have only 1GB RAM, Chromium will swap/OOM on heavy sites; use $100 credit for B2s 4GB at 240h/mo (~$10-14/mo with disk) = roughly 7-8 months, or Oracle Always Free 2OCPU/12GB = full 744h/mo indefinitely if capacity + card verification succeed. Oracle is the only permanent 240h+ route; Azure student is the no-card route he already has.
