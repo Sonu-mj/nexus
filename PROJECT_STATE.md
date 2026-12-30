@@ -3,3 +3,8 @@ Done: MVP dashboard/API/router/memory/workflows/approvals, tests 10/10, Pages li
 Next (his login, 5 min): verify Azure for Students credits/expiry safely: portal.azure.com -> Cost Management -> check credit balance + subscription offer/expiry; Sponsorships portal for $100 balance. Do NOT click Upgrade/PAYG, do NOT remove spending cap. Report: remaining $, expiry date, region.
 Then deploy browser-engine: Azure B2s (credit) or Oracle Always Free A1 2OCPU/12GB; docker compose up, Cloudflare Tunnel, set BROWSER_ENGINE_URL+token in Worker secrets.
 Blockers: his Azure account state unknown until he checks; Oracle needs card verification + capacity.
+
+## 30 Dec 2026 Northflank browser engine
+- Engine v2: isolated sessions, navigate/observe/click/type/scroll/extract/screenshot/close/health/metrics, token auth BROWSER_API_TOKEN, CDP never public, idle auto-shutdown + restart recovery.
+- Northflank Sandbox $20/mo resources; recommended 1 vCPU/2GB, 240h = $8.00, must pause outside active hours (always-on $24.80 exceeds free). Guide: browser-engine/NORTHFLANK.md
+- Next: user creates project nexus + service from Sonu-mj/nexus Dockerfile browser-engine/Dockerfile port 8787, sets BROWSER_API_TOKEN secret, then public-site verification.
