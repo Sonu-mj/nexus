@@ -391,3 +391,10 @@ Audit findings fixed during import:
 Priority: rotate FreeModel key + admin token (NX-42), push CI (NX-04),
 D1 backup (NX-40), then NX-08/09/13/44, provider onboarding (nabh,
 Continue with Google), Drive OAuth (NX-36/37/40), browser host (NX-01).
+
+## 2026-12-31 OAuth blocked
+NX-36/37/40 BLOCKED-EXTERNAL: Drive OAuth HTTP 401, sub-code unknown from
+sanitized logs, credential trio mismatch. No retries; D1 queue preserves
+uploads/backup (256KB cap, dedupe, dead-letter kept). Scheduling/recovery/
+PWA implemented, tests 101/101. Browser cloud host still BLOCKED-USER
+(Oracle/Azure), CI workflow scope still blocked.

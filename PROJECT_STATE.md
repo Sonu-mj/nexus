@@ -122,3 +122,22 @@ seed reasoning/coding/tool 4, vision 3, speed 3, context 128k estimate
 (unpublished). Registry connected 12, eligible 26. Live models refresh
 verification after deploy; authenticated chat test still needs user login.
 Rs 0.
+
+## OAuth blocked + independent modules 2026-12-31
+- Google OAuth TEMPORARILY BLOCKED: token refresh HTTP 401 after client
+  ID/secret/refresh redeploys (deployments f10cb554/85d2b9c0/ca3a97ac/46b9dfa7).
+  Exact sub-code invalid_client vs invalid_grant NOT visible: sanitized
+  dashboard log truncates after 401. Root cause recorded: deployed credential
+  trio does not match a valid grant. GOOGLE_DRIVE_OAUTH_BLOCKED=1 in
+  wrangler.toml: upload/backup/cron queue in D1 drive_queue with NO Google
+  credential retry; existing Drive files untouched, nothing deleted.
+  Return later with fresh consent, then set flag 0.
+- Scheduling: D1 schedules table, GET/POST /api/schedules, pause/resume,
+  POST /api/schedules/process; daily cron runs due (max 3) via agent loop.
+- Recovery: stale running tasks (>15m) -> checkpoint via POST /api/recover
+  and cron; no side-effect replay, explicit resume.
+- Android companion: installable PWA (manifest.webmanifest, icon.svg, sw.js
+  shell-only cache, API never cached), TWA-ready, Rs 0, no Play fee claimed.
+- Browser engine: existing local Playwright engine unchanged, cloud host
+  still blocked (Oracle/Azure decision); dev engine + adaptive learning
+  already live. Tests 101/101.

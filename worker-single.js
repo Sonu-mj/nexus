@@ -4,6 +4,7 @@ import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, ver
 import { capabilityFor, classifyComplexity, complexityAdjustment, routingReason, sanitizeDriveQueuePayload, driveQueueDedupeKey, driveQueueRetry } from "./src/capabilities.js";
 import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64 } from "./src/limitations.js";
 import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
+import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -551,7 +552,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -591,6 +592,7 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS admin_sessions(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,label TEXT,created_at TEXT,expires_at TEXT,last_seen_at TEXT,revoked_at TEXT,ua_hash TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_admin_sessions_hash ON admin_sessions(token_hash)",
     "CREATE TABLE IF NOT EXISTS drive_queue(id TEXT PRIMARY KEY,op TEXT,payload TEXT,status TEXT,attempts INTEGER,last_error TEXT,next_retry_at TEXT,dedupe_key TEXT UNIQUE,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,goal TEXT,kind TEXT,hour_utc INTEGER,minute_utc INTEGER,interval_hours INTEGER,run_at TEXT,max_steps INTEGER,enabled INTEGER,next_run_at TEXT,last_run_at TEXT,last_task_id TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -1232,8 +1234,8 @@ async function updateDriveQueueItem(env, item) {
 }
 async function processDriveQueue(env) {
   const cfg = driveConfig(env);
-  if (env.DRIVE_DEFERRED === "1" || !cfg.configured)
-    return { deferred:true, reason: env.DRIVE_DEFERRED==="1" ? "DRIVE_DEFERRED=1 (user-deferred OAuth)" : "drive not configured: missing "+cfg.missing.join(","),
+  if (env.DRIVE_DEFERRED === "1" || env.GOOGLE_DRIVE_OAUTH_BLOCKED === "1" || !cfg.configured)
+    return { deferred:true, reason: env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1" ? OAUTH_BLOCKED_NOTE : env.DRIVE_DEFERRED==="1" ? "DRIVE_DEFERRED=1 (user-deferred OAuth)" : "drive not configured: missing "+cfg.missing.join(","),
       processed:0, note:"items stay queued safely; no attempts burned while deferred" };
   const now = Date.now(); let processed=0; const results=[];
   for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,5)) {
@@ -1254,6 +1256,24 @@ async function processDriveQueue(env) {
   }
   return { deferred:false, processed, results };
 }
+
+const oauthBlocked=env=>env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1"||env.DRIVE_DEFERRED==="1";
+async function listSchedules(env){const rows=await dbAll(env,"SELECT * FROM schedules ORDER BY next_run_at LIMIT 100");
+ if(rows)return rows.map(r=>({id:r.id,goal:r.goal,kind:r.kind,hourUtc:r.hour_utc,minuteUtc:r.minute_utc,intervalHours:r.interval_hours,runAt:r.run_at,maxSteps:r.max_steps,enabled:!!r.enabled,nextRunAt:r.next_run_at,lastRunAt:r.last_run_at,lastTaskId:r.last_task_id,createdAt:r.created_at}));
+ return [...memStore.schedules];}
+async function saveSchedule(env,x){const saved=await dbRun(env,"INSERT INTO schedules(id,goal,kind,hour_utc,minute_utc,interval_hours,run_at,max_steps,enabled,next_run_at,last_run_at,last_task_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,next_run_at=excluded.next_run_at,last_run_at=excluded.last_run_at,last_task_id=excluded.last_task_id,updated_at=excluded.updated_at",
+ [x.id,x.goal,x.kind,x.hourUtc,x.minuteUtc,x.intervalHours,x.runAt,x.maxSteps,x.enabled?1:0,x.nextRunAt,x.lastRunAt||null,x.lastTaskId||null,x.createdAt,nowIso()]);
+ if(!saved){const i=memStore.schedules.findIndex(q=>q.id===x.id);i>=0?memStore.schedules[i]=x:memStore.schedules.unshift(x);} return x;}
+async function processDueSchedules(env){let ran=0;const out=[];
+ for(const sc of (await listSchedules(env)).filter(x=>isDue(x)).slice(0,3)){ran++;
+  const task={id:uid("task"),goal:sc.goal,status:"queued",layer:"scheduled",steps:[],checkpoint:{scheduleId:sc.id},result:null,maxSteps:sc.maxSteps,createdAt:nowIso()};
+  await saveTask(env,task); const done=await runAgent(env,task,{maxSteps:sc.maxSteps});
+  sc.lastRunAt=nowIso(); sc.lastTaskId=done.id; sc.nextRunAt=sc.kind==="once"?null:nextRunAt(sc); if(sc.kind==="once")sc.enabled=false;
+  await saveSchedule(env,sc); out.push({scheduleId:sc.id,taskId:done.id,status:done.status,nextRunAt:sc.nextRunAt});}
+ return {ran,results:out};}
+async function recoverStaleTasks(env){let recovered=0;
+ for(const t of await listTasks(env)){const r=staleRecovery(t); if(r){t.status=r.status;t.result={error:r.reason};await saveTask(env,t);recovered++;await logEvent(env,"task_recovered",t.id);}}
+ return {recovered};}
 async function runBackup(env) {
   const tables = {};
   for (const t of BACKUP_TABLES) { const rows = await dbAll(env, "SELECT * FROM " + t + " LIMIT 10000"); tables[t] = rows || []; }
@@ -1419,6 +1439,13 @@ export default {
       }
 
 
+      if (seg[1] === "schedules") {
+        if (request.method==="GET") return json(request,{ok:true,schedules:await listSchedules(env),cron:"daily 03:30 UTC processes due schedules (free Cron Trigger)",persistence:persistence(env)});
+        if (request.method==="POST" && seg[2]==="process") return json(request,{ok:true,...await processDueSchedules(env),recovery:await recoverStaleTasks(env)});
+        if (request.method==="POST" && !seg[2]) { try{const v=validateSchedule(body);const sc={id:uid("sched"),...v,nextRunAt:nextRunAt(v),createdAt:nowIso()};await saveSchedule(env,sc);return json(request,{ok:true,schedule:sc,persistence:persistence(env)},201);}catch(e){return json(request,{ok:false,error:e.message},400);} }
+        if (request.method==="POST" && seg[2] && ["pause","resume"].includes(seg[3])) { const sc=(await listSchedules(env)).find(x=>x.id===seg[2]); if(!sc)return json(request,{ok:false,error:"schedule not found"},404); sc.enabled=seg[3]==="resume"; if(sc.enabled&&!sc.nextRunAt)sc.nextRunAt=nextRunAt(sc); await saveSchedule(env,sc); return json(request,{ok:true,schedule:sc}); }
+      }
+      if (seg[1]==="recover" && request.method==="POST") return json(request,{ok:true,...await recoverStaleTasks(env)});
       if (seg[1] === "learn") {
         if (seg[2] === "status" && request.method === "GET") {
           const all = await listLearnings(env);
@@ -1908,6 +1935,7 @@ export default {
             storageTargetPct:30, dedupe:"sha256 appProperties", delete:"never without approval (no delete endpoint)" }); }
         if (seg[2] === "upload" && request.method === "POST") {
           if (!body.name || !body.contentBase64) return json(request,{ok:false,error:"name + contentBase64 required"},400);
+          if (oauthBlocked(env)) { const q=await enqueueDrive(env,"upload",body,OAUTH_BLOCKED_NOTE); return json(request,{ok:false,queued:true,queueItem:q.item,oauthBlocked:true,error:OAUTH_BLOCKED_NOTE,note:"queued in D1, no credential retry"},202); }
           try { const out = await driveUpload(env,{name:String(body.name).slice(0,200),bytes:unb64(body.contentBase64),
               mimeType:body.mimeType||mimeFor(body.name),folderId:body.folderId,project:body.project});
             await logEvent(env,"drive_upload",out.file.id+" "+body.name+(out.deduped?" deduped":""));
@@ -1930,6 +1958,7 @@ export default {
             schedule:"daily cron 03:30 UTC when Drive+backup key configured",records:rows||[],
             restore:"isolated test only; production restore requires approval and is not automated"}); }
         if (seg[2] === "run" && request.method === "POST") {
+          if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"manual backup run"},OAUTH_BLOCKED_NOTE); return json(request,{ok:false,queued:true,queueItem:q.item,oauthBlocked:true,error:OAUTH_BLOCKED_NOTE,note:"queued in D1, no credential retry"},202); }
           try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
           catch(e){ const q = await enqueueDrive(env,"backup",{note:"manual backup run"},"backup failed/deferred: "+e.message).catch(()=>null);
             return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,drive:driveConfig(env),
@@ -2043,7 +2072,11 @@ export default {
       const discovery = await runDiscovery(env);
       const report = await generateDailyReport(env);
       await logEvent(env, "improvement_daily", "verifiedFreeModels=" + discovery.verifiedFreeModels + " report=" + report.date);
-      try { const b = await runBackup(env); await logEvent(env,"backup_cron","ok "+b.backup.driveFileId); }
+      await logEvent(env,"schedules_cron",JSON.stringify(await processDueSchedules(env)).slice(0,300));
+      await logEvent(env,"recovery_cron",JSON.stringify(await recoverStaleTasks(env)));
+      if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"daily cron backup"},OAUTH_BLOCKED_NOTE).catch(()=>null);
+        await logEvent(env,"backup_cron","oauth blocked, queued no retry: "+(q?.item?.id||"")); }
+      else try { const b = await runBackup(env); await logEvent(env,"backup_cron","ok "+b.backup.driveFileId); }
       catch(e) { const q = await enqueueDrive(env,"backup",{note:"daily cron backup"},"cron backup deferred: "+e.message).catch(()=>null);
         await logEvent(env,"backup_cron","queued deferred: "+(q?.item?.id||"queue failed")+" "+e.message); }
       const dq = await processDriveQueue(env).catch(e=>({deferred:true,reason:e.message}));
