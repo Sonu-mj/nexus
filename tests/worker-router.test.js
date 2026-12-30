@@ -26,8 +26,8 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 15);
-  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','blaze','dreamprompting','jamai'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
+  assert.equal(h.providers.length, 16);
+  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','blaze','dreamprompting','jamai','aclide'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
 test('simulated 429 fallback preserves context, no real request to simulated provider', async () => {
@@ -120,6 +120,9 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('jamai','ellm/Qwen/Qwen3.6-35B-A3B'), true);
   assert.equal(isVerifiedFree('jamai','openai/gpt-4o-mini'), false); // third-party paid blocked
   assert.equal(isVerifiedFree('jamai','ellm/BAAI/bge-m3'), false); // embedding blocked
+  assert.equal(isVerifiedFree('aclide','aclide'), true); // only documented routed id
+  assert.equal(isVerifiedFree('aclide','claude-sonnet-5'), false); // other names 403/404 per docs
+  assert.equal(isVerifiedFree('aclide','gpt-5'), false);
 });
 test('capability detection', () => {
   const c = detectCapabilities('cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct');
@@ -153,9 +156,26 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,15);
+    assert.equal(h.providers.length,16);
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('aclide Responses adapter: exact model, input format, output_text, 402 quota fallback', async () => {
+  const realFetch = globalThis.fetch; const seen = [];
+  globalThis.fetch = async (url, opt) => { seen.push({ url: String(url), body: JSON.parse(opt.body) });
+    if (String(url).includes('aclide.com/v1/responses'))
+      return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({ model:'aclide', output_text:'aclide ok', usage:{input_tokens:5,output_tokens:2} }) };
+    return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({ choices:[{message:{content:'other'}}] }) };
+  };
+  try {
+    const r = await worker.fetch(req('/chat', { prompt:'hello aclide', model:'aclide' }), { ...env, ACLIDE_API_KEY:'test-key' });
+    const out = await r.json();
+    assert.equal(out.ok, true); assert.equal(out.provider, 'aclide'); assert.equal(out.text, 'aclide ok');
+    assert.equal(seen.length, 1); assert.ok(seen[0].url.endsWith('/v1/responses'));
+    assert.equal(seen[0].body.model, 'aclide'); assert.ok(Array.isArray(seen[0].body.input));
+    assert.equal(seen[0].body.messages, undefined); // Responses, not Chat Completions
   } finally { globalThis.fetch = realFetch; }
 });

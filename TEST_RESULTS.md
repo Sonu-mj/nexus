@@ -148,3 +148,8 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   real history); complex architecture prompt -> reasoning/complex, top
   groq/openai/gpt-oss-120b strongest q4.75. /health ok d1 with deferred
   Drive queue note; dashboard Deferred Queue button live.
+
+## ACLIDE 2026-12-30
+Gate: aclide true, other model names false. Mocked Responses adapter test:
+exact model aclide, input array, no messages field, output_text parsed.
+Full suite result recorded in commit/live verification below.

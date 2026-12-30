@@ -54,3 +54,14 @@ Full table PROVIDER_REGISTRY.md/json: 87 discovered, 5 connected (Gemini/Groq/Op
 
 ## Audit correction 30 Dec 2026
 Pollinations gen.pollinations.ai text generation requires sk_ key + Quest/paid balance; Classic anonymous text 1/45s/IP ~30/day documented. POLLINATIONS_API_KEY optional secret, blank=Classic only. AI Horde non-sensitive opt-in ranked last. Registry audit: 5 connected, 33 eligible pending account/live test, 10 unverified, 39 rejected. See PROVIDER_REGISTRY.md.
+
+## ACLIDE - 30 Dec 2026
+Free EUR 0, no credit card, 1 API key, 20 RPM, API quota limited per
+five-hour session/week/month, max answer 8,192 tokens, 3 images/request.
+At limit requests are refused until refill and nothing is billed.
+API: Responses POST https://aclide.com/v1/responses or Anthropic Messages
+POST https://aclide.com/v1/messages; Chat Completions not available.
+Model name must stay exactly "aclide" (403/404 otherwise); 402 = quota
+used up, 429 = too many requests/minute. NEXUS uses Responses only,
+gate allows model aclide only, secret ACLIDE_API_KEY.
+Official: https://aclide.com/en/pricing and https://aclide.com/en/documentation

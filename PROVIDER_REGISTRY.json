@@ -3,11 +3,11 @@
   "source": "https://github.com/tashfeenahmed/freellmapi",
   "total": 87,
   "counts": {
-    "eligible": 27,
-    "connected": 11,
-    "tested": 5,
+    "connected": 12,
+    "eligible": 26,
     "rejected": 39,
-    "unverified": 10
+    "unverified": 10,
+    "tested": 5
   },
   "note": "Audit 2026-12-30: every entry checked against official docs where found; unverified = official free/India/account evidence not confirmed, NOT rejected on merit. Tested=false all until live deploy/account tests. Upstream 87 list premium-gated, reconstructed.",
   "accountSetupPriority": [
@@ -882,23 +882,23 @@
     {
       "n": 42,
       "id": "aclide",
-      "status": "eligible",
+      "status": "connected",
       "discovered": true,
       "eligible": true,
-      "connected": false,
+      "connected": true,
       "tested": false,
       "freeAvailability": "free tier verified",
-      "india": "no exclusion found, signup untested",
-      "quota": "EUR20 internal credits/mo, 1 key",
+      "india": "yes, live account signup 2026-12-30",
+      "quota": "Free EUR0 no card, 20 RPM, API quota meters 5h/week/month, max answer 8192 tokens; at limit refused nothing billed",
       "quotaShared": "unknown",
-      "freeModels": "multi-provider catalog login-dependent",
-      "reason": "eligible pending account; Responses/Anthropic format only",
+      "freeModels": "aclide (single routed id only)",
+      "reason": "ACLIDE_API_KEY secret in Cloudflare; Responses adapter integrated, live models refresh pending deploy verification",
       "official": "https://aclide.com/en/documentation",
-      "envKey": "",
+      "envKey": "ACLIDE_API_KEY",
       "checked": "2026-12-30",
       "account": "account no card",
       "verification": "verified-official",
-      "integration": "pending-account"
+      "integration": "integrated-pending-live-test"
     },
     {
       "n": 43,

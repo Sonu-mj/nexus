@@ -112,3 +112,13 @@ scope if push rejects .github/workflows/ci.yml.
 - Still pending (not claimed): authenticated real /chat after user login,
   Drive live upload/backup/restore test, key rotations, remaining provider
   onboarding, browser compute. Monthly cost Rs 0.
+
+## ACLIDE integration 2026-12-30
+ACLIDE_API_KEY secret already in Cloudflare. Adapter kind responses:
+POST https://aclide.com/v1/responses, input messages, output_text/output
+parsing, tool_calls passthrough, 402 quota -> cooldown fallback (nothing
+billed). Discovery GET /v1/models, gate model aclide only. Capability
+seed reasoning/coding/tool 4, vision 3, speed 3, context 128k estimate
+(unpublished). Registry connected 12, eligible 26. Live models refresh
+verification after deploy; authenticated chat test still needs user login.
+Rs 0.
