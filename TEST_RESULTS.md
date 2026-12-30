@@ -153,3 +153,8 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 Gate: aclide true, other model names false. Mocked Responses adapter test:
 exact model aclide, input array, no messages field, output_text parsed.
 Full suite result recorded in commit/live verification below.
+- Live post-push 29cf85b: /health ok d1, 16 providers, aclide
+  keyConfigured connected health ok modelCount 1. /models?refresh=1 real
+  discovery total 115 (was 114), sources aclide:1, errors {}. Authenticated
+  aclide chat inference not run (needs user dashboard login); adapter
+  mocked-tested, discovery live-tested with real secret. Rs 0.
