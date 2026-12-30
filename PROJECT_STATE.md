@@ -175,3 +175,23 @@ Blockers unchanged: Drive OAuth fresh consent later, browser cloud host
 Oracle/Azure decision, GitHub CI workflow scope, extension needs user to
 load unpacked + pair (cannot be done server-side), post-rotation provider
 chat tests pending.
+
+## Capability optimisation 2026-12-31
+Baseline 11a0ada (108/108) not rebuilt. src/optimize.js wired into router/
+agent/devices: BM25-lite ranked memory, scored task classification with
+context guards (live before: "research API pricing" -> coding), Bayesian
+evidence-scaled model reliability, refined plans (evidence/approval/device/
+observe/criteria), error recovery taxonomy (auth/paid never retry),
+verified tasks auto-save reusable skills (GET /api/skills), proactive from
+explicit goals/state only (GET /api/proactive), laptop Chrome job queue
+(D1 device_jobs, poll/lease/result, 3 failures -> checkpoint) with
+extension poll/execute/report, Android PWA normalised interface-only
+(chat/approve/view, poll 403) vs Chrome browser execution, D1 indexes.
+Before/after fixtures (npm run benchmark): memory precision@5 0.00->1.00,
+classification 0.75->1.00, plan completeness 0->1, recovery 0->1.
+20 weaknesses with severity/evidence/status in OPTIMIZATION.md.
+Tests 120/120 (108 preserved + 12 production, incl. coding build/test/
+debug in isolated temp dir and learning changing new-session behaviour;
+new tests caught deviceByToken JSON.parse crash + jobs route shadowing,
+both fixed). OAuth still blocked/deferred, queue safe, no retries. Rs 0.
+User step: load extension unpacked + pair for real laptop execution.

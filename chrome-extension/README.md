@@ -11,3 +11,12 @@ passwords) sent to NEXUS, user-initiated click/type/scroll from the popup.
 This is browser automation, not unrestricted OS control. Desktop-level work
 needs a native helper with explicit approval (not installed).
 When Chrome is offline, NEXUS checkpoints browser tasks and resumes on heartbeat.
+
+Execution worker (2026-12-31): every minute the extension heartbeats, polls
+the D1 job queue, executes one queued job in the active tab
+(snapshot/extract/scroll/click/type/navigate) and reports the result.
+Consequential jobs (click/type/navigate) require user approval at creation
+in the dashboard; password fields and banking/payment pages are refused.
+Offline laptop: jobs stay queued safely and resume on next poll. No paid
+cloud hosting. The Android PWA is interface only (chat/approve/view) and
+cannot execute browser actions; this extension is the execution worker.

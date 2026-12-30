@@ -407,3 +407,15 @@ resource optimiser endpoint + dashboard card; benchmarks mocked-vs-real.
 BLOCKED-USER: load extension unpacked + pair token; Oracle/Azure browser
 host; Drive OAuth fresh consent. No silent security changes: device tokens
 hashed, revocable, snapshot capped, passwords never captured.
+
+## 2026-12-31 Capability optimisation
+DONE-VERIFIED: ranked memory, classification v2, Bayesian model reliability,
+refined plans, recovery taxonomy, auto-skills, explicit-only proactive,
+device job queue + extension poll/execute/report, Android PWA interface-only
+distinction, D1 indexes. Evidence: OPTIMIZATION.md before/after fixtures
+(memory P@5 0->1, classification 0.75->1), tests 120/120.
+OPEN (from 20-weakness audit): worker monolith split, 45s suite profile,
+benchmark pre-aggregation, semantic cache paraphrase, claim-level
+verification grounding, observation summarisation, quota-header accounting.
+BLOCKED-USER unchanged: extension load+pair, Drive OAuth consent,
+Oracle/Azure browser host, CI workflow scope.
