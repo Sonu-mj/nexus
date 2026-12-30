@@ -4,7 +4,7 @@ import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, ver
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
-// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY. Keys are never returned to clients or logged.
+// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY. Keys are never returned to clients or logged.
 // Zero-cost guard: ONLY the verified-free models in CATALOG are callable. No paid fallback, ever.
 // Catalog checked 2026-12-30 against provider free-tier docs (see FREE_TIER_LIMITS.md).
 // Optional D1: bind env.DB (see schema.sql provider_usage) for durable usage; in-memory otherwise.
@@ -21,6 +21,7 @@ const PROVIDERS = {
   aihorde: { env: null, keyless: true, optIn: "allowCrowdsourced", kind: "aihorde", quotaReset: "queue/kudos", quota: "Anonymous free crowdsourced, lowest priority, prompts visible to volunteer workers - opt-in only" },
   nvidia: { env: "NVIDIA_API_KEY", optInEnv: "NVIDIA_PROTOTYPING_OK", kind: "openai", endpoint: "https://integrate.api.nvidia.com/v1/chat/completions", quotaReset: "rate limit", quota: "Free prototyping only up to ~40 RPM, NOT production - disabled unless NVIDIA_PROTOTYPING_OK=1" },
   freemodel: { env: "FREEMODEL_API_KEY", kind: "openai", endpoint: "https://freemodel.in/v1/chat/completions", quotaReset: "30-day cycle (manual Claim)", quota: "Free plan 1,000,000 tokens/30 days, 30 RPM, 400K TPM, no card; Telegram verification required" },
+  nabh: { env: "NABH_API_KEY", kind: "openai", endpoint: "https://api.nabh.cloud/v1/chat/completions", quotaReset: "monthly", quota: "Free plan 50 credits on signup + 50/month, 5 RPM, 500/day, no card; GPT-OSS 20B only" },
 };
 // How each provider proves a model is free (zero-cost guard evidence):
 export const FREE_EVIDENCE = {
@@ -34,6 +35,7 @@ export const FREE_EVIDENCE = {
   aihorde: "AI Horde: anonymous free key 0000000000, lowest queue priority; NEXUS gate: allowCrowdsourced opt-in AND body.sensitive!==true, ranked last",
   nvidia: "build.nvidia.com FAQ: all models free to prototype, up to 40 RPM, no per-token billing; trial terms exclude production",
   freemodel: "freemodel.in/docs/free-plan: 1M free tokens/30-day cycle, no card, only the six named free-plan models; premium models return upgrade_required on free accounts",
+  nabh: "nabh.cloud/free-llm-api-india: Free Rs 0/mo, 50 credits signup + 50/month, no card, GPT-OSS 20B only on free plan; every other model blocked",
 };
 export const DISABLED_UNVERIFIED = [
   { provider:"mistral-api", reason:"no permanent free API tier (402 without credits)" },
@@ -92,6 +94,8 @@ export const CATALOG = [
   // FreeModel free-plan seeds: only ids confirmed in official docs; discovery adds the rest of the six.
   { provider: "freemodel", model: "deepseek-v4.1-flash-1017", free: true, family: "DeepSeek", context: 1000000, scores: { reasoning: 4, coding: 4, vision: 4, tool: 4, speed: 4 } },
   { provider: "freemodel", model: "claude-haiku-5.5", free: true, family: "Claude", context: 1000000, scores: { reasoning: 3, coding: 4, vision: 4, tool: 4, speed: 5 } },
+  // nabh free plan: GPT-OSS 20B is the only free-plan model; gate allows exactly this id.
+  { provider: "nabh", model: "gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
 ];
 
 const cleanKey = (k) => String(k || "").trim().replace(/^["']+|["']+$/g, "");
@@ -147,6 +151,7 @@ export function isVerifiedFree(provider, model, meta = {}) {
     case "aihorde": return id === "aihorde-any"; // anonymous pool, opt-in gate in chat
     case "nvidia": return !/embed|guard|detector|clip|rerank|ising|topic-control/.test(id) && /^(nvidia\/|deepseek-ai\/|meta\/|qwen\/|mistralai\/|google\/|microsoft\/)/.test(id); // free-prototype endpoints, opt-in env gate
     case "freemodel": return ["gpt-6.2-astra","gpt-6-luna","grok-4.7","claude-haiku-5.5","glm-5.3-flash","deepseek-v4.1-flash-1017"].includes(id); // six free-plan models only (docs/free-plan)
+    case "nabh": return id === "gpt-oss-20b"; // free plan GPT-OSS 20B only; all other nabh models blocked
     default: return false;
   }
 }
@@ -191,6 +196,10 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://freemodel.in/v1/models", { Authorization: "Bearer " + cleanKey(env.FREEMODEL_API_KEY) });
     (d.data || []).forEach((m) => add("freemodel", m.id, { context_length: m.context_length || m.context }));
   })().catch((e) => errors.freemodel = e.message));
+  if (env.NABH_API_KEY) jobs.push((async () => {
+    const d = await fetchJson("https://api.nabh.cloud/v1/models", { Authorization: "Bearer " + cleanKey(env.NABH_API_KEY) });
+    (d.data || []).forEach((m) => add("nabh", m.id, { context_length: m.context_length || m.context }));
+  })().catch((e) => errors.nabh = e.message));
   // Z.AI + Cloudflare: no public model-list for our scope; seed allowlist stands, marked as such.
   sources.zai = "seed-only ($0 Flash allowlist)"; sources.cloudflare = env.AI ? "seed (@cf catalog, env.AI bound)" : "seed (@cf catalog, env.AI NOT bound)";
   await Promise.all(jobs);
@@ -433,7 +442,8 @@ export const FREELLMAPI_REGISTRY = [
   ["pollinations","integrated","gen API key-required (Quest balance); Classic anonymous 45s/IP fallback; POLLINATIONS_API_KEY optional"],
   ["aihorde","integrated-optin","anonymous crowdsourced, non-sensitive only, allowCrowdsourced opt-in, ranked last"],
   ["nvidia-nim","integrated-optin","free prototyping only, NVIDIA_PROTOTYPING_OK=1 + key required"],
-  ["freemodel","integrated","FREEMODEL_API_KEY secret, OpenAI-compatible https://freemodel.in/v1, six free-plan models only, 1M tokens/30d, connected pending live test"],
+  ["freemodel","integrated","FREEMODEL_API_KEY secret, OpenAI-compatible https://freemodel.in/v1, six free-plan models only, 1M tokens/30d, live tested 2026-12-30"],
+  ["nabh","integrated","NABH_API_KEY secret, OpenAI-compatible https://api.nabh.cloud/v1, free plan GPT-OSS 20B only, 50 credits signup + 50/month, no card"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],
   ["modelscope","rejected","China account/verification, paid validation call noted upstream"],
@@ -441,7 +451,7 @@ export const FREELLMAPI_REGISTRY = [
   ["tavily/exa/brave/firecrawl/serpapi/linkup/parallel/keenable","rejected","search APIs, trial credits not recurring LLM free tier"],
   ["pinecone/roboflow/cloudinary-nyckel/moondream","rejected","not general LLM chat / paid"],
   ["gradium/rime/speechify/speechflow/freetts/voice-gateways","rejected","voice/TTS, not LLM chat"],
-  ["aclide/airforce/apinex/beatapi/blaze/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/meldport/nabh/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
+  ["aclide/airforce/apinex/beatapi/blaze/blockrun/clod/daily-gateways/dreamprompting/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/meldport/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
 ].map(([provider, status, reason]) => ({ provider, status, reason }));
 
 
