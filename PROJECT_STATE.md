@@ -21,3 +21,11 @@ Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-s
 42 seed free models, 6 providers incl Cloudflare Workers AI env.AI ([ai] binding in wrangler.toml - deploy must include it), GET /models?refresh=1 discovery cached 1h, dashboard shows all providers/models/registry/disabled. Next: deploy, live /models?refresh=1, per-provider /chat tests.
 
 - 87-provider audit done: 5 connected, 33 eligible, 10 unverified, 39 rejected, 0 live tested. Pollinations optional-key corrected. Next: deploy, NVIDIA + India-explicit freemodel/nabh onboarding, live tests.
+
+## Autonomous execution engine 30 Dec 2026
+- Worker agent loop: plan -> execute -> observe -> verify -> checkpoint, step limit 12, pause/resume/cancel, emergency stop, waiting_approval state.
+- Persistent conversation/task/memory/workflow/approval/log endpoints under /api/*; D1 env.DB durable (schema.sql conversations/messages/tasks/memory/workflows/approvals/logs/provider_usage), in-memory fallback reported honestly as persistence=memory.
+- Safe tools allowlist: http_read (public https only, injection flags), memory_search, memory_add, workflow_save, browser_navigate/observe/click/type/screenshot/extract via BROWSER_ENGINE_URL + BROWSER_API_TOKEN secrets; navigate/click/type approval-gated; no shell/banking/password/CAPTCHA tools.
+- Dashboard: real task run (no fake demo), task history pause/resume/cancel, memory, workflows, approvals approve/reject, tools/browser status, logs, provider registry + PROVIDER_AUDIT.csv (87 rows).
+- Security: set NEXUS_ADMIN_TOKEN secret to lock mutations (dashboard Settings token). Keys server-side only.
+- Live inference still pending Worker deploy (nexus-api Hello World until GitHub integration/GitHub code + AI binding + D1 binding). After deploy: create D1, bind env.DB, run schema.sql, set BROWSER_ENGINE_URL/TOKEN + NEXUS_ADMIN_TOKEN, live-test /chat per provider and /api/tasks.

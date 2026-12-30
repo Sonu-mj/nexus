@@ -29,3 +29,7 @@ Result: 10/10 node tests pass.
 42-model seed, discovery refresh free-only filtering (mocked provider lists: paid OpenRouter/Gemini Pro/Groq llama-enterprise/whisper rejected, new :free/Flash/Command accepted), cache hit, capability detection, Workers AI env.AI chat (mock binding), guard patterns. Tests 23/23 pass in worker-router+nexus suites at time of run (sibling FreeLLMAPI adapters landing in same file).
 
 - Registry audit tests updated counts/fields/Pollinations correction; live provider inference still pending deploy/accounts.
+
+## Autonomous engine tests 30 Dec 2026
+- tests/agent-engine.test.js 6/6: tool allowlist/no-shell/injection/private-IP block; memory+conversation endpoints; simulated model tool loop with mocked example.com http_read + memory_add + final verified, plan/verify/checkpoint steps; pause/resume/cancel/step-limit checkpoint; browser click approval gate 403 -> approve -> honest BROWSER_ENGINE_URL not-configured; workflow save; simulated 429 agent fallback checkpoint with rate_limited attempts; admin token 401.
+- Simulated only for model responses/429; live provider inference pending deploy, not claimed.

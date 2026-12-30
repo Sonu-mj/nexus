@@ -17,10 +17,11 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <pre id="out">Live backend: nexus-api.crazzyjadu.workers.dev - dynamic registry across Gemini, Groq, OpenRouter, Cohere, Z.AI, Cloudflare Workers AI free models.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
 <section class="card"><h2>Provider Management</h2><div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
-<section class="card"><h2>Provider Registry (87)</h2><select id="regfilter"><option value="">All statuses</option><option>connected</option><option>eligible</option><option>tested</option><option>rejected</option><option>unverified</option></select><div id="registry">loading...</div><small>Checked 30 Dec 2026. Tested = live inference only, pending deploy. Full table: PROVIDER_REGISTRY.md</small></section>
+<section class="card"><h2>Provider Registry (87)</h2><select id="regfilter"><option value="">All statuses</option><option>connected</option><option>eligible</option><option>tested</option><option>rejected</option><option>unverified</option></select><div id="registry">loading...</div><small>Checked 30 Dec 2026. Tested = live inference only, pending deploy. Full audit: PROVIDER_REGISTRY.md + PROVIDER_AUDIT.csv</small></section>
 <section class="card"><h2>Memory</h2><input id="memq" placeholder="Search memory"><button onclick="searchMem()">Search</button>
 <input id="memtext" placeholder="Add memory: preference, fact, workflow note"><button onclick="addMem()">Save Memory</button><div id="memory">-</div></section>
 <section class="card"><h2>Workflows</h2><div id="workflows">-</div><small>Save a completed task as reusable workflow from Task History.</small></section>
+<section class="card"><h2>Tools / Browser</h2><div id="tools">-</div><small>Safe allowlist only, no shell. Browser click/type/navigate need approval. Engine: BROWSER_ENGINE_URL secret.</small></section>
 <section class="card"><h2>Approvals</h2><div id="approvals">-</div><small>Send/post/submit actions always need your approval.</small></section>
 <section class="card"><h2>Scheduled Tasks</h2><p><small>Cloudflare Cron Trigger config is in wrangler.toml (daily 09:00 IST example). Enable after Worker deploy. No fake schedules shown.</small></p></section>
 <section class="card"><h2>Files / Artifacts</h2><p><small>Generated files appear in task results. Cloud storage: Cloudflare D1/R2 free or Supabase free after account setup.</small></p></section>
@@ -36,11 +37,14 @@ const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){
 function headers(){const t=localStorage.getItem('nexus_token');return{'content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})}}
 async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,headers:headers()});if(!r.ok)throw new Error(await r.text());return r.json()}
 function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());localStorage.setItem('nexus_token',$('token').value);loadAll()}
-async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Running...';
- try{await chat();const t=await api('/api/tasks',{method:'POST',body:JSON.stringify({goal})});$('out').textContent=JSON.stringify(t,null,2);}
- catch(e){ // GitHub Pages static fallback: honest demo in browser
-   const t={id:Date.now(),goal,status:'completed (browser demo)',result:{demo:true,text:'[DEMO - backend not connected] Task saved locally. Deploy Cloudflare Worker and set API URL in Settings for real execution. Goal: '+goal}};
-   local.tasks.unshift(t);localStorage.setItem('nexus_tasks',JSON.stringify(local.tasks));$('out').textContent=JSON.stringify(t,null,2);}
+async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Agent running: plan, execute, observe, verify...';
+ try{const body={goal,maxSteps:8};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
+  const r=await api('/api/tasks',{method:'POST',body:JSON.stringify(body)});const t=r.task||r;
+  $('out').textContent=(t.result&&t.result.text?t.result.text+'
+
+':'')+JSON.stringify({id:t.id,status:t.status,steps:t.steps,result:t.result,persistence:r.persistence},null,2);
+  $('lastmeta').innerHTML='<small>Task '+t.id+' | '+t.status+(t.result&&t.result.provider?' | '+t.result.provider.provider+'/'+t.result.provider.model+' '+t.result.provider.latencyMs+'ms':'')+'</small>';
+ }catch(e){$('out').textContent='Backend unreachable, task NOT run (no fake demo): '+e.message}
  loadAll();}
 let history=[];
 async function chat(){const msg=$('goal').value.trim();if(!msg)return;history.push({role:'user',content:msg});$('out').textContent='Routing to best free model...';
@@ -59,17 +63,18 @@ async function loadProviders(){try{const h=await (await fetch(apiBase()+'/health
  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.id}</b> <small>${p.connection} | ${p.modelCount||p.models.length} models | health: ${p.health} | quota: ${p.quota} | reset: ${p.quotaReset}</small>`+p.models.map(x=>`<br><small>${x.model} ctx ${Math.round(x.context/1000)}k R${x.scores.reasoning} C${x.scores.coding} V${x.scores.vision} T${x.scores.tool} S${x.scores.speed} | req ${x.usage.requests} ok ${x.usage.success} err ${x.usage.errors} 429:${x.usage.rateLimited} tok~${x.usage.tokensEst}${x.usage.lastLatencyMs!=null?' last '+x.usage.lastLatencyMs+'ms':''}${x.cooldown?' COOLDOWN until '+new Date(x.cooldownUntil).toLocaleTimeString():''}${x.usage.lastError?' lastErr: '+x.usage.lastError:''}</small>`).join('')+'</div>').join('')
  +'<br><small>Registry: '+(m.registry?m.registry.total+' models, discovered '+(m.registry.discoveredAt||'seed only'):'seed')+' | Disabled unverified: '+(m.registry?m.registry.disabledUnverified.map(d=>d.provider).join(', '):'')+'</small><br><small><b>Ranked for '+(m.taskType||'general')+':</b> '+m.ranked.slice(0,10).map(r=>r.provider+'/'+r.model.split('/').pop()+' ('+r.score+')').join(' > ')+'</small>';
  }catch(e){$('mode').textContent='backend unreachable';$('providers').textContent='Backend unreachable: '+e.message}}
+async function taskAction(id,act){await api('/api/tasks/'+id+'/'+act,{method:'POST',body:'{}'});loadAll()}
+async function decide(id,d){await api('/api/approvals/'+id+'/decide',{method:'POST',body:JSON.stringify({decision:d})});loadAll()}
+async function saveWorkflow(id,goal){await api('/api/workflows',{method:'POST',body:JSON.stringify({name:goal.slice(0,60),goal,steps:['plan','execute','verify']})});loadAll()}
 async function loadAll(){loadProviders();
- try{const h=await api('/api/health');$('mode').textContent=h.mode||'connected';
-  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.name}</b> <small>[${p.kind}] ${p.connection} | health: ${p.health}${p.cooldownActive?' | cooldown until '+new Date(p.cooldownUntil).toLocaleTimeString():''}</small><br><small>Models: ${(p.models||[]).join(', ')||p.model||'-'} | Capabilities: ${(p.capabilities||[]).join(', ')}</small><br><small>Quota: ${p.quota||'-'} | Reset: ${p.reset||'-'} | Remaining: ${p.estimatedRemainingQuota||'unknown'}</small><br><small>Usage (local): ${p.usage?('req '+p.usage.requests+' ok '+p.usage.success+' err '+p.usage.errors+(p.usage.lastLatencyMs?' '+p.usage.lastLatencyMs+'ms':'')):'not tracked (browser provider)'}</small></div>`).join('');
-  const tasks=await api('/api/tasks');$('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
+ try{const tasks=await api('/api/tasks');
+  $('tasks').innerHTML=tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,50)}<br><small>${t.id} ${(t.steps||[]).length} steps ${t.result&&t.result.text?'- '+String(t.result.text).slice(0,80):''}</small></span><span>${t.status}<br><button class="ghost" onclick="taskAction('${t.id}','pause')">Pause</button><button class="ghost" onclick="taskAction('${t.id}','resume')">Resume</button><button class="ghost" onclick="taskAction('${t.id}','cancel')">Cancel</button><button class="ghost" onclick="saveWorkflow('${t.id}',${JSON.stringify('')}+document.title)">Save workflow</button></span></div>`).join('')||'No tasks yet';
   $('workflows').innerHTML=(await api('/api/workflows')).map(w=>`<div class="row"><span>${w.name}</span><span>${w.validated?'validated':''}</span></div>`).join('')||'No workflows';
-  $('approvals').innerHTML=(await api('/api/approvals')).map(a=>`<div class="row"><span>${a.detail.slice(0,60)}</span><span>${a.status}</span></div>`).join('')||'No approvals pending';
-  $('logs').innerHTML=(await api('/api/logs')).slice(0,10).map(l=>`<div class="row"><span>${l.event}</span><span>${l.at.slice(0,16)}</span></div>`).join('')||'-';
- }catch(e){$('mode').textContent='static demo - backend not connected';
-  $('providers').innerHTML='Backend not connected, so provider status is unknown here. Adapters ready server-side: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (prototyping), Z.AI free Flash, Cohere trial. Disabled: Mistral, Cerebras, GitHub Models, Hugging Face, Steel, Northflank browser. Connect backend in Settings for live status.';
-  $('tasks').innerHTML=local.tasks.map(t=>`<div class="row"><span>${t.goal.slice(0,60)}</span><span>${t.status}</span></div>`).join('')||'No tasks';
-  $('workflows').textContent='No workflows';$('approvals').textContent='No approvals pending';$('logs').textContent='-';}
+  $('approvals').innerHTML=(await api('/api/approvals')).map(a=>`<div class="row"><span>${a.action}: ${a.detail.slice(0,60)}</span><span>${a.status} ${a.status==='pending'?`<button onclick="decide('${a.id}','approved')">Approve</button><button class="ghost" onclick="decide('${a.id}','rejected')">Reject</button>`:''}</span></div>`).join('')||'No approvals pending';
+  $('logs').innerHTML=(await api('/api/logs')).slice(0,10).map(l=>`<div class="row"><span>${l.event} ${l.detail.slice(0,50)}</span><span>${String(l.at).slice(0,16)}</span></div>`).join('')||'-';
+  const tools=await api('/api/tools');const br=await api('/api/browser');
+  $('tools').innerHTML='<small>persistence: '+tools.persistence+' | browser configured: '+br.configured+'</small>'+tools.tools.map(t=>`<div class="row"><span>${t.name}</span><span>${t.approval?'approval':'safe'}</span></div><small>${t.description}</small>`).join('');
+ }catch(e){$('tasks').textContent='Backend not connected yet (deploy pending): '+e.message;$('workflows').textContent='-';$('approvals').textContent='-';$('logs').textContent='-';$('tools').textContent='-';}
  searchMem();}
 async function loadRegistry(){try{const d=await (await fetch('PROVIDER_REGISTRY.json')).json();const f=$('regfilter').value;const rows=d.providers.filter(x=>!f||x.status===f);
 $('registry').innerHTML='<small>'+d.total+' discovered | connected '+d.counts.connected+' | eligible '+d.counts.eligible+' | tested '+d.counts.tested+' | rejected '+d.counts.rejected+' | unverified '+(d.counts.unverified||0)+'</small>'+rows.map(x=>`<div class="row"><span>${x.n}. ${x.id}</span><span>${x.status}</span></div><small>${x.verification||''} | India: ${x.india} | ${x.quota} | account: ${x.account||''} | integration: ${x.integration||''}<br>${x.freeModels} - ${x.reason}<br><a href="${x.official}" target="_blank">official</a></small>`).join('');}catch(e){$('registry').textContent='Registry file not reachable: '+e.message}}

@@ -13,3 +13,10 @@ CREATE TABLE IF NOT EXISTS provider_usage (
   cooldown_until INTEGER DEFAULT 0, updated_at TEXT,
   PRIMARY KEY (provider, model)
 );
+
+-- Autonomous agent persistence (conversations, messages, task checkpoints)
+CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,conversation_id TEXT,role TEXT,content TEXT,provider TEXT,model TEXT,created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id,created_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at);
+CREATE INDEX IF NOT EXISTS idx_memory_created ON memory(created_at);

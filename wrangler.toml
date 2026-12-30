@@ -9,3 +9,10 @@ workers_dev = true
 # Cloudflare Workers AI (free 10,000 Neurons/day). Required for env.AI in worker-single.js.
 [ai]
 binding = "AI"
+
+# D1 durable memory/tasks (free plan): create database, uncomment, run schema.sql
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "nexus"
+# database_id = "<from wrangler d1 create nexus>"
+# Secrets to set: NEXUS_ADMIN_TOKEN, BROWSER_ENGINE_URL, BROWSER_API_TOKEN (never commit values)
