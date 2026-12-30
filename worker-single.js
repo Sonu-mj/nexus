@@ -494,7 +494,7 @@ export const FREELLMAPI_REGISTRY = [
   ["nabh","integrated-tested-live","NABH_API_KEY secret, OpenAI-compatible https://api.nabh.cloud/v1, free plan GPT-OSS 20B only; live test 2026-12-30 NEXUS OK 1264ms"],
   ["meldport","integrated-tested-live","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
   ["blaze","integrated-tested-live","BLAZE_API_KEY secret, OpenAI-compatible https://api.blazeapi.org/paid/v1 (official base even on Free), free/* chat models only, 1M tokens/day 10 RPM no card"],
-  ["jamai","integrated-pending-secret","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
+  ["jamai","integrated-tested-live","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
   ["dreamprompting","integrated-pending-secret","DREAMPROMPTING_API_KEY secret, OpenAI-compatible https://dreamprompting.com/api/v1, pinned free ids only, 5000 req + 500K tokens/24h no card"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],

@@ -93,3 +93,5 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - 2026-12-30 nabh live: gpt-oss-20b NEXUS OK latencyMs 1264 total 3359 no fallback. Meldport adapter integrated pending MELDPORT_API_KEY secret/live test.
 - 2026-12-30 meldport live: discovery 3 :free models, gpt-5.6-luna:free NEXUS OK 6494ms; mistral-medium-3.5:free timeout 30s, fallback Groq ok.
 - 2026-12-30 blaze live: free/qwen3.8-27b NEXUS OK latencyMs 1862 total 4632 no fallback, base api.blazeapi.org/paid/v1 free/* only.
+- 2026-12-30 dreamprompting: adapter dreamprompting.com/api/v1, DREAMPROMPTING_API_KEY configured, discovery 3 pinned free models ok; chat groq/openai/gpt-oss-120b, google/gemini-3.1-flash-lite, groq/openai/gpt-oss-20b all HTTP 429 rate_limited, fallback Groq NEXUS OK. NOT counted tested; retest pending (possible shared-egress 100/min/IP limit or account quota).
+- 2026-12-30 jamai live: ellm/Qwen/Qwen3.6-35B-A3B NEXUS OK latencyMs 993 total 3675 no fallback, PAT Bearer + X-PROJECT-ID var, ellm/* only.
