@@ -692,7 +692,7 @@ async function memorySearch(env, q) {
   return terms.length ? all.filter((m) => terms.some((t) => (m.text + " " + (m.tags || "")).toLowerCase().includes(t))) : all.slice(0, 50);
 }
 async function memoryAdd(env, text, tags) {
-  const row = { id: uid("mem"), text: String(text).slice(0, 2000), tags: tags || "", at: nowIso() };
+  const row = { id: uid("mem"), text: String(text).slice(0, 2000), tags: Array.isArray(tags) ? tags.join(",") : String(tags || ""), at: nowIso() };
   memStore.memory.unshift(row);
   await dbRun(env, "INSERT INTO memory(id,text,tags,created_at) VALUES(?,?,?,?)", [row.id, row.text, row.tags, row.at]);
   return row;
