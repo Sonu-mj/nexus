@@ -104,3 +104,9 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
   rejection, 30% quota governor adaptive pause, honest Drive-not-configured.
 - Live verification pending deploy + user secrets (NEXUS_ADMIN_TOKEN,
   Drive OAuth, NEXUS_BACKUP_KEY). Private APIs will refuse until token set.
+- Live 2026-12-30 after push 38c8db4 (Workers Builds): /health ok,
+  adminAuthConfigured=false, drive configured=false (3 OAuth secrets
+  missing), backupConfigured=false; GET /api/memory 503, POST /chat 503,
+  GET /api/quota/status 503 (fail-closed until NEXUS_ADMIN_TOKEN set).
+  Full local suite 86/86 pass. CI workflow push rejected: OAuth token
+  lacks workflow scope; ci.yml kept local at .github/workflows/ci.yml.
