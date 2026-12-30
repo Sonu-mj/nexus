@@ -95,3 +95,12 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 - 2026-12-30 blaze live: free/qwen3.8-27b NEXUS OK latencyMs 1862 total 4632 no fallback, base api.blazeapi.org/paid/v1 free/* only.
 - 2026-12-30 dreamprompting: adapter dreamprompting.com/api/v1, DREAMPROMPTING_API_KEY configured, discovery 3 pinned free models ok; chat groq/openai/gpt-oss-120b, google/gemini-3.1-flash-lite, groq/openai/gpt-oss-20b all HTTP 429 rate_limited, fallback Groq NEXUS OK. NOT counted tested; retest pending (possible shared-egress 100/min/IP limit or account quota).
 - 2026-12-30 jamai live: ellm/Qwen/Qwen3.6-35B-A3B NEXUS OK latencyMs 993 total 3675 no fallback, PAT Bearer + X-PROJECT-ID var, ellm/* only.
+
+## Limitations implementation 2026-12-30 (local, mocked externals)
+- tests/limitations.test.js 6/6: admin fail-closed (503 unset / 401 wrong /
+  200 correct, health public), exponential backoff + Retry-After floor,
+  Drive OAuth refresh + multipart upload + sha256 dedupe + verify (mocked
+  Google), AES-GCM encrypted backup + isolated restore-test + wrong-key
+  rejection, 30% quota governor adaptive pause, honest Drive-not-configured.
+- Live verification pending deploy + user secrets (NEXUS_ADMIN_TOKEN,
+  Drive OAuth, NEXUS_BACKUP_KEY). Private APIs will refuse until token set.

@@ -1,7 +1,7 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import worker, { TOOLS, runTool, injectionFlags } from "../worker-single.js";
 const base="https://nexus-api.crazzyjadu.workers.dev";
-async function call(path,method="GET",body,env={}){const r=await worker.fetch(new Request(base+path,{method,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined}),env);return{status:r.status,body:await r.json()};}
+async function call(path,method="GET",body,env={}){env={NEXUS_ADMIN_TOKEN:"test-admin-token-123456",...env};const r=await worker.fetch(new Request(base+path,{method,headers:{"Content-Type":"application/json",Authorization:"Bearer test-admin-token-123456"},body:body?JSON.stringify(body):undefined}),env);return{status:r.status,body:await r.json()};}
 test("tools allowlist, no shell, injection flags",async()=>{
  assert.ok(TOOLS.some(t=>t.name==="http_read")); assert.ok(!TOOLS.some(t=>/shell|exec/.test(t.name)));
  assert.equal((await runTool({},"shell_exec",{cmd:"ls"})).ok,false);
@@ -48,5 +48,5 @@ test("browser approval gate + workflow save + fallback simulated 429 in agent",a
  const t=await call("/api/tasks","POST",{goal:"answer question",simulate:{rateLimitProviders:["gemini","groq","openrouter","cohere","zai","pollinations"]}},env);
  assert.equal(t.body.task.status,"checkpoint"); assert.ok(t.body.task.result.attempts.some(a=>a.status==="rate_limited"));});
 test("admin token locks mutations when set",async()=>{
- const r=await call("/api/memory","POST",{text:"secret"},{NEXUS_ADMIN_TOKEN:"tok"});
+ const r=await call("/api/memory","POST",{text:"secret"},{NEXUS_ADMIN_TOKEN:"other-admin-token-999"});
  assert.equal(r.status,401);});

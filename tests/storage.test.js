@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import worker from "../worker-single.js";
 import { AUDIT, LOCATIONS, decideStorage, findDuplicates, monitor, sha256Hex, isCredentialArtifact } from "../src/storage.js";
 
-const call = async (path, method = "GET", body, env = {}) => {
+const call = async (path, method = "GET", body, env = {}) => { env = { NEXUS_ADMIN_TOKEN: "test-admin-token-123456", ...env };
   const r = await worker.fetch(new Request("https://nexus.test" + path,
-    { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env);
+    { method, headers: { "content-type": "application/json", Authorization: "Bearer test-admin-token-123456" }, body: body ? JSON.stringify(body) : undefined }), env);
   return { status: r.status, body: await r.json() };
 };
 

@@ -7,9 +7,9 @@ import { isSecretName } from "../src/files.js";
 const call = async (path, body) => {
   const r = await worker.fetch(new Request("https://x" + path, {
     method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: "Bearer test-admin-token-123456" },
     body: body ? JSON.stringify(body) : undefined,
-  }), {});
+  }), { NEXUS_ADMIN_TOKEN: "test-admin-token-123456" });
   return { s: r.status, j: await r.json() };
 };
 

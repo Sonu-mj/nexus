@@ -54,7 +54,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
-<label><small>Admin token (stored only in this browser)</small></label><input id="token" type="password">
+<label><small>Admin token required, fail-closed (stored only in this browser; same value as NEXUS_ADMIN_TOKEN Worker secret)</small></label><input id="token" type="password">
 <button onclick="saveSettings()">Save Settings</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets / server .env only.</small></p></section>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -75,7 +75,7 @@ async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('ou
 let history=[];
 async function chat(){const msg=$('goal').value.trim();if(!msg)return;history.push({role:'user',content:msg});$('out').textContent='Routing to best free model...';
  try{const body={messages:history,taskType:$('tasktype').value};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
-  const r=await fetch(apiBase()+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json();
+  const r=await fetch(apiBase()+'/chat',{method:'POST',headers:headers(),body:JSON.stringify(body)});const d=await r.json();
   if(d.ok){history.push({role:'assistant',content:d.text});$('out').textContent=d.text;
    $('lastmeta').innerHTML='<small>Provider: <b>'+d.provider+'</b> | Model: '+d.model+' | Task: '+d.taskType+' | Latency: '+d.latencyMs+'ms | Attempts: '+d.attempts.map(a=>a.provider+'/'+a.model.split('/').pop()+':'+a.status+(a.latencyMs!=null?' '+a.latencyMs+'ms':'')+(a.error?' ('+a.error+')':'')).join(' -> ')+'</small>';}
   else{$('out').textContent='Error: '+d.error;$('lastmeta').innerHTML='<small>Attempts: '+JSON.stringify(d.attempts)+'</small>';}

@@ -1,6 +1,7 @@
 import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
 import { LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport } from "./src/storage.js";
 import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, previewOf, organizePlan, fileAnalytics, isSecretName, slugify } from "./src/files.js";
+import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64 } from "./src/limitations.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -124,7 +125,7 @@ const TIMEOUT_MS = 30000;
 const usage = new Map();
 function usageFor(provider, model) {
   const k = provider + ":" + model;
-  if (!usage.has(k)) usage.set(k, { provider, model, requests: 0, success: 0, errors: 0, rateLimited: 0, tokensEst: 0, totalLatencyMs: 0, lastLatencyMs: null, lastError: null, cooldownUntil: 0, lastUsedAt: null });
+  if (!usage.has(k)) usage.set(k, { provider, model, requests: 0, success: 0, errors: 0, rateLimited: 0, tokensEst: 0, totalLatencyMs: 0, lastLatencyMs: null, lastError: null, cooldownUntil: 0, lastUsedAt: null, consecutiveFailures: 0 });
   return usage.get(k);
 }
 
@@ -546,6 +547,7 @@ async function ensureSchema(env) {
     "CREATE INDEX IF NOT EXISTS idx_file_project ON file_index(project,category,status)",
     "CREATE INDEX IF NOT EXISTS idx_file_hash ON file_index(content_hash,status)",
     "CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,file_id TEXT,version INTEGER,content_hash TEXT,size_bytes INTEGER,content_text TEXT,note TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS backup_records(id TEXT PRIMARY KEY,drive_file_id TEXT,checksum TEXT,size_bytes INTEGER,tables TEXT,status TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS learning_entries(id TEXT PRIMARY KEY,system TEXT,key TEXT,learned TEXT,evidence TEXT,confidence REAL,context TEXT,source TEXT,risk TEXT,scope TEXT,scope_detail TEXT,decision TEXT,one_time INTEGER,mistake TEXT,status TEXT,applied_count INTEGER,success_count INTEGER,failure_count INTEGER,consumed_at TEXT,expires_at TEXT,created_at TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
@@ -566,10 +568,7 @@ async function logEvent(env, event, detail) {
   return row;
 }
 function persistence(env) { return env.DB ? "d1" : "memory (bind D1 env.DB for durable persistence)"; }
-function adminOk(request, env) {
-  if (!env.NEXUS_ADMIN_TOKEN) return true; // set NEXUS_ADMIN_TOKEN secret to lock mutations
-  return request.headers.get("Authorization") === "Bearer " + env.NEXUS_ADMIN_TOKEN;
-}
+function adminOk(request, env) { return adminAuth(request, env).ok; } // fail-closed
 
 // ---- Continuous Improvement Engine (experience, benchmarks, proposals) ----
 // Deterministic + approval-gated. Recording outcomes spends no quota; cron
@@ -794,7 +793,7 @@ export async function modelChat(env, messages, opts = {}) {
       if (simulate429.has(entry.provider)) throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
       const out = await callModel({ ...entry, tools: opts.tools }, key, compressed.messages, env);
       recordHealth(entry.provider, true, out.latencyMs);
-      u.success++; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
+      u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
       await recordD1(env, u);
       await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
@@ -805,10 +804,13 @@ export async function modelChat(env, messages, opts = {}) {
     } catch (err) {
       recordHealth(entry.provider, false, err.latencyMs || 0);
       u.errors++; u.lastLatencyMs = err.latencyMs ?? null; u.lastError = String(err?.message || err).slice(0, 160);
-      if (err.status === 429) { u.rateLimited++; u.cooldownUntil = Date.now() + (err.retryAfter || 60) * 1000; }
+      u.consecutiveFailures = (u.consecutiveFailures || 0) + 1;
+      if (err.status === 429) u.rateLimited++;
+      const cd = cooldownFor(err, u.consecutiveFailures, entry.provider + ":" + entry.model);
+      if (cd) u.cooldownUntil = Date.now() + cd;
       attempts.push({ provider: entry.provider, model: entry.model, status: err.status === 429 ? "rate_limited" : "error",
         latencyMs: err.latencyMs ?? null, error: u.lastError, simulated: Boolean(err.simulated),
-        cooldownUntil: err.status === 429 ? new Date(u.cooldownUntil).toISOString() : null });
+        cooldownUntil: u.cooldownUntil > Date.now() ? new Date(u.cooldownUntil).toISOString() : null, consecutiveFailures: u.consecutiveFailures });
       await recordD1(env, u);
     }
   }
@@ -1096,13 +1098,27 @@ export const DEV_CAPABILITIES = {
   isolation: "generated code runs only in Actions runner / browser sandbox, never in Worker, never permanent CI compute",
 };
 
+
+async function runBackup(env) {
+  const tables = {};
+  for (const t of BACKUP_TABLES) { const rows = await dbAll(env, "SELECT * FROM " + t + " LIMIT 10000"); tables[t] = rows || []; }
+  const bundle = await encryptBackup({ createdAt: nowIso(), schema: BACKUP_TABLES, tables }, env.NEXUS_BACKUP_KEY);
+  const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+  const up = await driveUpload(env, { name: "nexus-backup-" + bundle.createdAt.slice(0,10) + "-" + bundle.checksum.slice(0,8) + ".json.enc",
+    bytes, mimeType: "application/json", project: "nexus-backup" });
+  const rec = { id: uid("bak"), driveFileId: up.file.id, checksum: bundle.checksum, sizeBytes: bytes.length, tables: bundle.tables, status: up.deduped ? "deduped" : "uploaded", at: nowIso() };
+  await dbRun(env,"INSERT INTO backup_records(id,drive_file_id,checksum,size_bytes,tables,status,created_at) VALUES(?,?,?,?,?,?,?)",
+    [rec.id,rec.driveFileId,rec.checksum,rec.sizeBytes,JSON.stringify(rec.tables),rec.status,rec.at]);
+  await logEvent(env,"backup_run",rec.driveFileId+" "+rec.checksum.slice(0,12));
+  return { backup: rec, deduped: up.deduped };
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: String(env.NEXUS_ADMIN_TOKEN||"").length>=16, drive: driveConfig(env), backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -1120,7 +1136,8 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       await ensureSchema(env);
       const mutating = request.method !== "GET";
-      if (mutating && !adminOk(request, env)) return json(request, { ok:false, error:"admin token required (NEXUS_ADMIN_TOKEN)" }, 401);
+      const auth = adminAuth(request, env); // fail-closed: private APIs need admin token
+      if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       let body = {}; if (mutating) { try { body = await request.json(); } catch { body = {}; } }
       const seg = url.pathname.split("/").filter(Boolean); // api, resource, id?, action?
       if (seg[1] === "tools" && request.method === "GET")
@@ -1647,10 +1664,53 @@ export default {
         }
         return json(request,{ok:false,error:"unknown files route",routes:["GET /api/files/status|tree|recent|search|projects|projects/:id/overview|organize-plan","POST /api/files/projects|organize|archive-suggest|demo","GET /api/files/entries/:id|preview|versions","POST /api/files/entries/:id/version|move|archive|transfer","DELETE /api/files/entries/:id (approval)"]},404);
       }
+
+      if (seg[1] === "drive") {
+        if (seg[2] === "status" && request.method === "GET")
+          return json(request, { ok:true, ...driveConfig(env), storageTargetPct:30, dedupe:"sha256 appProperties", delete:"never without approval (no delete endpoint)" });
+        if (seg[2] === "upload" && request.method === "POST") {
+          if (!body.name || !body.contentBase64) return json(request,{ok:false,error:"name + contentBase64 required"},400);
+          try { const out = await driveUpload(env,{name:String(body.name).slice(0,200),bytes:unb64(body.contentBase64),
+              mimeType:body.mimeType||mimeFor(body.name),folderId:body.folderId,project:body.project});
+            await logEvent(env,"drive_upload",out.file.id+" "+body.name+(out.deduped?" deduped":""));
+            return json(request,{ok:true,...out}); }
+          catch(e){ return json(request,{ok:false,error:e.message,drive:driveConfig(env)},e.status||502); } }
+        if (seg[2] === "download" && request.method === "GET") {
+          try { const d = await driveDownload(env, url.searchParams.get("id")||"");
+            return json(request,{ok:true,sha256:d.sha256,sizeBytes:d.sizeBytes,contentBase64:b64(d.bytes)}); }
+          catch(e){ return json(request,{ok:false,error:e.message},e.status||502); } }
+        if (seg[2] === "verify" && request.method === "POST") {
+          try { return json(request,{ok:true,...await driveVerify(env,body.fileId,body.sha256)}); }
+          catch(e){ return json(request,{ok:false,error:e.message},e.status||502); } }
+      }
+      if (seg[1] === "backup") {
+        if (seg[2] === "status" && request.method === "GET") {
+          const rows = await dbAll(env,"SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 10");
+          return json(request,{ok:true,drive:driveConfig(env),encryptionKeyConfigured:Boolean(env.NEXUS_BACKUP_KEY),
+            schedule:"daily cron 03:30 UTC when Drive+backup key configured",records:rows||[],
+            restore:"isolated test only; production restore requires approval and is not automated"}); }
+        if (seg[2] === "run" && request.method === "POST") {
+          try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
+          catch(e){ return json(request,{ok:false,error:e.message,drive:driveConfig(env)},e.status||502); } }
+        if (seg[2] === "restore-test" && request.method === "POST") {
+          try { let bundle = body.bundle;
+            if (!bundle && body.fileId) { const d = await driveDownload(env,body.fileId); bundle = JSON.parse(new TextDecoder().decode(d.bytes)); }
+            if (!bundle) return json(request,{ok:false,error:"bundle or fileId required"},400);
+            return json(request,{ok:true,...await restoreTest(bundle,env.NEXUS_BACKUP_KEY)}); }
+          catch(e){ return json(request,{ok:false,error:e.message},e.status||400); } }
+      }
+      if (seg[1] === "quota" && seg[2] === "status" && request.method === "GET") {
+        const reg = await listStorage(env).catch(()=>[]);
+        const storageBytes = (reg||[]).reduce((s,e)=>s+(e.sizeBytes||0),0);
+        const reqs = [...usage.values()].reduce((s,u)=>s+u.requests,0);
+        return json(request,{ok:true,governor:quotaGovernor({workerRequestsPerDay:reqs,d1StorageBytes:storageBytes}),
+          note:"workerRequestsPerDay is this isolate's provider-call count (lower bound); Cloudflare analytics is source of truth for account quota"}); }
       return json(request,{ok:false,error:"unknown api route",routes:["GET /api/tools","POST /api/tools/run","GET|POST /api/memory","GET|POST /api/conversations","GET /api/conversations/:id","GET|POST /api/tasks","POST /api/tasks/:id/pause|resume|cancel","GET|POST /api/workflows","GET /api/approvals","POST /api/approvals/:id/decide","GET /api/logs","GET /api/browser","POST /api/stop"]},404);
     }
 
     if (url.pathname === "/chat" && request.method === "POST") {
+      const auth = adminAuth(request, env);
+      if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       let body;
       try { body = await request.json(); } catch { return json(request, { ok: false, error: "invalid JSON" }, 400); }
       const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : (typeof body?.message === "string" ? body.message.trim() : "");
@@ -1691,7 +1751,7 @@ export default {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
           const out = await callModel({ ...entry, tools: Array.isArray(body?.tools) ? body.tools : undefined }, key, sendMessages, env); recordHealth(entry.provider, true, out.latencyMs);
-          u.success++; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
+          u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
           attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
           await recordD1(env, u);
           await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
@@ -1712,10 +1772,13 @@ export default {
         } catch (err) {
           recordHealth(entry.provider, false, err.latencyMs || 0);
           u.errors++; u.lastLatencyMs = err.latencyMs ?? null; u.lastError = String(err?.message || err).slice(0, 160);
-          if (err.status === 429) { u.rateLimited++; u.cooldownUntil = Date.now() + (err.retryAfter || 60) * 1000; }
+          u.consecutiveFailures = (u.consecutiveFailures || 0) + 1;
+      if (err.status === 429) u.rateLimited++;
+      const cd = cooldownFor(err, u.consecutiveFailures, entry.provider + ":" + entry.model);
+      if (cd) u.cooldownUntil = Date.now() + cd;
           attempts.push({ provider: entry.provider, model: entry.model, status: err.status === 429 ? "rate_limited" : "error",
             latencyMs: err.latencyMs ?? null, error: u.lastError, simulated: Boolean(err.simulated),
-            cooldownUntil: err.status === 429 ? new Date(u.cooldownUntil).toISOString() : null });
+            cooldownUntil: u.cooldownUntil > Date.now() ? new Date(u.cooldownUntil).toISOString() : null, consecutiveFailures: u.consecutiveFailures });
           await recordD1(env, u);
           // fall through to next ranked free model with same messages/context
         }
@@ -1732,6 +1795,8 @@ export default {
       const discovery = await runDiscovery(env);
       const report = await generateDailyReport(env);
       await logEvent(env, "improvement_daily", "verifiedFreeModels=" + discovery.verifiedFreeModels + " report=" + report.date);
+      try { const b = await runBackup(env); await logEvent(env,"backup_cron","ok "+b.backup.driveFileId); }
+      catch(e) { await logEvent(env,"backup_cron","skipped: "+e.message); }
     })());
   },
 };

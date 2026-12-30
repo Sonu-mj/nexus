@@ -1,7 +1,7 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, duplicateGroups, isSecretName, fileAnalytics } from "../src/files.js";
 import worker from "../worker-single.js";
-const call=async(path,body,method)=>{ const r=await worker.fetch(new Request("https://x"+path,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined}),{}); return {s:r.status,j:await r.json()}; };
+const call=async(path,body,method)=>{ const r=await worker.fetch(new Request("https://x"+path,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",Authorization:"Bearer test-admin-token-123456"},body:body?JSON.stringify(body):undefined}),{NEXUS_ADMIN_TOKEN:"test-admin-token-123456"}); return {s:r.status,j:await r.json()}; };
 
 test("classification naming paths secrets",()=>{
   assert.equal(classifyArtifact({name:"app.js"}).category,"source");

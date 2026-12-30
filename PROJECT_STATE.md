@@ -87,3 +87,10 @@ See STORAGE_INTELLIGENCE.md. Tests 64/64.
   Pollinations authenticated route, quota-header truth. Northflank rejected.
 - Rule: never mark a limitation solved without its BACKLOG acceptance test
   passing; blocked items do not stop independent READY work; strict Rs 0.
+
+## Limitations code 2026-12-30
+Fail-closed admin auth, provider backoff, Drive OAuth client, encrypted
+D1 backup + isolated restore test, CI workflow, 30% quota governor.
+See LIMITATIONS.md. Pending user/browser: admin token secret, Drive OAuth
+consent + secrets, backup key secret, provider key rotations, workflow
+scope if push rejects .github/workflows/ci.yml.

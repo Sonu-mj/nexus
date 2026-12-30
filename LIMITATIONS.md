@@ -1,0 +1,62 @@
+# NEXUS Limitations - implemented 2026-12-30
+
+Monthly cost Rs 0. Nothing marked complete without a test below.
+
+## 1. Secure administration (fail-closed)
+- Previous: `adminOk` returned true when `NEXUS_ADMIN_TOKEN` unset; private GETs open.
+- Now: `/api/*` (all methods) and `/chat` require Bearer admin token.
+  Unset/weak (<16 chars) token => 503 setup error. Wrong token => 401.
+  `/health` and `/models` stay public status only, no keys, no private data.
+  Constant-time compare. Dashboard Settings token field sends the header.
+- User action: set `NEXUS_ADMIN_TOKEN` Worker secret, paste same value in
+  dashboard Settings. Until then private APIs intentionally refuse.
+
+## 2. Provider reliability
+- Previous: fixed Retry-After cooldown on 429 only.
+- Now: exponential backoff with jitter, Retry-After floor, cooldown on
+  429/408/5xx/timeout, consecutive-failure tracking reset on success,
+  fallback to next ranked free provider with full context (existing).
+  Key rotation for FreeModel/Nabh/Meldport/Blaze/DreamPrompting is a
+  browser/account action, tracked separately; code needs no change.
+
+## 3. Google Drive integration
+- Code: OAuth refresh-token flow (access token cached in isolate, never
+  stored), multipart upload, SHA-256 appProperties dedupe, download,
+  integrity verify, MIME map (images/PDF/docs/sheets/code/ZIP), folder
+  parent, project tag. No delete endpoint. 30% storage policy unchanged.
+- Endpoints: `GET /api/drive/status`, `POST /api/drive/upload`
+  (name + contentBase64), `GET /api/drive/download?id=`, `POST /api/drive/verify`.
+- User action: Google OAuth consent (drive.file scope), then Worker secrets
+  `GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN` (+ folder id var/secret).
+  Status endpoint reports missing names honestly until then.
+
+## 4. Disaster recovery
+- Daily cron (03:30 UTC) + `POST /api/backup/run`: exports D1 tables
+  (conversations, messages, tasks, memory, workflows, approvals, logs,
+  learning, experience, benchmarks, storage, files, dev, provider usage),
+  AES-GCM encrypts (PBKDF2 from `NEXUS_BACKUP_KEY` secret), SHA-256
+  checksum, uploads to Drive, records version in `backup_records`.
+- `POST /api/backup/restore-test`: decrypt + checksum + isolated
+  validation only. Production restore is never automated; approval required.
+- User action: set `NEXUS_BACKUP_KEY` secret + Drive OAuth above.
+
+## 5. GitHub CI/CD
+- `.github/workflows/ci.yml`: contents:read, syntax check, secret-pattern
+  scan, full tests, 10m timeout, concurrency cancel. Deploy stays
+  Workers Builds on main; rollback via git revert / Workers rollback.
+  Learning proposals cannot deploy without approval + regression (existing).
+- Note: pushing workflow files needs GitHub `workflow` scope on the token.
+
+## 6. Remaining providers
+- Registry/audit unchanged here; onboarding continues in batches with
+  official free verification. No paid endpoint enabled by this change.
+
+## 7. Infrastructure optimization (30% governor)
+- `GET /api/quota/status`: Cloudflare free limits, 30% targets, adaptive
+  poll interval, cache TTL, batch size, pause-nonessential above 50%.
+  Task checkpoints already persist per step in D1 and resume.
+
+## Tests
+`tests/limitations.test.js` (6): fail-closed 503/401/200, backoff,
+Drive refresh/upload/dedupe/verify with mocked Google, encrypted backup
++ isolated restore + wrong-key failure, quota governor, honest Drive status.

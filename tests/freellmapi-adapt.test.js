@@ -18,8 +18,8 @@ test("registry integrated vs rejected, guard", () => {
   assert.throws(()=>assertFree("openrouter","openai/gpt-5"));
 });
 test("chat simulated fallback includes compression+handoff, secrets preserved names", async () => {
-  const env = { GEMINI_API_KEY:"x", GROQ_API_KEY:"x", OPENROUTER_API_KEY:"x", COHERE_API_KEY:"x", ZAI_API_KEY:"x" };
-  const req = new Request("https://nexus-api.crazzyjadu.workers.dev/chat", {method:"POST", headers:{"Content-Type":"application/json"},
+  const env = { NEXUS_ADMIN_TOKEN:"test-admin-token-123456", GEMINI_API_KEY:"x", GROQ_API_KEY:"x", OPENROUTER_API_KEY:"x", COHERE_API_KEY:"x", ZAI_API_KEY:"x" };
+  const req = new Request("https://nexus-api.crazzyjadu.workers.dev/chat", {method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer test-admin-token-123456"},
     body: JSON.stringify({prompt:"Say ok", simulate:{rateLimitProviders:["gemini","groq","openrouter","cohere","zai","pollinations"]}})});
   const res = await worker.fetch(req, env); const body = await res.json();
   // aihorde skipped without opt-in, nvidia not configured -> 503 checkpoint, no paid fallback

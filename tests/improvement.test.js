@@ -4,9 +4,9 @@ import worker, { rankModels, recordBenchmark } from "../worker-single.js";
 import { benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows,
   inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "../src/improvement.js";
 
-const call = async (path, method = "GET", body, env = {}) => {
+const call = async (path, method = "GET", body, env = {}) => { env = { NEXUS_ADMIN_TOKEN: "test-admin-token-123456", ...env };
   const r = await worker.fetch(new Request("https://nexus.test" + path,
-    { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env);
+    { method, headers: { "content-type": "application/json", Authorization: "Bearer test-admin-token-123456" }, body: body ? JSON.stringify(body) : undefined }), env);
   return { status: r.status, body: await r.json() };
 };
 

@@ -1,7 +1,7 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import worker, { sanitizeDevPath, securityReview, architecturePlan, ciWorkflowYaml } from "../worker-single.js";
 const base="https://nexus-api.crazzyjadu.workers.dev";
-async function call(path,method="GET",body,env={}){const r=await worker.fetch(new Request(base+path,{method,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined}),env);return{status:r.status,body:await r.json()};}
+async function call(path,method="GET",body,env={}){env={NEXUS_ADMIN_TOKEN:"test-admin-token-123456",...env};const r=await worker.fetch(new Request(base+path,{method,headers:{"Content-Type":"application/json",Authorization:"Bearer test-admin-token-123456"},body:body?JSON.stringify(body):undefined}),env);return{status:r.status,body:await r.json()};}
 test("dev status, path guard, security review, plan, CI yaml",async()=>{
  const s=await call("/api/dev/status"); assert.equal(s.body.ok,true); assert.equal(s.body.zeroCost,true);
  assert.ok(s.body.codingModels.length>0); assert.match(s.body.ci.isolation,/never permanent/);

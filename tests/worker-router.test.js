@@ -1,9 +1,9 @@
 import test from 'node:test'; import assert from 'node:assert';
 import worker, { CATALOG, classifyTask, rankModels, assertFree } from '../worker-single.js';
 
-const env = { GEMINI_API_KEY:'g', GROQ_API_KEY:'q', OPENROUTER_API_KEY:'o', COHERE_API_KEY:'c', ZAI_API_KEY:'z' , FREEMODEL_API_KEY:'fm-test', NABH_API_KEY:'nabh-test' };
+const env = { NEXUS_ADMIN_TOKEN:'test-admin-token-123456', GEMINI_API_KEY:'g', GROQ_API_KEY:'q', OPENROUTER_API_KEY:'o', COHERE_API_KEY:'c', ZAI_API_KEY:'z' , FREEMODEL_API_KEY:'fm-test', NABH_API_KEY:'nabh-test' };
 const req = (path, body) => new Request('https://nexus-api.crazzyjadu.workers.dev'+path, body
-  ? { method:'POST', headers:{'content-type':'application/json', Origin:'https://sonu-mj.github.io'}, body: JSON.stringify(body) }
+  ? { method:'POST', headers:{'content-type':'application/json', Authorization:'Bearer test-admin-token-123456', Origin:'https://sonu-mj.github.io'}, body: JSON.stringify(body) }
   : { headers:{ Origin:'https://sonu-mj.github.io' } });
 
 test('catalog all free, guard blocks paid', () => {

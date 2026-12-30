@@ -54,3 +54,5 @@ CREATE TABLE IF NOT EXISTS file_index(id TEXT PRIMARY KEY,name TEXT,logical_path
 CREATE INDEX IF NOT EXISTS idx_file_project ON file_index(project,category,status);
 CREATE INDEX IF NOT EXISTS idx_file_hash ON file_index(content_hash,status);
 CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,file_id TEXT,version INTEGER,content_hash TEXT,size_bytes INTEGER,content_text TEXT,note TEXT,created_at TEXT);
+
+CREATE TABLE IF NOT EXISTS backup_records(id TEXT PRIMARY KEY,drive_file_id TEXT,checksum TEXT,size_bytes INTEGER,tables TEXT,status TEXT,created_at TEXT);
