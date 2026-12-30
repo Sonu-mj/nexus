@@ -1,3 +1,4 @@
+import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
 // OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY. Keys are never returned to clients or logged.
@@ -85,6 +86,7 @@ export const CATALOG = [
   { provider: "openrouter", model: "prime-intellect/intellect-4:free", free: true, family: "Intellect", context: 1000000, scores: { reasoning: 4, coding: 3, vision: 0, tool: 4, speed: 2 } },
 ];
 
+const cleanKey = (k) => String(k || "").trim().replace(/^["']+|["']+$/g, "");
 const MAX_PROMPT_CHARS = 24000;
 const TIMEOUT_MS = 30000;
 // usage keyed provider:model, per-isolate best effort; D1 binding makes it durable.
@@ -172,6 +174,10 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://api.cohere.com/v1/models?endpoint=chat&page_size=100", { Authorization: "Bearer " + env.COHERE_API_KEY });
     (d.models || []).forEach((m) => add("cohere", m.name, { context_length: m.context_length }));
   })().catch((e) => errors.cohere = e.message));
+  if (env.NVIDIA_API_KEY && env.NVIDIA_PROTOTYPING_OK === "1") jobs.push((async () => {
+    const d = await fetchJson("https://integrate.api.nvidia.com/v1/models", { Authorization: "Bearer " + cleanKey(env.NVIDIA_API_KEY) });
+    (d.data || []).forEach((m) => add("nvidia", m.id, {}));
+  })().catch((e) => errors.nvidia = e.message));
   // Z.AI + Cloudflare: no public model-list for our scope; seed allowlist stands, marked as such.
   sources.zai = "seed-only ($0 Flash allowlist)"; sources.cloudflare = env.AI ? "seed (@cf catalog, env.AI bound)" : "seed (@cf catalog, env.AI NOT bound)";
   await Promise.all(jobs);
@@ -219,6 +225,7 @@ export function rankModels(taskType, env, now = Date.now()) {
       if (taskType === "long_context") score += Math.min(10, m.context / 100000);
       if (u.requests) score += (u.success / u.requests) * 4;           // proven reliability
       if (u.lastLatencyMs) score -= Math.min(4, u.lastLatencyMs / 4000); // observed latency
+      score += measuredWeight(m.provider, m.model, taskType); // verified benchmark evidence, capped
       if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
       if (m.provider === "pollinations") score -= 10; // best-effort / balance-gated
       const keyConfigured = configured(env, m.provider);
@@ -261,7 +268,6 @@ async function recordD1(env, u) {
   } catch { /* D1 optional; in-memory usage still reported */ }
 }
 
-const cleanKey = (k) => String(k || "").trim().replace(/^["']+|["']+$/g, "");
 async function callModel(entry, key0, messages, env) { const key = cleanKey(key0);
   assertFree(entry.provider, entry.model);
   const p = PROVIDERS[entry.provider];
@@ -428,7 +434,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [] };
+const memStore = { conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -447,6 +453,12 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS dev_versions(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,note TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS dev_runs(id TEXT PRIMARY KEY,project_id TEXT,kind TEXT,status TEXT,detail TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS demo_items(id TEXT PRIMARY KEY,title TEXT,done INTEGER,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS experience(id TEXT PRIMARY KEY,kind TEXT,task TEXT,detail TEXT,error TEXT,strategy TEXT,provider TEXT,model TEXT,task_type TEXT,latency_ms INTEGER,tokens_est INTEGER,verified INTEGER,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS model_benchmarks(id TEXT PRIMARY KEY,provider TEXT,model TEXT,task_type TEXT,dimension TEXT,score REAL,ok INTEGER,latency_ms INTEGER,tokens_est INTEGER,verified INTEGER,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS improvement_proposals(id TEXT PRIMARY KEY,title TEXT,detail TEXT,branch TEXT,security_sensitive INTEGER,status TEXT,regression TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS improvement_reports(id TEXT PRIMARY KEY,report_date TEXT,body TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS provider_discoveries(id TEXT PRIMARY KEY,provider TEXT,model TEXT,status TEXT,evidence TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS deployment_versions(id TEXT PRIMARY KEY,version TEXT,note TEXT,status TEXT,created_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
   schemaReady = true;
@@ -469,6 +481,82 @@ function persistence(env) { return env.DB ? "d1" : "memory (bind D1 env.DB for d
 function adminOk(request, env) {
   if (!env.NEXUS_ADMIN_TOKEN) return true; // set NEXUS_ADMIN_TOKEN secret to lock mutations
   return request.headers.get("Authorization") === "Bearer " + env.NEXUS_ADMIN_TOKEN;
+}
+
+// ---- Continuous Improvement Engine (experience, benchmarks, proposals) ----
+// Deterministic + approval-gated. Recording outcomes spends no quota; cron
+// discovery/report never calls a model; deploys require approval+regression.
+let benchmarksLoaded = false;
+async function loadBenchmarks(env) {
+  if (benchmarksLoaded || !env.DB) return;
+  const rows = await dbAll(env, "SELECT * FROM model_benchmarks ORDER BY created_at DESC LIMIT 1000");
+  if (rows) { memStore.benchmarks = rows.map(r=>({id:r.id,provider:r.provider,model:r.model,taskType:r.task_type,dimension:r.dimension,score:r.score,ok:r.ok==null?null:Boolean(r.ok),latencyMs:r.latency_ms,tokensEst:r.tokens_est,verified:Boolean(r.verified),at:r.created_at})); benchmarksLoaded = true; }
+}
+export function measuredWeight(provider, model, taskType) {
+  const agg = benchmarkAggregate(memStore.benchmarks.filter(b=>b.provider===provider&&b.model===model&&(b.taskType===taskType||b.taskType==="general")));
+  return agg.length ? Math.max(...agg.map(a=>a.routingWeight)) : 0;
+}
+export async function recordExperience(env, e) {
+  const row = { id: uid("exp"), kind: EXPERIENCE_KINDS.includes(e.kind)?e.kind:"feedback",
+    task: String(e.task||"").slice(0,500), detail: String(e.detail||"").slice(0,1000), error: String(e.error||"").slice(0,500),
+    strategy: String(e.strategy||"").slice(0,500), provider: e.provider||null, model: e.model||null,
+    taskType: e.taskType||"general", latencyMs: e.latencyMs??null, tokensEst: e.tokensEst??null,
+    verified: Boolean(e.verified), at: nowIso() };
+  memStore.experience.unshift(row); memStore.experience = memStore.experience.slice(0,500);
+  await dbRun(env,"INSERT INTO experience(id,kind,task,detail,error,strategy,provider,model,task_type,latency_ms,tokens_est,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    [row.id,row.kind,row.task,row.detail,row.error,row.strategy,row.provider,row.model,row.taskType,row.latencyMs,row.tokensEst,row.verified?1:0,row.at]);
+  return row;
+}
+export async function recordBenchmark(env, b) {
+  const row = { id: uid("bench"), provider: String(b.provider||""), model: String(b.model||""),
+    taskType: b.taskType||"general", dimension: BENCH_DIMENSIONS.includes(b.dimension)?b.dimension:"quality",
+    score: b.score==null?null:Math.max(0,Math.min(5,Number(b.score))), ok: b.ok==null?null:Boolean(b.ok),
+    latencyMs: b.latencyMs??null, tokensEst: b.tokensEst??null, verified: Boolean(b.verified), at: nowIso() };
+  memStore.benchmarks.unshift(row); memStore.benchmarks = memStore.benchmarks.slice(0,2000);
+  await dbRun(env,"INSERT INTO model_benchmarks(id,provider,model,task_type,dimension,score,ok,latency_ms,tokens_est,verified,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    [row.id,row.provider,row.model,row.taskType,row.dimension,row.score,row.ok==null?null:(row.ok?1:0),row.latencyMs,row.tokensEst,row.verified?1:0,row.at]);
+  return row;
+}
+async function listExperience(env) {
+  const rows = await dbAll(env,"SELECT * FROM experience ORDER BY created_at DESC LIMIT 200");
+  return rows ? rows.map(r=>({id:r.id,kind:r.kind,task:r.task,detail:r.detail,error:r.error,strategy:r.strategy,provider:r.provider,model:r.model,taskType:r.task_type,latencyMs:r.latency_ms,tokensEst:r.tokens_est,verified:Boolean(r.verified),at:r.created_at})) : memStore.experience;
+}
+async function listProposals(env) {
+  const rows = await dbAll(env,"SELECT * FROM improvement_proposals ORDER BY created_at DESC LIMIT 50");
+  return rows ? rows.map(r=>({id:r.id,title:r.title,detail:r.detail,branch:r.branch,securitySensitive:Boolean(r.security_sensitive),status:r.status,regression:r.regression?JSON.parse(r.regression):null,at:r.created_at})) : memStore.proposals;
+}
+async function saveProposal(env, prop) {
+  const i = memStore.proposals.findIndex(x=>x.id===prop.id);
+  if (i>=0) memStore.proposals[i]=prop; else memStore.proposals.unshift(prop);
+  await dbRun(env,"INSERT INTO improvement_proposals(id,title,detail,branch,security_sensitive,status,regression,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,regression=excluded.regression",
+    [prop.id,prop.title,prop.detail,prop.branch,prop.securitySensitive?1:0,prop.status,prop.regression?JSON.stringify(prop.regression):null,prop.at||nowIso()]);
+  return prop;
+}
+async function makeApproval(env, action, detail) {
+  const a = { id: uid("appr"), task_id: null, action, detail: String(detail).slice(0,500), status: "pending", at: nowIso() };
+  memStore.approvals.unshift(a);
+  await dbRun(env,"INSERT INTO approvals(id,task_id,action,detail,status,created_at) VALUES(?,?,?,?,?,?)",[a.id,null,action,a.detail,"pending",a.at]);
+  return a;
+}
+async function generateDailyReport(env, date) {
+  const exp = await listExperience(env);
+  const report = dailyReport({ date, experiences: exp, benchmarks: benchmarkAggregate(memStore.benchmarks),
+    proposals: await listProposals(env), discoveries: memStore.discoveries });
+  const row = { id: uid("report"), date: report.date, body: report, at: nowIso() };
+  memStore.reports.unshift(row);
+  await dbRun(env,"INSERT INTO improvement_reports(id,report_date,body,created_at) VALUES(?,?,?,?)",[row.id,report.date,JSON.stringify(report),row.at]);
+  return report;
+}
+async function runDiscovery(env) {
+  const reg = await refreshRegistry(env, true); // provider model lists only, no inference quota
+  const verified = reg.models.filter(m=>m.free && isVerifiedFree(m.provider,m.model));
+  const candidates = DISABLED_UNVERIFIED.map(d=>({ provider:d.provider, model:"(unverified)", status:"candidate",
+    evidence:"disabled until official free-tier + India verification: "+(d.reason||"") }));
+  memStore.discoveries = candidates.map(c=>({id:uid("disc"),...c,at:nowIso()}));
+  for (const c of memStore.discoveries)
+    await dbRun(env,"INSERT INTO provider_discoveries(id,provider,model,status,evidence,created_at) VALUES(?,?,?,?,?,?)",[c.id,c.provider,c.model,c.status,c.evidence,c.at]);
+  return { verifiedFreeModels: verified.length, sources: reg.sources, errors: reg.errors, candidates,
+    note: "Candidates stay disabled; enabling requires official verification + key + live test." };
 }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
@@ -497,6 +585,8 @@ export async function modelChat(env, messages, opts = {}) {
       u.success++; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
       await recordD1(env, u);
+      await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+      await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       return { ok: true, taskType, provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
         latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
         handoff: makeHandoff(compressed.messages, attempts) };
@@ -510,6 +600,7 @@ export async function modelChat(env, messages, opts = {}) {
       await recordD1(env, u);
     }
   }
+  await recordExperience(env,{kind:"failure",task:messages[messages.length-1]?.content||"",error:"all free providers unavailable",detail:attempts.map(a=>a.provider+":"+a.status).join(", "),taskType,verified:true});
   return { ok: false, status: 503, taskType, error: "all free providers unavailable - checkpoint and retry after quota reset", attempts };
 }
 // --- safe tools ---
@@ -792,7 +883,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       const taskType = url.searchParams.get("task") || "general";
@@ -847,6 +938,9 @@ export default {
           const status = body.decision === "approved" ? "approved" : "rejected";
           const a = memStore.approvals.find(x=>x.id===seg[2]); if (a) a.status = status;
           await dbRun(env,"UPDATE approvals SET status=?,decided_at=? WHERE id=?",[status,nowIso(),seg[2]]);
+          if (a && a.action==="improvement_proposal") { const pid=String(a.detail).split(" ")[0];
+            const prop=(await listProposals(env)).find(x=>x.id===pid);
+            if (prop) { prop.status = status==="approved" ? "approved" : "rejected"; await saveProposal(env,prop); } }
           await logEvent(env,"approval_"+status,seg[2]); return json(request,{ok:true,id:seg[2],status}); }
       }
       if (seg[1] === "logs" && request.method === "GET") { const rows = await dbAll(env,"SELECT * FROM logs ORDER BY created_at DESC LIMIT 50");
@@ -878,6 +972,104 @@ export default {
           return json(request,{ok:true,task:done}); }
       }
 
+
+      if (seg[1] === "improve") {
+        await loadBenchmarks(env);
+        if (seg[2] === "status" && request.method === "GET") {
+          const exp = await listExperience(env);
+          return json(request,{ok:true,module:"continuous-improvement",persistence:persistence(env),
+            experience:{total:exp.length,success:exp.filter(e=>e.kind==="success").length,failure:exp.filter(e=>e.kind==="failure").length},
+            recurringFailures:recurringFailures(exp), benchmarks:benchmarkAggregate(memStore.benchmarks).slice(0,20),
+            proposals:await listProposals(env), reports:memStore.reports.slice(0,7).map(r=>({date:r.date,at:r.at})),
+            discoveries:memStore.discoveries, versions:memStore.versions,
+            cron:"daily 03:30 UTC (09:00 IST) discovery + report, no model quota",
+            safeDeployment:"approval + regression pass mandatory; branch-only proposals, no blind production edits", zeroCost:true}); }
+        if (seg[2] === "experience" && request.method === "GET") return json(request,{ok:true,experience:await listExperience(env)});
+        if (seg[2] === "experience" && request.method === "POST") {
+          if (!body.kind && !body.detail && !body.task) return json(request,{ok:false,error:"kind/detail/task required"},400);
+          return json(request,{ok:true,saved:await recordExperience(env,body)}); }
+        if (seg[2] === "benchmarks" && request.method === "GET")
+          return json(request,{ok:true,benchmarks:benchmarkAggregate(memStore.benchmarks),note:"verified samples move routing (capped); unverified weight zero"});
+        if (seg[2] === "benchmarks" && request.method === "POST") {
+          if (!body.provider || !body.model) return json(request,{ok:false,error:"provider and model required"},400);
+          if (!isVerifiedFree(body.provider, body.model)) return json(request,{ok:false,error:"zero-cost guard: not a verified free model"},400);
+          const saved = await recordBenchmark(env,body);
+          return json(request,{ok:true,saved,benchmarks:benchmarkAggregate(memStore.benchmarks).slice(0,10)}); }
+        if (seg[2] === "learn" && request.method === "POST") {
+          const tasks = await listTasks(env); const exp = await listExperience(env);
+          const rows = await dbAll(env,"SELECT name FROM workflows"); const existing = rows?rows.map(r=>r.name):memStore.workflows.map(w=>w.name);
+          const learned = learnWorkflows(tasks, exp, existing); const saved=[];
+          for (const w of learned) saved.push(await workflowSave(env,w.name,w.goal,w.steps));
+          const recurring = recurringFailures(exp); const proposals=[];
+          for (const r of recurring) {
+            const title = "Fix recurring failure: "+r.signature.slice(0,60);
+            if ((await listProposals(env)).some(p=>p.title===title && p.status==="pending_approval")) continue;
+            const prop = await saveProposal(env,{id:uid("prop"),title,detail:r.count+"x, providers "+r.providers.join(",")+". Example: "+r.example,
+              branch:proposalBranch(title),securitySensitive:false,status:"pending_approval",regression:null,at:nowIso()});
+            prop.approval = await makeApproval(env,"improvement_proposal",prop.id+" "+prop.branch); proposals.push(prop); }
+          return json(request,{ok:true,learnedWorkflows:saved,recurringFailures:recurring,proposals}); }
+        if (seg[2] === "inspect" && request.method === "POST") {
+          let files = Array.isArray(body.files)?body.files:[];
+          if (!files.length) { // inspect own public source, read-only
+            for (const path of ["worker-single.js","src/improvement.js","schema.sql","wrangler.toml"]) {
+              try { const r = await fetch("https://raw.githubusercontent.com/Sonu-mj/nexus/main/"+path,{signal:AbortSignal.timeout(8000)});
+                if (r.ok) files.push({path,content:await r.text()}); } catch {} } }
+          const findings = inspectSource(files); const proposals=[];
+          for (const f of findings.filter(x=>["critical","high","medium"].includes(x.severity)).slice(0,10)) {
+            const title = f.title+" in "+f.path;
+            const prop = await saveProposal(env,{id:uid("prop"),title,detail:f.rule+" line "+f.line,branch:proposalBranch(title),
+              securitySensitive:["critical","high"].includes(f.severity),status:"pending_approval",regression:null,at:nowIso()});
+            prop.approval = await makeApproval(env,"improvement_proposal",prop.id+" "+prop.branch+(prop.securitySensitive?" security-ack required":"")); proposals.push(prop); }
+          return json(request,{ok:true,filesInspected:files.map(f=>f.path),findings,proposals,
+            note:"Proposals only, on separate branches after approval. Production code never modified blindly."}); }
+        if (seg[2] === "proposals" && request.method === "GET") return json(request,{ok:true,proposals:await listProposals(env)});
+        if (seg[2] === "proposals" && request.method === "POST" && !seg[3]) {
+          if (!body.title) return json(request,{ok:false,error:"title required"},400);
+          const prop = await saveProposal(env,{id:uid("prop"),title:String(body.title).slice(0,200),detail:String(body.detail||"").slice(0,1000),
+            branch:proposalBranch(body.title),securitySensitive:Boolean(body.securitySensitive),status:"pending_approval",regression:null,at:nowIso()});
+          prop.approval = await makeApproval(env,"improvement_proposal",prop.id+" "+prop.branch);
+          return json(request,{ok:true,proposal:prop}); }
+        if (seg[2] === "regression" && request.method === "POST") {
+          const checks = [
+            {name:"zero-cost catalog",pass:registry.models.every(m=>!m.free||isVerifiedFree(m.provider,m.model)),detail:registry.models.length+" models"},
+            {name:"paid model blocked",pass:!isVerifiedFree("openrouter","openai/gpt-5"),detail:"guard"},
+            {name:"classifier",pass:classifyTask("debug this python function")==="coding",detail:"coding"},
+            {name:"ranking non-empty",pass:rankModels("general",env).length>0,detail:"router"},
+            {name:"compression preserves system",pass:compressMessages([{role:"system",content:"keep"},{role:"user",content:"hi"}]).messages.some(m=>m.content==="keep"),detail:"context"},
+            ...(Array.isArray(body.checks)?body.checks:[])];
+          const result = regressionCheck(checks, body.baseline||{}, body.current||{});
+          if (body.proposalId) { const prop=(await listProposals(env)).find(x=>x.id===body.proposalId);
+            if (prop) { prop.regression=result; await saveProposal(env,prop); } }
+          await recordExperience(env,{kind:result.pass?"success":"failure",task:"regression suite",detail:result.checks.filter(c=>c.pass).length+"/"+result.checks.length+" checks pass",error:result.pass?"":"regression failed",verified:true});
+          return json(request,{ok:result.pass,regression:result}); }
+        if (seg[2] === "discover" && request.method === "POST") return json(request,{ok:true,discovery:await runDiscovery(env)});
+        if (seg[2] === "report" && request.method === "GET") return json(request,{ok:true,report:await generateDailyReport(env,url.searchParams.get("date")||undefined)});
+        if (seg[2] === "report" && request.method === "POST") return json(request,{ok:true,report:await generateDailyReport(env,body.date)});
+        if (seg[2] === "versions" && request.method === "GET") return json(request,{ok:true,versions:memStore.versions,current:env.NEXUS_VERSION||"main (Workers Builds)"});
+        if (seg[2] === "versions" && request.method === "POST") {
+          const v={id:uid("ver"),version:String(body.version||"").slice(0,80),note:String(body.note||"").slice(0,300),status:"recorded",at:nowIso()};
+          if(!v.version) return json(request,{ok:false,error:"version required"},400);
+          memStore.versions.unshift(v);
+          await dbRun(env,"INSERT INTO deployment_versions(id,version,note,status,created_at) VALUES(?,?,?,?,?)",[v.id,v.version,v.note,v.status,v.at]);
+          return json(request,{ok:true,version:v}); }
+        if ((seg[2] === "deploy-request" || seg[2] === "rollback-request") && request.method === "POST") {
+          const prop = seg[2]==="deploy-request" ? (await listProposals(env)).find(x=>x.id===body.proposalId) : null;
+          const apprRows = await dbAll(env,"SELECT * FROM approvals WHERE id=?",[body.approvalId||""]);
+          const approval = apprRows&&apprRows[0] ? {id:apprRows[0].id,status:apprRows[0].status,detail:apprRows[0].detail}
+            : memStore.approvals.find(a=>a.id===body.approvalId);
+          if (seg[2]==="rollback-request") {
+            if (!body.version) return json(request,{ok:false,error:"version required"},400);
+            if (!approval || approval.status!=="approved") {
+              const a = await makeApproval(env,"rollback","rollback to "+body.version);
+              return json(request,{ok:false,needsApproval:true,approval:a,error:"user approval required before rollback"},403); }
+            return json(request,{ok:true,rollback:{version:body.version,status:"approved-pending-execution",
+              note:"Execute via Cloudflare Workers rollback / git revert on branch; recorded, not blind-applied."}}); }
+          const gate = deploymentGate({proposal:prop,approval,regression:prop?.regression});
+          if (!gate.allowed) return json(request,{ok:false,gate,error:"safe deployment gate blocked"},403);
+          prop.status="approved-for-deploy"; await saveProposal(env,prop);
+          return json(request,{ok:true,gate,proposal:prop,note:"Merge branch "+prop.branch+" via GitHub; Workers Builds deploys main. Version recorded for rollback."}); }
+        return json(request,{ok:false,error:"unknown improve route",routes:["GET /api/improve/status","GET|POST /api/improve/experience","GET|POST /api/improve/benchmarks","POST /api/improve/learn","POST /api/improve/inspect","GET|POST /api/improve/proposals","POST /api/improve/regression","POST /api/improve/discover","GET|POST /api/improve/report","GET|POST /api/improve/versions","POST /api/improve/deploy-request|rollback-request"]},404);
+      }
       if (seg[1] === "demo") { // demo-app full-stack backend (Pages frontend + Worker API + D1/memory)
         if (seg[2] === "items" && request.method === "GET") {
           const rows = await dbAll(env, "SELECT * FROM demo_items ORDER BY created_at DESC LIMIT 100");
@@ -1025,6 +1217,13 @@ export default {
         attempts, usage: providerStatus(env) }, 503);
     }
 
-    return json(request, { ok: false, error: "not found", routes: ["GET /health","GET /models","POST /chat","GET|POST /api/tasks","GET|POST /api/memory","GET|POST /api/conversations","GET /api/tools","POST /api/tools/run","GET|POST /api/workflows","GET /api/approvals"] }, 404);
+    return json(request, { ok: false, error: "not found", routes: ["GET /health","GET /models","POST /chat","GET|POST /api/tasks","GET|POST /api/memory","GET|POST /api/conversations","GET /api/tools","POST /api/tools/run","GET|POST /api/workflows","GET /api/approvals","GET /api/improve/status"] }, 404);
+  },
+  async scheduled(event, env, ctx) { // daily discovery + report; no model calls, zero quota
+    ctx.waitUntil((async () => { await ensureSchema(env); await loadBenchmarks(env);
+      const discovery = await runDiscovery(env);
+      const report = await generateDailyReport(env);
+      await logEvent(env, "improvement_daily", "verifiedFreeModels=" + discovery.verifiedFreeModels + " report=" + report.date);
+    })());
   },
 };
