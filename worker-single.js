@@ -1105,7 +1105,13 @@ export default {
             [proj.id,proj.name,proj.description,proj.stack,proj.repo,proj.status,proj.createdAt,proj.createdAt]);
           return json(request,{ok:true,project:proj,plan:architecturePlan(proj.name,proj.description),persistence:persistence(env)}); }
         if (seg[2] === "projects" && seg[3]) {
-          const proj=await devProject(env,seg[3]); if(!proj) return json(request,{ok:false,error:"project not found"},404);
+          let proj=await devProject(env,seg[3]);
+          if(!proj && !env.DB && ["generate","files","plan","review"].includes(seg[4])) {
+            // Memory-mode isolates differ per request until D1 is bound; recreate shell so generate still returns code.
+            proj={id:seg[3],name:body.name||"ephemeral-project",description:"",stack:"Pages + Worker + D1",repo:"Sonu-mj/nexus",status:"ephemeral-memory",createdAt:nowIso()};
+            memStore.devProjects.set(proj.id,proj);
+          }
+          if(!proj) return json(request,{ok:false,error:"project not found (bind D1 env.DB for durable workspace)"},404);
           const action=seg[4];
           if(!action && request.method==="GET") return json(request,{ok:true,project:proj,files:(await devFiles(env,proj.id)).map(f=>({path:f.path,version:f.version,bytes:f.content.length,updatedAt:f.updatedAt}))});
           if(action==="files" && request.method==="GET") return json(request,{ok:true,files:await devFiles(env,proj.id)});
