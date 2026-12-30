@@ -57,10 +57,10 @@ export async function driveAccessToken(env, fetchImpl = fetch) {
   if (driveTokenCache.token && driveTokenCache.exp > Date.now() + 60_000) return driveTokenCache.token;
   const r = await fetchImpl("https://oauth2.googleapis.com/token", { method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: env.GOOGLE_DRIVE_CLIENT_ID, client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET,
-      refresh_token: env.GOOGLE_DRIVE_REFRESH_TOKEN, grant_type: "refresh_token" }) });
+    body: new URLSearchParams({ client_id: String(env.GOOGLE_DRIVE_CLIENT_ID).trim(), client_secret: String(env.GOOGLE_DRIVE_CLIENT_SECRET).trim(),
+      refresh_token: String(env.GOOGLE_DRIVE_REFRESH_TOKEN).trim(), grant_type: "refresh_token" }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw Object.assign(new Error("drive token refresh failed HTTP " + r.status), { status: 502 });
+  if (!r.ok || !j.access_token) throw Object.assign(new Error("drive token refresh failed HTTP " + r.status + " " + (j.error || "")), { status: 502 });
   driveTokenCache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
   return j.access_token;
 }
