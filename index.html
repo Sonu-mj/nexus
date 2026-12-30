@@ -59,7 +59,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button class="ghost" onclick="sessionsUI()">My Sessions</button><button class="ghost" onclick="revokeAllUI()">Revoke Other Sessions</button>
 <p><small id="authstate">Not logged in. Private APIs fail closed.</small></p>
 <button onclick="saveSettings()">Save API URL</button><p><small>Never paste provider API keys here. Keys go in Cloudflare secrets only.</small></p></section>
-</main><script>
+</main><footer style="padding:0 20px 24px"><small>Personal use only. <a href="privacy.html" style="color:#9db8ff">Privacy Policy</a> - <a href="terms.html" style="color:#9db8ff">Terms of Use</a></small></footer><script>
 const $=id=>document.getElementById(id);
 let local={tasks:JSON.parse(localStorage.getItem('nexus_tasks')||'[]'),memory:JSON.parse(localStorage.getItem('nexus_memory')||'[]')};
 const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){return localStorage.getItem('nexus_api')||DEFAULT_API}
