@@ -92,3 +92,4 @@ Endpoint https://nexus-api.crazzyjadu.workers.dev, prompt "Reply NEXUS OK", expl
 
 - 2026-12-30 nabh live: gpt-oss-20b NEXUS OK latencyMs 1264 total 3359 no fallback. Meldport adapter integrated pending MELDPORT_API_KEY secret/live test.
 - 2026-12-30 meldport live: discovery 3 :free models, gpt-5.6-luna:free NEXUS OK 6494ms; mistral-medium-3.5:free timeout 30s, fallback Groq ok.
+- 2026-12-30 blaze live: free/qwen3.8-27b NEXUS OK latencyMs 1862 total 4632 no fallback, base api.blazeapi.org/paid/v1 free/* only.

@@ -3,9 +3,9 @@
   "source": "https://github.com/tashfeenahmed/freellmapi",
   "total": 87,
   "counts": {
-    "eligible": 30,
-    "connected": 8,
-    "tested": 3,
+    "eligible": 29,
+    "connected": 9,
+    "tested": 4,
     "rejected": 39,
     "unverified": 10
   },
@@ -966,23 +966,23 @@
     {
       "n": 46,
       "id": "blaze",
-      "status": "eligible",
+      "status": "connected",
       "discovered": true,
       "eligible": true,
-      "connected": false,
-      "tested": false,
+      "connected": true,
+      "tested": true,
       "freeAvailability": "free tier verified",
       "india": "no exclusion found, untested",
       "quota": "1M tok/day free models, 10/min",
       "quotaShared": "unknown",
       "freeModels": "33 free/* in live public catalog 2026-12-30",
-      "reason": "Adapter integrated api.blazeapi.org/paid/v1 (official base even on Free) free/* chat only 1M tok/day 10 RPM; secret/live test pending",
+      "reason": "Live 2026-12-30 free/qwen3.8-27b NEXUS OK 1862ms no fallback; api.blazeapi.org/paid/v1 free/* only",
       "official": "https://blazeapi.org/faq",
       "envKey": "BLAZE_API_KEY",
       "checked": "2026-12-30",
       "account": "Google verification no card",
       "verification": "verified-official",
-      "integration": "integrated-pending-secret"
+      "integration": "integrated-tested-live"
     },
     {
       "n": 47,
