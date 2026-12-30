@@ -4,7 +4,7 @@ import { classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, ver
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
-// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, BLAZE_API_KEY, DREAMPROMPTING_API_KEY. Keys are never returned to clients or logged.
+// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, BLAZE_API_KEY, DREAMPROMPTING_API_KEY, JAMAI_API_KEY (+ JAMAI_PROJECT_ID var). Keys are never returned to clients or logged.
 // Zero-cost guard: ONLY the verified-free models in CATALOG are callable. No paid fallback, ever.
 // Catalog checked 2026-12-30 against provider free-tier docs (see FREE_TIER_LIMITS.md).
 // Optional D1: bind env.DB (see schema.sql provider_usage) for durable usage; in-memory otherwise.
@@ -24,6 +24,7 @@ const PROVIDERS = {
   nabh: { env: "NABH_API_KEY", kind: "openai", endpoint: "https://api.nabh.cloud/v1/chat/completions", quotaReset: "monthly", quota: "Free plan 50 credits on signup + 50/month, 5 RPM, 500/day, no card; GPT-OSS 20B only" },
   meldport: { env: "MELDPORT_API_KEY", kind: "openai", endpoint: "https://api.meldport.com/v1/chat/completions", quotaReset: "00:00 UTC on 1st of month", quota: "Eligible accounts 3,000,000 free tokens/month shared across :free models; wallet fallback MUST stay off on account and key" },
   blaze: { env: "BLAZE_API_KEY", kind: "openai", endpoint: "https://api.blazeapi.org/paid/v1/chat/completions", quotaReset: "daily", quota: "Free account 1,000,000 tokens/day on free/* models, 10 RPM, Google verification, no card; base URL is /paid/v1 even on Free per official docs" },
+  jamai: { env: "JAMAI_API_KEY", kind: "openai", endpoint: "https://api.jamaibase.com/api/v1/chat/completions", quotaReset: "monthly", quota: "Free plan ELLM-hosted chat tokens/month shared per organization (3M reported), no card; PAT + X-PROJECT-ID required" },
   dreamprompting: { env: "DREAMPROMPTING_API_KEY", kind: "openai", endpoint: "https://dreamprompting.com/api/v1/chat/completions", quotaReset: "rolling 24h", quota: "Free account 5,000 requests + 500,000 tokens/24h, 100 req/min/IP, Google sign-in, no card" },
 };
 // How each provider proves a model is free (zero-cost guard evidence):
@@ -41,6 +42,7 @@ export const FREE_EVIDENCE = {
   nabh: "nabh.cloud/free-llm-api-india: Free Rs 0/mo, 50 credits signup + 50/month, no card, GPT-OSS 20B only on free plan; every other model blocked",
   meldport: "meldport.com/free-models: eligible accounts 3M free tokens/month shared across :free aliases, resets 00:00 UTC 1st; wallet fallback can bill if enabled on account+key, so NEXUS allows :free ids only and requires fallback off",
   blaze: "blazeapi.org/docs+faq: base https://api.blazeapi.org/paid/v1 even on Free, 1M tokens/day free models 10 RPM no card Google verification; NEXUS allows free/* chat ids only, all paid ids blocked",
+  jamai: "jamaibase.com/pricing: free plan ELLM-hosted model tokens/month, third-party models bill credits; NEXUS allows ellm/* chat ids only, PAT Bearer + X-PROJECT-ID (JAMAI_PROJECT_ID var)",
   dreamprompting: "dreamprompting.com/api-docs: base https://dreamprompting.com/api/v1, free key Google sign-in no card, 5000 req + 500K tokens/24h; NEXUS pins only documented free upstream ids, auto routing excluded (trial-credit routes in chain)",
 };
 export const DISABLED_UNVERIFIED = [
@@ -111,6 +113,7 @@ export const CATALOG = [
   { provider: "blaze", model: "free/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   // DreamPrompting pinned free upstream ids from official api-docs; auto excluded.
   { provider: "dreamprompting", model: "groq/openai/gpt-oss-120b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 4 } },
+  { provider: "jamai", model: "ellm/Qwen/Qwen3.6-35B-A3B", free: true, family: "Qwen", openWeight: true, context: 262144, scores: { reasoning: 4, coding: 4, vision: 4, tool: 4, speed: 3 } },
   { provider: "dreamprompting", model: "google/gemini-3.1-flash-lite", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
 ];
 
@@ -179,6 +182,7 @@ export function isVerifiedFree(provider, model, meta = {}) {
       if (meta.pricing) return Number(meta.pricing.prompt ?? 0) === 0 && Number(meta.pricing.completion ?? 0) === 0;
       return true;
     }
+    case "jamai": return id.startsWith("ellm/") && !/embed|rerank|bge|whisper/i.test(id); // ELLM-hosted free-plan chat only; third-party paid blocked
     case "dreamprompting": return ["groq/openai/gpt-oss-120b","groq/openai/gpt-oss-20b","google/gemini-3.1-flash-lite"].includes(id); // pinned documented free ids only; auto excluded
     default: return false;
   }
@@ -240,6 +244,10 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://dreamprompting.com/api/v1/models", { Authorization: "Bearer " + cleanKey(env.DREAMPROMPTING_API_KEY) });
     (d.data || d.models || []).forEach((m) => add("dreamprompting", typeof m === "string" ? m : m.id, { context_length: m.context_length || m.context }));
   })().catch((e) => errors.dreamprompting = e.message));
+  if (env.JAMAI_API_KEY && env.JAMAI_PROJECT_ID) jobs.push((async () => {
+    const d = await fetchJson("https://api.jamaibase.com/api/v1/models", { Authorization: "Bearer " + cleanKey(env.JAMAI_API_KEY), "X-PROJECT-ID": env.JAMAI_PROJECT_ID });
+    (d.data || d.models || d || []).forEach((m) => add("jamai", typeof m === "string" ? m : (m.id || m.name), { context_length: m.context_length || m.context }));
+  })().catch((e) => errors.jamai = e.message));
   // Z.AI + Cloudflare: no public model-list for our scope; seed allowlist stands, marked as such.
   sources.zai = "seed-only ($0 Flash allowlist)"; sources.cloudflare = env.AI ? "seed (@cf catalog, env.AI bound)" : "seed (@cf catalog, env.AI NOT bound)";
   await Promise.all(jobs);
@@ -391,7 +399,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     } else {
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}) },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
         body: JSON.stringify({ model: entry.model, messages, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
@@ -486,6 +494,7 @@ export const FREELLMAPI_REGISTRY = [
   ["nabh","integrated-tested-live","NABH_API_KEY secret, OpenAI-compatible https://api.nabh.cloud/v1, free plan GPT-OSS 20B only; live test 2026-12-30 NEXUS OK 1264ms"],
   ["meldport","integrated-tested-live","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
   ["blaze","integrated-tested-live","BLAZE_API_KEY secret, OpenAI-compatible https://api.blazeapi.org/paid/v1 (official base even on Free), free/* chat models only, 1M tokens/day 10 RPM no card"],
+  ["jamai","integrated-pending-secret","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
   ["dreamprompting","integrated-pending-secret","DREAMPROMPTING_API_KEY secret, OpenAI-compatible https://dreamprompting.com/api/v1, pinned free ids only, 5000 req + 500K tokens/24h no card"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],
@@ -494,7 +503,7 @@ export const FREELLMAPI_REGISTRY = [
   ["tavily/exa/brave/firecrawl/serpapi/linkup/parallel/keenable","rejected","search APIs, trial credits not recurring LLM free tier"],
   ["pinecone/roboflow/cloudinary-nyckel/moondream","rejected","not general LLM chat / paid"],
   ["gradium/rime/speechify/speechflow/freetts/voice-gateways","rejected","voice/TTS, not LLM chat"],
-  ["aclide/airforce/apinex/beatapi/blockrun/clod/daily-gateways/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/jamai/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
+  ["aclide/airforce/apinex/beatapi/blockrun/clod/daily-gateways/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
 ].map(([provider, status, reason]) => ({ provider, status, reason }));
 
 
