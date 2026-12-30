@@ -1353,7 +1353,7 @@ export default {
       return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
-      await ensureSchema(env); await loadBenchmarks(env);
+      if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
       const promptQ = url.searchParams.get("prompt") || "";
       const cx = classifyComplexity(promptQ, url.searchParams.get("complexity") || undefined);
       let taskType = url.searchParams.get("task") || (promptQ ? classifyTask(promptQ, "auto") : "general");
