@@ -18,4 +18,4 @@ Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-s
 - FreeLLMAPI MIT adaptation: compression, context handoff, health/circuit breaker, tool passthrough, Pollinations + AI Horde opt-in + NVIDIA opt-in prototyping, 87-provider registry integrated vs rejected. Deploy still pending Cloudflare GitHub integration.
 
 ## Dynamic registry 30 Dec 2026
-44 seed free models, 6 providers incl Cloudflare Workers AI env.AI ([ai] binding in wrangler.toml - deploy must include it), GET /models?refresh=1 discovery cached 1h, dashboard shows all providers/models/registry/disabled. Next: deploy, live /models?refresh=1, per-provider /chat tests.
+42 seed free models, 6 providers incl Cloudflare Workers AI env.AI ([ai] binding in wrangler.toml - deploy must include it), GET /models?refresh=1 discovery cached 1h, dashboard shows all providers/models/registry/disabled. Next: deploy, live /models?refresh=1, per-provider /chat tests.

@@ -90,7 +90,9 @@ test('expanded registry: many free models, open-weight families, cloudflare incl
 test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('openrouter','openai/gpt-5'), false);
   assert.equal(isVerifiedFree('openrouter','x/y:free'), true);
-  assert.equal(isVerifiedFree('openrouter','x/y',{pricing:{prompt:'0',completion:'0'}}), true);
+  assert.equal(isVerifiedFree('openrouter','x/y:free',{pricing:{prompt:'0',completion:'0'}}), true);
+  assert.equal(isVerifiedFree('openrouter','x/y',{pricing:{prompt:'0',completion:'0'}}), false);
+  assert.equal(isVerifiedFree('openrouter','x/y:free',{pricing:{prompt:'-1',completion:'-1'}}), false);
   assert.equal(isVerifiedFree('gemini','gemini-2.5-pro'), false);
   assert.equal(isVerifiedFree('gemini','gemini-2.5-flash'), true);
   assert.equal(isVerifiedFree('zai','glm-4.6'), false);

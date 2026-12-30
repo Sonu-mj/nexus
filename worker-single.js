@@ -55,23 +55,13 @@ export const CATALOG = [
   { provider: "zai", model: "glm-4.5-flash", free: true, context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 4 } },
   { provider: "zai", model: "glm-4.6v-flash", free: true, context: 128000, scores: { reasoning: 3, coding: 2, vision: 5, tool: 2, speed: 3 } },
   // --- expanded verified-free seed (discovery refresh adds more at runtime) ---
-  { provider: "openrouter", model: "deepseek/deepseek-r1:free", free: true, family: "DeepSeek", openWeight: true, context: 164000, scores: { reasoning: 5, coding: 4, vision: 0, tool: 2, speed: 2 } },
-  { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct:free", free: true, family: "Llama", openWeight: true, context: 131072, scores: { reasoning: 4, coding: 3, vision: 0, tool: 3, speed: 2 } },
-  { provider: "openrouter", model: "qwen/qwen3-coder:free", free: true, family: "Qwen", openWeight: true, context: 262144, scores: { reasoning: 3, coding: 5, vision: 0, tool: 4, speed: 2 } },
-  { provider: "openrouter", model: "google/gemma-3-27b-it:free", free: true, family: "Gemma", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 2, vision: 4, tool: 2, speed: 2 } },
   { provider: "cohere", model: "command-r-plus-08-2024", free: true, family: "Command", context: 128000, scores: { reasoning: 4, coding: 3, vision: 0, tool: 5, speed: 2 } },
   { provider: "cohere", model: "command-r-08-2024", free: true, family: "Command", context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 5, speed: 3 } },
-  { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", free: true, family: "Llama", openWeight: true, context: 128000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
+  { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", free: true, family: "Llama", openWeight: true, context: 24000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
   { provider: "cloudflare", model: "@cf/meta/llama-4-scout-17b-16e-instruct", free: true, family: "Llama", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 4 } },
-  { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct-fp8-fast", free: true, family: "Llama", openWeight: true, context: 128000, scores: { reasoning: 2, coding: 2, vision: 0, tool: 3, speed: 5 } },
-  { provider: "cloudflare", model: "@cf/meta/llama-3.2-3b-instruct", free: true, family: "Llama", openWeight: true, context: 128000, scores: { reasoning: 2, coding: 2, vision: 0, tool: 2, speed: 5 } },
   { provider: "cloudflare", model: "@cf/meta/llama-3.2-11b-vision-instruct", free: true, family: "Llama", openWeight: true, context: 128000, scores: { reasoning: 2, coding: 1, vision: 4, tool: 2, speed: 3 } },
   { provider: "cloudflare", model: "@cf/qwen/qwen2.5-coder-32b-instruct", free: true, family: "Qwen", openWeight: true, context: 128000, scores: { reasoning: 3, coding: 5, vision: 0, tool: 3, speed: 3 } },
-  { provider: "cloudflare", model: "@cf/qwen/qwq-32b", free: true, family: "Qwen", openWeight: true, context: 128000, scores: { reasoning: 5, coding: 3, vision: 0, tool: 2, speed: 2 } },
-  { provider: "cloudflare", model: "@cf/qwen/qwen3-30b-a3b-fp8", free: true, family: "Qwen", openWeight: true, context: 128000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
-  { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", free: true, family: "DeepSeek", openWeight: true, context: 128000, scores: { reasoning: 5, coding: 3, vision: 0, tool: 2, speed: 2 } },
   { provider: "cloudflare", model: "@cf/mistralai/mistral-small-3.1-24b-instruct", free: true, family: "Mistral", openWeight: true, context: 128000, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 3 } },
-  { provider: "cloudflare", model: "@cf/google/gemma-3-12b-it", free: true, family: "Gemma", openWeight: true, context: 128000, scores: { reasoning: 3, coding: 2, vision: 4, tool: 2, speed: 3 } },
   { provider: "cloudflare", model: "@cf/openai/gpt-oss-120b", free: true, family: "gpt-oss", openWeight: true, context: 128000, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 3 } },
   { provider: "cloudflare", model: "@cf/openai/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   { provider: "pollinations", model: "openai-fast", free: true, family: "Pollinations", context: 16000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 2, speed: 2 } },
@@ -86,6 +76,14 @@ export const CATALOG = [
   { provider: "cohere", model: "command-a-reasoning-08-2025", free: true, family: "Command", context: 256000, scores: { reasoning: 5, coding: 3, vision: 0, tool: 4, speed: 2 } },
   { provider: "cohere", model: "command-a-vision-07-2025", free: true, family: "Command", context: 128000, scores: { reasoning: 3, coding: 2, vision: 5, tool: 3, speed: 3 } },
   { provider: "cohere", model: "north-mini-code-1.0", free: true, family: "North", openWeight: true, context: 256000, scores: { reasoning: 3, coding: 5, vision: 0, tool: 4, speed: 4 } },
+  { provider: "cloudflare", model: "@cf/google/gemma-4-26b-a4b-it", free: true, family: "Gemma", openWeight: true, context: 256000, scores: { reasoning: 4, coding: 3, vision: 4, tool: 4, speed: 4 } },
+  { provider: "cloudflare", model: "@cf/zai-org/glm-4.7-flash", free: true, family: "GLM", context: 131072, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 5 } },
+  { provider: "cloudflare", model: "@cf/ibm-granite/granite-4.0-h-micro", free: true, family: "Granite", openWeight: true, context: 128000, scores: { reasoning: 2, coding: 2, vision: 0, tool: 4, speed: 5 } },
+  { provider: "cloudflare", model: "@cf/qwen/qwen3.8-27b", free: true, family: "Qwen", openWeight: true, context: 262144, scores: { reasoning: 5, coding: 4, vision: 4, tool: 4, speed: 3 } },
+  { provider: "openrouter", model: "z-ai/glm-5.3:free", free: true, family: "GLM", context: 1000000, scores: { reasoning: 5, coding: 4, vision: 0, tool: 4, speed: 2 } },
+  { provider: "openrouter", model: "google/gemma-4-26b-a4b-it:free", free: true, family: "Gemma", openWeight: true, context: 262144, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 2 } },
+  { provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free", free: true, family: "Nemotron", openWeight: true, context: 1000000, scores: { reasoning: 4, coding: 3, vision: 0, tool: 4, speed: 3 } },
+  { provider: "openrouter", model: "prime-intellect/intellect-4:free", free: true, family: "Intellect", context: 1000000, scores: { reasoning: 4, coding: 3, vision: 0, tool: 4, speed: 2 } },
 ];
 
 const MAX_PROMPT_CHARS = 24000;
@@ -125,9 +123,13 @@ export function isVerifiedFree(provider, model, meta = {}) {
   const id = String(model || "");
   if (!id) return false;
   switch (provider) {
-    case "openrouter": return id === "openrouter/free" || id.endsWith(":free")
-      || (Number(meta.pricing?.prompt) === 0 && Number(meta.pricing?.completion) === 0);
-    case "cloudflare": return /^@(cf|hf)\//.test(id) && !/guard|embedding|whisper|stable-diffusion|flux|rerank|bge|m2m|resnet|detr/.test(id);
+    case "openrouter": {
+      if (!(id === "openrouter/free" || id.endsWith(":free"))) return false;
+      if (!meta.pricing) return true; // seed-verified id
+      return Number(meta.pricing.prompt) === 0 && Number(meta.pricing.completion) === 0
+        && (meta.pricing.request === undefined || Number(meta.pricing.request) === 0);
+    }
+    case "cloudflare": return /^@(cf|hf)\//.test(id) && !/guard|embedding|whisper|stable-diffusion|flux|rerank|bge|m2m|resnet|detr|deepseek-v4|glm-5|apertus|eurollm|clef|clairic/.test(id);
     case "gemini": return /^(gemini-(2\.5-flash(-lite)?|3\.1-flash-lite|3\.5-flash-lite|3\.6-flash|3\.8-flash|3-flash-preview|4-hydrogen)|gemma-4)/.test(id);
     case "groq": return /^(openai\/gpt-oss-(120b|20b)|qwen\/qwen3\.8-27b)$/.test(id); // official free-plan table only; llama/kimi now enterprise
     case "cohere": return /^(command|north-mini-code)/.test(id); // trial key scope
@@ -271,7 +273,7 @@ async function callModel(entry, key, messages, env) {
         env.AI.run(entry.model, { messages }),
         new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504 })), TIMEOUT_MS)),
       ]);
-      const text = typeof out === "string" ? out : (out?.response || out?.result?.response || "");
+      const text = typeof out === "string" ? out : (out?.choices?.[0]?.message?.content || out?.response || out?.result?.response || "");
       if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
       return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel: entry.model, neuronsEst: Math.ceil(text.length / 40) };
     }
