@@ -1193,6 +1193,8 @@ export default {
           u.success++; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
           attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
           await recordD1(env, u);
+          await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+          await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
           if (body?.conversationId) { await ensureSchema(env);
             for (const m of [...messages, {role:"assistant",content:out.text}]) {
               const row={id:uid("msg"),conversationId:body.conversationId,role:m.role,content:m.content,provider:entry.provider,model:entry.model,at:nowIso()};
@@ -1213,6 +1215,7 @@ export default {
           // fall through to next ranked free model with same messages/context
         }
       }
+      await recordExperience(env,{kind:"failure",task:messages[messages.length-1]?.content||"",error:"all free providers unavailable",detail:attempts.map(a=>a.provider+":"+a.status).join(", "),taskType,verified:true});
       return json(request, { ok: false, taskType, error: "all free providers unavailable - checkpoint and retry after quota reset",
         attempts, usage: providerStatus(env) }, 503);
     }

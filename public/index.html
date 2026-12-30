@@ -27,6 +27,11 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="devCreate()">Create Project</button><button class="ghost" onclick="devGenerate()">Generate Code</button>
 <pre id="devout">Workspace, coding router, CI, preview, rollback, approval-gated deploy. Demo: sonu-mj.github.io/nexus/demo-app/</pre>
 <small>Build/test only in GitHub Actions isolated CI, never permanent compute. Deploy + GitHub commit need approval. Rs 0.</small></section>
+<section class="card"><h2>Continuous Improvement</h2><div id="improve">-</div>
+<input id="exptext" placeholder="Verified feedback / lesson from a real task">
+<button onclick="improveAction('experience')">Save Experience</button><button class="ghost" onclick="improveAction('learn')">Learn Workflows</button><button class="ghost" onclick="improveAction('report')">Daily Report</button><button class="ghost" onclick="improveAction('regression')">Regression Test</button><button class="ghost" onclick="improveAction('discover')">Discover Providers</button><button class="ghost" onclick="improveAction('inspect')">Inspect Own Source</button>
+<pre id="improveout">Experience memory, measured benchmarks, recurring failures, branch proposals. Deploy needs your approval + regression pass. Cron daily 09:00 IST, no quota spent.</pre>
+<small>Never blind production edits. Candidates stay disabled until official free verification. Rs 0.</small></section>
 <section class="card"><h2>Approvals</h2><div id="approvals">-</div><small>Send/post/submit actions always need your approval.</small></section>
 <section class="card"><h2>Scheduled Tasks</h2><p><small>Cloudflare Cron Trigger config is in wrangler.toml (daily 09:00 IST example). Enable after Worker deploy. No fake schedules shown.</small></p></section>
 <section class="card"><h2>Files / Artifacts</h2><p><small>Generated files appear in task results. Cloud storage: Cloudflare D1/R2 free or Supabase free after account setup.</small></p></section>
@@ -100,5 +105,20 @@ async function devGenerate(){if(!devProject)await devCreate();
  try{const r=await api('/api/dev/projects/'+devProject+'/generate',{method:'POST',body:JSON.stringify({prompt:$('devprompt').value||'write hello function',path:'src/generated.js'})});
  $('devout').textContent=(r.provider+'/'+r.model+' '+r.latencyMs+'ms\n\n')+r.code+'\n\nReview: '+JSON.stringify(r.saved&&r.saved.review);
  }catch(e){$('devout').textContent='Generate failed (checkpoint, no paid fallback): '+e.message}}
-$('regfilter').onchange=loadRegistry;loadDev();$('api').value=apiBase();loadAll();loadRegistry();
+
+async function loadImprove(){try{const d=await api('/api/improve/status');
+ $('improve').innerHTML='<small>experience '+d.experience.total+' (ok '+d.experience.success+' / fail '+d.experience.failure+') | persistence '+d.persistence+' | cron '+d.cron+'</small>'
+ +'<br><small><b>Benchmarks (measured):</b> '+(d.benchmarks.map(b=>b.provider+'/'+b.model.split('/').pop()+' '+b.taskType+' score '+(b.measuredScore??'-')+' weight '+b.routingWeight+' n='+b.verified).join(' | ')||'no verified samples yet')+'</small>'
+ +'<br><small><b>Recurring failures:</b> '+(d.recurringFailures.map(r=>r.count+'x '+r.signature).join(' | ')||'none')+'</small>'
+ +d.proposals.slice(0,5).map(p=>`<div class="row"><span>${p.title}<br><small>${p.branch}</small></span><span>${p.status}</span></div>`).join('');
+ }catch(e){$('improve').textContent='Improvement engine unreachable: '+e.message}}
+async function improveAction(act){$('improveout').textContent='Running '+act+'...';
+ try{let r;
+  if(act==='experience')r=await api('/api/improve/experience',{method:'POST',body:JSON.stringify({kind:'feedback',detail:$('exptext').value,verified:true})});
+  else if(act==='report')r=await api('/api/improve/report');
+  else r=await api('/api/improve/'+act,{method:'POST',body:'{}'});
+  $('improveout').textContent=JSON.stringify(r,null,2).slice(0,4000);
+ }catch(e){$('improveout').textContent=act+' failed: '+e.message}
+ loadImprove();loadAll();}
+$('regfilter').onchange=loadRegistry;loadImprove();loadDev();$('api').value=apiBase();loadAll();loadRegistry();
 </script></body></html>

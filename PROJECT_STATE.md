@@ -37,3 +37,10 @@ Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-s
 - Demo full-stack app: demo-app/index.html on GitHub Pages + Worker /api/demo/items (D1 demo_items or memory) - https://sonu-mj.github.io/nexus/demo-app/
 - Dashboard Software Engineering panel: status, coding models, create project, generate code.
 - Tests: dev-module 4 new. Hosting Pages + Workers free, Rs 0.
+
+## Continuous Improvement Engine (2026-12-30)
+Experience memory, verified model benchmarking with capped routing weights,
+workflow learning + recurring-failure proposals, read-only self-inspection
+branch proposals, deterministic regression gate, daily cron discovery/report
+(09:00 IST, no model quota), approval+regression safe deployment and rollback
+requests. Dashboard panel added. See CONTINUOUS_IMPROVEMENT.md. Tests 48/48.

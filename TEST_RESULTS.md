@@ -37,3 +37,10 @@ Result: 10/10 node tests pass.
 ## Dev module 30 Dec 2026
 - dev-module.test.js 4/4: status/path guard/security review/plan/CI yaml; workspace files versions rollback; generate via mocked Groq coding fallback + deploy/GitHub approval gates; demo CRUD.
 - Full suite run before push (see CI). Live verification after push: /api/dev/status, /api/demo/health, demo-app Pages 200, GitHub Actions run.
+
+## Continuous Improvement Engine
+- tests/improvement.test.js: 7/7 (benchmark evidence weighting, measured
+  routing change, recurring failures, workflow learning, source inspection,
+  regression + deployment gate incl. security-ack, daily report, full API
+  flow experience->learn->regression->approval->deploy gate, rollback gate).
+- Full suite: 48/48 pass. No live model quota spent by improvement tests.

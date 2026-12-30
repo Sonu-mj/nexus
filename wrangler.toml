@@ -18,3 +18,8 @@ binding = "AI"
 # database_name = "nexus"
 # database_id = "<from wrangler d1 create nexus>"
 # Secrets to set: NEXUS_ADMIN_TOKEN, BROWSER_ENGINE_URL, BROWSER_API_TOKEN (never commit values)
+
+# Continuous Improvement Engine: daily provider discovery + report.
+# Deterministic, no model inference calls, zero quota / Rs 0 (free Cron Triggers).
+[triggers]
+crons = ["30 3 * * *"]

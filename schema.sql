@@ -27,3 +27,13 @@ CREATE TABLE IF NOT EXISTS dev_files(id TEXT PRIMARY KEY,project_id TEXT,path TE
 CREATE TABLE IF NOT EXISTS dev_versions(id TEXT PRIMARY KEY,project_id TEXT,path TEXT,content TEXT,version INTEGER,note TEXT,created_at TEXT);
 CREATE TABLE IF NOT EXISTS dev_runs(id TEXT PRIMARY KEY,project_id TEXT,kind TEXT,status TEXT,detail TEXT,created_at TEXT);
 CREATE TABLE IF NOT EXISTS demo_items(id TEXT PRIMARY KEY,title TEXT,done INTEGER,created_at TEXT);
+
+-- Continuous Improvement Engine
+CREATE TABLE IF NOT EXISTS experience(id TEXT PRIMARY KEY,kind TEXT,task TEXT,detail TEXT,error TEXT,strategy TEXT,provider TEXT,model TEXT,task_type TEXT,latency_ms INTEGER,tokens_est INTEGER,verified INTEGER,created_at TEXT);
+CREATE TABLE IF NOT EXISTS model_benchmarks(id TEXT PRIMARY KEY,provider TEXT,model TEXT,task_type TEXT,dimension TEXT,score REAL,ok INTEGER,latency_ms INTEGER,tokens_est INTEGER,verified INTEGER,created_at TEXT);
+CREATE TABLE IF NOT EXISTS improvement_proposals(id TEXT PRIMARY KEY,title TEXT,detail TEXT,branch TEXT,security_sensitive INTEGER,status TEXT,regression TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS improvement_reports(id TEXT PRIMARY KEY,report_date TEXT,body TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS provider_discoveries(id TEXT PRIMARY KEY,provider TEXT,model TEXT,status TEXT,evidence TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS deployment_versions(id TEXT PRIMARY KEY,version TEXT,note TEXT,status TEXT,created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_experience_kind ON experience(kind,created_at);
+CREATE INDEX IF NOT EXISTS idx_bench_model ON model_benchmarks(provider,model,task_type);
