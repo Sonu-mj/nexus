@@ -197,7 +197,11 @@ export function skillFromTask(task = {}) {
     steps: (task.steps || []).map((s) => ({ phase: s.phase || "execute", detail: String(s.detail || "").slice(0, 200), tool: s.tool || null })).slice(0, 20),
     verification: "result read back + deterministic verification score >= 0.8 before reuse completes",
     approvalRequired: /\b(send|post|submit|delete|pay|apply|publish)\b/i.test(task.goal),
-    sourceTaskId: task.id || null, uses: 0, successes: 1, failures: 0, validated: true };
+    sourceTaskId: task.id || null, uses: 0, successes: 1, failures: 0, validated: true,
+    version: 1, dependencies: tools.map((t) => "tool:" + t),
+    permissions: tools.length ? tools.map((t) => "use:" + t) : [],
+    successRate: 1, limitations: "reuse only for similar goals; re-verify outcome; consequential steps need approval",
+    estimatedCost: { llmRequests: 0, rupees: 0 }, retired: false };
 }
 export function matchSkills(goal, skills = [], limit = 3) {
   return (skills || []).map((s) => {
@@ -278,7 +282,15 @@ export function validateDeviceJob(body = {}) {
       return { error: "refused: banking/payment pages are never automated" };
     url = url.href.slice(0, 500);
   }
+  let expectedOrigin = null;
+  if (body.expectedOrigin) { try { expectedOrigin = new URL(String(body.expectedOrigin)).origin; }
+    catch { return { error: "expectedOrigin must be a valid origin" }; } }
+  if (action === "navigate" && expectedOrigin && new URL(url).origin !== expectedOrigin)
+    return { error: "navigate origin does not match expectedOrigin binding" };
   return { job: { action, capability: JOB_ACTIONS[action], consequential,
+    binding: { expectedOrigin, tabId: body.tabId ?? null,
+      idempotencyKey: String(body.idempotencyKey || "").slice(0, 80) || null,
+      expiresAt: new Date(Date.now() + Math.min(86400, Math.max(60, Number(body.ttlSec || 3600))) * 1000).toISOString() },
     payload: { selector: selector || null, text: action === "type" ? payload.text : null, url },
     priority: Math.min(5, Math.max(1, Number(body.priority || 3))),
     taskId: body.taskId ? String(body.taskId).slice(0, 80) : null } };
@@ -300,4 +312,96 @@ export function jobResultTransition(job, result = {}, now = Date.now()) {
     lastError: String(result.error || "failed").slice(0, 300), recovery, leaseUntil: null,
     updatedAt: new Date(now).toISOString(),
     note: attempts >= 3 ? "kept at checkpoint after 3 attempts, never deleted, no side-effect replay" : "requeued for next poll" };
+}
+
+// ---- Deep milestone: composable skills, hierarchical memory, secure jobs,
+// dynamic replanning, quota headers, benchmark aggregation. Deterministic.
+export function skillHealth(skill = {}) {
+  const uses = skill.uses || 0, ok = skill.successes || 0, bad = skill.failures || 0;
+  const rate = ok + bad ? ok / (ok + bad) : 1;
+  return { successRate: r3(rate), retire: (ok + bad) >= 5 && rate < 0.5,
+    reason: (ok + bad) >= 5 && rate < 0.5 ? "failing skill retired, kept for audit" : "active" };
+}
+export function composeSkills(goal, skills = []) {
+  const matched = matchSkills(goal, (skills || []).filter((s) => !s.retired && !skillHealth(s).retire));
+  const deps = [...new Set(matched.flatMap((m) => m.skill.dependencies || []))];
+  const perms = [...new Set(matched.flatMap((m) => m.skill.permissions || []))];
+  return { skills: matched, dependencies: deps, permissions: perms,
+    approvalRequired: matched.some((m) => m.skill.approvalRequired),
+    estimatedCost: { llmRequests: 0, rupees: 0 },
+    note: "composed from verified skills only; permissions are requests, approval still gates consequential steps" };
+}
+// Hierarchical memory: observations -> summaries -> context within budget.
+// Explicit/newer wins conflicts; deterministic (embeddings only if they beat
+// this on unseen benchmarks, which is not yet evidenced).
+export function assembleContext(entries = [], query = "", opts = {}) {
+  const budget = Math.max(200, opts.budgetChars || 2000);
+  const ranked = rankMemory(entries, query, { limit: 30, now: opts.now });
+  const seen = new Map(); const conflicts = [];
+  for (const e of ranked) {
+    const key = String(e.key || e.id || "");
+    if (key && seen.has(key)) { conflicts.push({ key, kept: seen.get(key), dropped: e.id || null,
+      rule: "higher-ranked (explicit/recency/relevance) wins" }); continue; }
+    if (key) seen.set(key, e.id || key);
+  }
+  let used = 0; const items = [];
+  for (const e of ranked) {
+    if (conflicts.some((c) => c.dropped === e.id && e.id)) continue;
+    const text = String(e.text || e.learned || "").slice(0, 300);
+    if (used + text.length > budget) break;
+    items.push({ id: e.id || null, text, score: e.score }); used += text.length;
+  }
+  return { items, usedChars: used, budgetChars: budget, conflicts,
+    summary: items.slice(0, 3).map((i) => i.text).join(" | ").slice(0, 500),
+    method: "deterministic BM25-lite + explicit/recency conflict rule; no embeddings without measured gain" };
+}
+// Secure browser job result gate: bound device, claimed, lease live, not
+// terminal (replay), not expired. Client approved flag never trusted here.
+export function jobResultGate(job = {}, deviceId, now = Date.now()) {
+  if (!job || !job.id) return { ok: false, status: 404, error: "job not found" };
+  if (["done", "checkpoint"].includes(job.status))
+    return { ok: false, status: 409, error: "duplicate result refused: job already " + job.status + " (no repeat consequential action)" };
+  if (job.deviceId && job.deviceId !== deviceId)
+    return { ok: false, status: 403, error: "job bound to another device" };
+  if (job.status !== "claimed")
+    return { ok: false, status: 409, error: "job not claimed (status " + job.status + "); poll first" };
+  if (job.leaseUntil && Date.parse(job.leaseUntil) <= now)
+    return { ok: false, status: 409, error: "lease expired; job will be re-offered, result not accepted" };
+  if (job.binding?.expiresAt && Date.parse(job.binding.expiresAt) <= now)
+    return { ok: false, status: 410, error: "job expired; create a fresh approved job" };
+  return { ok: true };
+}
+export function replan(error, opts = {}) {
+  const r = recoveryPlan(error, opts);
+  const temporary = ["rate_limit", "timeout", "upstream", "device_offline"].includes(r.category);
+  return { ...r, temporary, permanent: !temporary,
+    alternative: temporary ? "switch provider/device or queue and resume"
+      : r.category === "auth" ? "escalate to user for consent/secret fix; queue meanwhile"
+      : "change strategy/input deterministically, then escalate if still blocked",
+    escalate: r.askUser || (opts.attempt || 1) >= 3 };
+}
+export function parseQuotaHeaders(headers = {}) {
+  const get = (k) => headers[k] ?? headers[k.toLowerCase()] ?? null;
+  const num = (v) => v == null || v === "" ? null : Number(String(v).replace(/[^0-9.]/g, "")) || null;
+  return { limitRequests: num(get("x-ratelimit-limit-requests") ?? get("x-ratelimit-limit")),
+    remainingRequests: num(get("x-ratelimit-remaining-requests") ?? get("x-ratelimit-remaining")),
+    limitTokens: num(get("x-ratelimit-limit-tokens")),
+    remainingTokens: num(get("x-ratelimit-remaining-tokens")),
+    retryAfterSec: num(get("retry-after")),
+    reset: get("x-ratelimit-reset-requests") ?? get("x-ratelimit-reset") ?? null,
+    source: "provider headers only; absent headers stay null, never invented" };
+}
+export function aggregateBenchmarks(rows = []) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const k = (r.provider || "?") + "/" + (r.model || "?") + ":" + (r.taskType || r.task_type || "general");
+    const a = by.get(k) || { key: k, n: 0, ok: 0, latencySum: 0, latencyN: 0, verified: 0 };
+    a.n++; if (r.ok) a.ok++;
+    if (r.latencyMs ?? r.latency_ms) { a.latencySum += Number(r.latencyMs ?? r.latency_ms); a.latencyN++; }
+    if (r.verified) a.verified++;
+    by.set(k, a);
+  }
+  return [...by.values()].map((a) => ({ key: a.key, n: a.n,
+    successRate: r3(a.ok / a.n), avgLatencyMs: a.latencyN ? Math.round(a.latencySum / a.latencyN) : null,
+    verified: a.verified })).sort((x, y) => y.successRate - x.successRate || y.n - x.n);
 }

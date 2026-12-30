@@ -419,3 +419,10 @@ benchmark pre-aggregation, semantic cache paraphrase, claim-level
 verification grounding, observation summarisation, quota-header accounting.
 BLOCKED-USER unchanged: extension load+pair, Drive OAuth consent,
 Oracle/Azure browser host, CI workflow scope.
+
+## 2026-12-31 Production validation
+DONE-VERIFIED: 10-task validation real vs simulated labelled (VALIDATION.md),
+compact payloads, secure job gate/idempotency/binding, versioned skills,
+context assembly, replan, quota headers, benchmark aggregation. Tests 126/126.
+OPEN: monolith gradual split, claim-level verification, semantic paraphrase,
+embeddings only if unseen-benchmark gain. BLOCKED-USER unchanged.

@@ -195,3 +195,15 @@ debug in isolated temp dir and learning changing new-session behaviour;
 new tests caught deviceByToken JSON.parse crash + jobs route shadowing,
 both fixed). OAuth still blocked/deferred, queue safe, no retries. Rs 0.
 User step: load extension unpacked + pair for real laptop execution.
+
+## Production validation 2026-12-31
+10-task validation (npm run validate, VALIDATION.md): 8 real tasks quality
+0.875->1.00, 2 simulated labelled not-real (provider fallback routing only,
+cross-device simulated device, replay bug found+fixed 409). LLM requests 0,
+Rs 0. Bottlenecks fixed: compact health/models payloads (-65% local bytes,
+dashboard uses compact), device job gate/idempotency/origin binding,
+Chromium validation path. Deep additions: versioned composable skills +
+retire failing, hierarchical context assembly budget/conflict, replan
+temporary/permanent, quota-header parsing, benchmark aggregation, unit/full
+test split. Tests 126/126. Pending real: laptop pairing, provider fallback
+call, Drive OAuth, browser host, CI scope.

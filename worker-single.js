@@ -6,7 +6,7 @@ import { adminAuth, cooldownFor, driveConfig, driveUpload, driveDownload, driveV
 import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/sessions.js";
 import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
-import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, jobResultTransition } from "./src/optimize.js";
+import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -435,7 +435,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     }
     if (res.status === 429) {
       const retryAfter = Number(res.headers.get("Retry-After")) || 60;
-      throw Object.assign(new Error("rate limited"), { status: 429, retryAfter, latencyMs });
+      throw Object.assign(new Error("rate limited"), { status: 429, retryAfter, latencyMs, quotaHeaders: parseQuotaHeaders(res.headers && typeof res.headers.entries === "function" ? Object.fromEntries(res.headers) : {}) });
     }
     if (!res.ok) { let detail = ""; try { const e = await res.json(); detail = String(e?.error?.message || e?.message || e?.detail || "").slice(0, 160); } catch {}
       throw Object.assign(new Error("provider HTTP " + res.status + (detail ? ": " + detail : "")), { status: res.status, latencyMs }); }
@@ -451,7 +451,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     else { text = data?.choices?.[0]?.message?.content || ""; if (!text && data?.choices?.[0]?.message?.tool_calls) text = JSON.stringify({ tool_calls: data.choices[0].message.tool_calls }); }
     if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs });
     const tokensEst = data?.usage?.total_tokens || ((data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0)) || Math.ceil((messages.map((m) => m.content).join(" ").length + text.length) / 4);
-    return { text, latencyMs, tokensEst, servedModel: data?.model || entry.model };
+    return { text, latencyMs, tokensEst, servedModel: data?.model || entry.model, quotaHeaders: parseQuotaHeaders(res.headers && typeof res.headers.entries === "function" ? Object.fromEntries(res.headers) : {}) };
   } catch (err) {
     if (err.name === "AbortError") throw Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504, latencyMs: Date.now() - started });
     if (!err.latencyMs) err.latencyMs = Date.now() - started;
@@ -1343,6 +1343,12 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
+    if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
+      return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, registryTotal: registry.models.length,
+        providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
+        persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
+        adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
+        backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
       return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
@@ -1358,8 +1364,10 @@ export default {
           policy:"simple->cheap-fast low quota-cost; complex->strongest quality; measured performance+feedback adjust within caps; cooldown/quota gates always win; Rs 0 only" },
         registry: { total: reg.models.length, discoveredAt: reg.discoveredAt ? new Date(reg.discoveredAt).toISOString() : null,
           sources: reg.sources, errors: reg.errors, cacheTtlMs: REGISTRY_TTL_MS, freeEvidence: FREE_EVIDENCE, disabledUnverified: DISABLED_UNVERIFIED },
-        catalog: reg.models.map(m => ({ ...m, capabilities: capabilityFor(m, PROVIDERS[m.provider]) })),
-        ranked: rankModels(taskType, env, Date.now(), { complexity: cx.complexity }).map(({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance }) =>
+        catalog: url.searchParams.get("compact") === "1" ? [] : reg.models.map(m => ({ ...m, capabilities: capabilityFor(m, PROVIDERS[m.provider]) })),
+        catalogOmitted: url.searchParams.get("compact") === "1" ? reg.models.length : 0,
+        ranked: rankModels(taskType, env, Date.now(), { complexity: cx.complexity })
+          .slice(0, Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || (url.searchParams.get("compact") === "1" ? 25 : 200))))).map(({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance }) =>
           ({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance,
              routing: routingReason(taskType, cx.complexity, capabilities) })) });
     }
@@ -1416,8 +1424,8 @@ export default {
           return json(request,{ok:true,job,leaseSec:120,note:"execute in active Chrome tab, report POST /api/devices/jobs/:id/result; password/banking refused"});
         }
         const job = (await listDeviceJobs(env)).find(j=>j.id===seg[3]);
-        if (!job) return json(request,{ok:false,error:"job not found"},404);
-        if (job.deviceId && job.deviceId !== dev.id) return json(request,{ok:false,error:"job claimed by another device"},403);
+        const gate = jobResultGate(job, dev.id);
+        if (!gate.ok) return json(request,{ok:false,error:gate.error},gate.status);
         const done = jobResultTransition(job, {ok:body.ok===true, detail:body.detail, error:body.error});
         done.deviceId = dev.id; await saveDeviceJob(env,done);
         await logEvent(env,"device_job_"+done.status,done.id+" "+done.action);
@@ -1482,7 +1490,7 @@ export default {
         const wfs = rows ? rows.map(r=>({name:r.name,goal:r.goal,steps:JSON.parse(r.steps||"[]")})) : memStore.workflows;
         const skills = wfs.flatMap(w=>(w.steps||[]).filter(x=>x&&x.kind==="skill"));
         const q = url.searchParams.get("q") || "";
-        return json(request,{ok:true,skills,matched:q?matchSkills(q,skills):[],
+        return json(request,{ok:true,skills,matched:q?matchSkills(q,skills):[],composed:q?composeSkills(q,skills):null,
           note:"skills are saved only from verified completed tasks; approvalRequired skills still need user approval before consequential steps"}); }
       if (seg[1] === "proactive" && request.method === "GET") {
         const [schedules,tasks,approvals,learnings,devices,deviceJobs] = await Promise.all([
@@ -1558,6 +1566,8 @@ export default {
             execution:"laptop Chrome extension = browser execution worker (queued jobs, poll+result); Android PWA = interface only (chat/approve/view), cannot execute browser actions"}); }
         if (request.method==="POST" && seg[2]==="jobs" && !seg[3]) {
           const v=validateDeviceJob(body); if(v.error) return json(request,{ok:false,error:v.error},400);
+          if (v.job.binding?.idempotencyKey) { const dup=(await listDeviceJobs(env)).find(j=>j.binding?.idempotencyKey===v.job.binding.idempotencyKey && !["done","checkpoint"].includes(j.status));
+            if (dup) return json(request,{ok:true,job:dup,duplicate:true,note:"idempotency key already queued; no duplicate job created"}); }
           const job={id:uid("job"),...v.job,status:"queued",attempts:0,deviceId:null,leaseUntil:null,createdAt:nowIso()};
           await saveDeviceJob(env,job); await logEvent(env,"device_job_queued",job.id+" "+job.action);
           const sel=selectDevice(await listDevices(env),{capability:job.capability});
