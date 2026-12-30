@@ -52,6 +52,14 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="organizeUI()">Organize File</button><button class="ghost" onclick="filesDemo()">Run Demo</button><button class="ghost" onclick="loadFiles()">Refresh Tree</button>
 <pre id="filesout">Project-first workspaces + shared/resources. Naming project__purpose_YYYY-MM-DD_vN. Unified virtual filesystem over authorized locations only; personal Drive files never exposed. Delete/transfer need approval.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
+<section class="card"><h2>Drive &amp; Backup</h2>
+<p><small>Login required. Drive uses minimum drive.file scope; uploads dedupe by SHA-256, nothing is ever deleted here. Backups are AES-GCM encrypted; restore-test is isolated and never touches production.</small></p>
+<button onclick="driveStatusUI()">Drive Status</button>
+<button onclick="driveTestUI()">Upload + Download + Verify Test</button>
+<button class="ghost" onclick="backupStatusUI()">Backup Status</button>
+<button onclick="backupRunUI()">Run Encrypted Backup Now</button>
+<button class="ghost" onclick="backupRestoreUI()">Restore-Test Latest Backup</button>
+<pre id="driveout">Not checked yet.</pre></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
 <label><small>Admin token (exchanged once for a revocable 30-day session; the admin token itself is never stored in this browser)</small></label><input id="token" type="password" autocomplete="current-password">
@@ -72,12 +80,27 @@ async function logoutUI(){try{await api('/api/auth/logout',{method:'POST',body:'
 async function sessionsUI(){try{const j=await api('/api/auth/sessions');authState(j.sessions.map(x=>x.id+' '+(x.label||'')+' '+(x.active?'active':'inactive')+(x.current?' (this browser)':'')+' expires '+new Date(x.expiresAt).toLocaleDateString()).join(' | ')||'No sessions.')}catch(e){authState('Sessions failed: '+e.message)}}
 async function revokeAllUI(){try{const j=await api('/api/auth/sessions/revoke-all',{method:'POST',body:JSON.stringify({keepCurrent:true})});authState('Revoked '+j.revoked+' other session(s).')}catch(e){authState('Revoke failed: '+e.message)}}
 localStorage.removeItem('nexus_token');authState();
+function driveOut(x){$('driveout').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}
+async function driveStatusUI(){try{driveOut(await api('/api/drive/status'))}catch(e){driveOut('Drive status failed (login first?): '+e.message)}}
+async function driveTestUI(){try{driveOut('Uploading test file to Drive...');
+ const text='NEXUS drive test '+new Date().toISOString();
+ const up=await api('/api/drive/upload',{method:'POST',body:JSON.stringify({name:'nexus-drive-test.txt',contentBase64:btoa(text),project:'nexus'})});
+ const fileId=up.file&&up.file.id;if(!fileId)throw new Error('upload returned no file id');
+ const ver=await api('/api/drive/verify',{method:'POST',body:JSON.stringify({fileId})});
+ const dl=await api('/api/drive/download?id='+encodeURIComponent(fileId));
+ driveOut({uploaded:up.file,deduped:!!up.deduped,verify:ver,downloadSha256:dl.sha256,downloadSizeBytes:dl.sizeBytes,contentMatches:atob(dl.contentBase64)===text,tokenRefresh:'proven: upload/download minted access token from refresh token'});
+ }catch(e){driveOut('Drive test failed: '+e.message)}}
+async function backupStatusUI(){try{driveOut(await api('/api/backup/status'))}catch(e){driveOut('Backup status failed (login first?): '+e.message)}}
+async function backupRunUI(){try{driveOut('Running encrypted D1 backup to Drive...');driveOut(await api('/api/backup/run',{method:'POST',body:'{}'}))}catch(e){driveOut('Backup failed: '+e.message)}}
+async function backupRestoreUI(){try{const s=await api('/api/backup/status');const rec=(s.records||[])[0];
+ if(!rec)throw new Error('no backup records yet, run a backup first');
+ const fileId=rec.drive_file_id||rec.driveFileId||rec.file_id;if(!fileId)throw new Error('latest backup record has no Drive file id: '+JSON.stringify(rec));
+ driveOut(await api('/api/backup/restore-test',{method:'POST',body:JSON.stringify({fileId})}));
+ }catch(e){driveOut('Restore-test failed: '+e.message)}}
 async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Agent running: plan, execute, observe, verify...';
  try{const body={goal,maxSteps:8};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
   const r=await api('/api/tasks',{method:'POST',body:JSON.stringify(body)});const t=r.task||r;
-  $('out').textContent=(t.result&&t.result.text?t.result.text+'
-
-':'')+JSON.stringify({id:t.id,status:t.status,steps:t.steps,result:t.result,persistence:r.persistence},null,2);
+  $('out').textContent=(t.result&&t.result.text?t.result.text+'\n\n':'')+JSON.stringify({id:t.id,status:t.status,steps:t.steps,result:t.result,persistence:r.persistence},null,2);
   $('lastmeta').innerHTML='<small>Task '+t.id+' | '+t.status+(t.result&&t.result.provider?' | '+t.result.provider.provider+'/'+t.result.provider.model+' '+t.result.provider.latencyMs+'ms':'')+'</small>';
  }catch(e){$('out').textContent='Backend unreachable, task NOT run (no fake demo): '+e.message}
  loadAll();}
