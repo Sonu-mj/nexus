@@ -5,6 +5,6 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test tests/nexus.test.js tests/worker-router.test.js"
+    "test": "node --test tests/nexus.test.js tests/worker-router.test.js tests/freellmapi-adapt.test.js"
   }
 }

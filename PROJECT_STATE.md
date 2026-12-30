@@ -14,3 +14,5 @@ Enabled adapters: Gemini, Groq, OpenRouter :free, Cloudflare AI, NVIDIA NIM (pro
 
 ## Router upgrade 30 Dec 2026 evening
 Intelligent multi-model router + live dashboard pushed. Blocker: deploy worker-single.js to nexus-api (currently Hello World) via Cloudflare Workers Builds GitHub integration, then live-test each of 5 providers (force model field) and record latency/errors.
+
+- FreeLLMAPI MIT adaptation: compression, context handoff, health/circuit breaker, tool passthrough, Pollinations + AI Horde opt-in + NVIDIA opt-in prototyping, 87-provider registry integrated vs rejected. Deploy still pending Cloudflare GitHub integration.

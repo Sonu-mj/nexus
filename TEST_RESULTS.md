@@ -22,3 +22,5 @@ Result: 10/10 node tests pass.
 - Dashboard defaults to https://nexus-api.crazzyjadu.workers.dev, live provider panel from /health+/models, chat shows actual response + provider/model/latency/attempts/errors, simulate-429 toggle.
 - Tests: 19/19 pass (13 existing + 6 worker-router: catalog/guard, classifier/ranking, /models+/health no keys, simulated-429 fallback to Z.AI with context preserved and zero real calls to simulated providers, real-429 cooldown fallback, paid model refused).
 - Live check 30 Dec: nexus-api Worker still serves Hello World template; real router code deploy pending Cloudflare Git integration/paste by parent. Provider live tests run after deploy via /chat per provider.
+
+- FreeLLMAPI adapt tests: compression, handoff, health circuit, registry/guard, simulated fallback opt-in gate. worker-router+adapt 14/14 pass 30 Dec 2026.
