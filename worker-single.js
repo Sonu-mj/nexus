@@ -22,6 +22,12 @@ import { GOOGLE_SERVICES, GMAIL_BLOCKED_VERBS, googleWorkspaceStatus, verifyGoog
 import { validatePlaybook, planPlaybookRun, sanitizeSomMap } from "./src/playbooks.js";
 import { vapidConfig, validatePushSubscription, sanitizePushPayload, PUSH_EVENTS, sendPush, MAX_PUSH_SUBSCRIPTIONS } from "./src/push.js";
 import { newPairCode, pairCodeHash, isPairCodeShape, timingSafeEqualHex, pairRedeemDecision, sanitizeDeviceLabel, PAIR_CODE_TTL_MS, PAIR_MAX_ATTEMPTS } from "./src/pairing.js";
+import { encodeChatBundle, decodeChatBundle, encodeChatManifest,
+  manifestEntries, evictionEligible, syncStateOf, paginateMessages,
+  decodeCursor as decodeCursorLocal, encodeCursor as encodeCursorLocal,
+  createHotCache, chatTtlHours, backupKeyOk,
+  uploadBundleVerified } from "./src/chat-storage.js";
+import { driveFindByAppProperty } from "./src/limitations.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
 // working (mocked evidence) while Wrangler/Workers resolve the real module.
@@ -547,7 +553,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -624,6 +630,18 @@ async function ensureSchema(env) {
     // excluded from Drive backup) + hash-only single-use pairing codes.
     "CREATE TABLE IF NOT EXISTS push_subscriptions(id TEXT PRIMARY KEY,endpoint TEXT UNIQUE,p256dh TEXT,auth TEXT,label TEXT,created_at TEXT,last_seen_at TEXT)",
     "CREATE TABLE IF NOT EXISTS pair_codes(id TEXT PRIMARY KEY,code_hash TEXT,attempts INTEGER,expires_at TEXT,consumed_at TEXT,created_at TEXT)",
+    // Drive-first chat storage: revision/sync pointer columns (tolerant
+    // ALTERs) + manifest pointer. Bodies prune only after verified sync.
+    "ALTER TABLE conversations ADD COLUMN revision INTEGER",
+    "ALTER TABLE conversations ADD COLUMN sync_status TEXT",
+    "ALTER TABLE conversations ADD COLUMN drive_file_id TEXT",
+    "ALTER TABLE conversations ADD COLUMN drive_checksum TEXT",
+    "ALTER TABLE conversations ADD COLUMN drive_revision INTEGER",
+    "ALTER TABLE conversations ADD COLUMN synced_at TEXT",
+    "ALTER TABLE conversations ADD COLUMN last_active_at TEXT",
+    "ALTER TABLE conversations ADD COLUMN hot_pruned_at TEXT",
+    "ALTER TABLE conversations ADD COLUMN deleted_at TEXT",
+    "CREATE TABLE IF NOT EXISTS chat_drive_manifest(id INTEGER PRIMARY KEY,file_id TEXT,checksum TEXT,revision INTEGER,updated_at TEXT)",
   ];
   // Grill fix: sequential schema DDL alone can exceed the Free-plan
   // 50 D1 queries/invocation. One batch counts as one invocation query;
@@ -1658,7 +1676,7 @@ export async function v2Status(env) {
   const heartbeats = await deviceHeartbeatStatus(env).catch(() =>
     ({ extension: [], localBridge: [], all: [] }));
   const schedules = await listSchedules(env).catch(() => []);
-  return { ok: true, build: "anywhere-2027-01-01",
+  return { ok: true, build: "drive-chat-2027-01-01",
     gitSha: env.GIT_SHA || null,
     deploymentVersion: env.CF_VERSION_METADATA?.id || null,
     deploymentTag: env.CF_VERSION_METADATA?.tag || null,
@@ -2331,8 +2349,26 @@ async function listDriveQueue(env) {
 async function enqueueDrive(env, op, body = {}, reason = "deferred") {
   const payload = sanitizeDriveQueuePayload(op, body);
   const dedupeKey = driveQueueDedupeKey(op, payload);
-  const existing = (await listDriveQueue(env)).find(q=>q.dedupeKey===dedupeKey && ["queued","needs_payload"].includes(q.status));
+  const all = await listDriveQueue(env);
+  const existing = all.find(q=>q.dedupeKey===dedupeKey && ["queued","needs_payload"].includes(q.status));
+  if (existing && (op === "chat_thread" || op === "chat_manifest")) {
+    // Coalesce: rapid turns update the queued payload to the latest
+    // revision; one upload carries the newest state.
+    existing.payload = { ...existing.payload, ...payload,
+      revision: Math.max(Number(existing.payload?.revision)||0, Number(payload.revision)||0) };
+    existing.nextRetryAt = null; existing.lastError = String(reason).slice(0,200);
+    await updateDriveQueueItem(env, existing);
+    return { queued:true, deduped:true, coalesced:true, item:existing };
+  }
   if (existing) return { queued:true, deduped:true, item:existing };
+  const stale = (op === "chat_thread" || op === "chat_manifest")
+    ? all.find(q=>q.dedupeKey===dedupeKey) : null;
+  if (stale) { // revive done/dead-letter chat item (dedupe_key UNIQUE)
+    stale.payload = payload; stale.status = "queued"; stale.attempts = 0;
+    stale.nextRetryAt = null; stale.lastError = String(reason).slice(0,200);
+    await updateDriveQueueItem(env, stale);
+    return { queued:true, deduped:true, coalesced:true, item:stale };
+  }
   const item = { id:uid("dq"), op, payload, status: payload.needsPayload ? "needs_payload" : "queued",
     attempts:0, lastError:String(reason).slice(0,200), nextRetryAt:null, dedupeKey, createdAt:nowIso(), updatedAt:nowIso() };
   const saved = await dbRun(env,"INSERT INTO drive_queue(id,op,payload,status,attempts,last_error,next_retry_at,dedupe_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -2343,8 +2379,8 @@ async function enqueueDrive(env, op, body = {}, reason = "deferred") {
 }
 async function updateDriveQueueItem(env, item) {
   item.updatedAt = nowIso();
-  const saved = await dbRun(env,"UPDATE drive_queue SET status=?,attempts=?,last_error=?,next_retry_at=?,updated_at=? WHERE id=?",
-    [item.status,item.attempts,item.lastError,item.nextRetryAt,item.updatedAt,item.id]);
+  const saved = await dbRun(env,"UPDATE drive_queue SET status=?,attempts=?,last_error=?,next_retry_at=?,payload=?,updated_at=? WHERE id=?",
+    [item.status,item.attempts,item.lastError,item.nextRetryAt,JSON.stringify(item.payload||{}),item.updatedAt,item.id]);
   if (!saved) { const i=memStore.driveQueue.findIndex(q=>q.id===item.id); if(i>=0) memStore.driveQueue[i]=item; }
 }
 async function clearStaleQueuedBackups(env) {
@@ -2360,30 +2396,339 @@ async function clearStaleQueuedBackups(env) {
   }
   return cleared;
 }
+// ---- Drive-first encrypted chat storage (DRIVE_CHAT_STORAGE.md) ----
+// D1 = hot cache, Drive = durable immutable encrypted revision bundles,
+// browser = RAM only. Durable queue row FIRST, waitUntil second (it is
+// not durability). Pointers move only after download-back verification.
+const chatHotCache = createHotCache();
+const CONV_CAMEL = { created_at:"createdAt", updated_at:"updatedAt",
+  sync_status:"syncStatus", drive_file_id:"driveFileId",
+  drive_checksum:"driveChecksum", drive_revision:"driveRevision",
+  synced_at:"syncedAt", last_active_at:"lastActiveAt",
+  hot_pruned_at:"hotPrunedAt", deleted_at:"deletedAt" };
+function normalizeConv(r) {
+  if (!r) return null;
+  if (r.created_at !== undefined || r.sync_status !== undefined) return { ...r };
+  const out = { id:r.id, title:r.title, pinned:r.pinned?1:0,
+    archived:r.archived?1:0, target:r.target||"chat",
+    revision:r.revision||0 };
+  for (const [snake, camel] of Object.entries(CONV_CAMEL)) out[snake] = r[camel] ?? null;
+  return out;
+}
+async function listConvRows(env, includeDeleted = false) {
+  const rows = await dbAll(env,
+    "SELECT * FROM conversations ORDER BY pinned DESC, updated_at DESC LIMIT 200");
+  const all = rows ? rows.map(normalizeConv)
+    : [...memStore.conversations.values()].map(normalizeConv);
+  return includeDeleted ? all : all.filter(r => !r.deleted_at);
+}
+async function getConvRow(env, id) {
+  const rows = await dbAll(env, "SELECT * FROM conversations WHERE id=?", [id]);
+  if (rows) return rows[0] ? normalizeConv(rows[0]) : null;
+  return normalizeConv(memStore.conversations.get(id));
+}
+async function saveConvFields(env, id, fields) {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  await dbRun(env,
+    `UPDATE conversations SET ${keys.map(k => k + "=?").join(",")} WHERE id=?`,
+    [...keys.map(k => fields[k]), id]);
+  const mem = memStore.conversations.get(id);
+  if (mem) for (const k of keys) { mem[k] = fields[k];
+    if (CONV_CAMEL[k]) mem[CONV_CAMEL[k]] = fields[k]; }
+  chatHotCache.invalidate("conv:");
+}
+async function messagesForConv(env, id) {
+  const rows = await dbAll(env,
+    "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, id", [id]);
+  if (rows) return rows.map(r => ({ id:r.id, role:r.role, content:r.content,
+    provider:r.provider, model:r.model, at:r.created_at }));
+  return memStore.messages.filter(m => m.conversationId === id)
+    .map(m => ({ id:m.id, role:m.role, content:m.content,
+      provider:m.provider, model:m.model, at:m.at }));
+}
+async function deleteHotMessages(env, id) {
+  memStore.messages = memStore.messages.filter(m => m.conversationId !== id);
+  await dbRun(env, "DELETE FROM messages WHERE conversation_id=?", [id]);
+  chatHotCache.invalidate("conv:");
+}
+async function chatQueueMap(env) {
+  const map = new Map();
+  for (const q of await listDriveQueue(env))
+    if (q.op === "chat_thread" && ["queued","needs_payload"].includes(q.status))
+      map.set(q.payload?.conversationId, q);
+  return map;
+}
+function convApi(env, row, queueItem = null) {
+  return { id:row.id, title:row.title, createdAt:row.created_at,
+    updatedAt:row.updated_at, pinned:Boolean(row.pinned),
+    archived:Boolean(row.archived), target:row.target || "chat",
+    revision:Number(row.revision) || 0,
+    driveRevision:Number(row.drive_revision) || 0,
+    syncedAt:row.synced_at || null, hotPruned:Boolean(row.hot_pruned_at),
+    deletedAt:row.deleted_at || null,
+    sync:syncStateOf(row, queueItem, { keyOk:backupKeyOk(env.NEXUS_BACKUP_KEY) }) };
+}
+// Bump revision + durable coalesced queue row first; waitUntil only
+// opportunistically processes. Returns honest queued/blocked state.
+async function bumpAndQueueChatSync(env, ctx, id, { deleted = false } = {}) {
+  const row = await getConvRow(env, id);
+  if (!row) return null;
+  const revision = (Number(row.revision) || 0) + 1;
+  const fields = { revision, sync_status:"queued",
+    last_active_at:nowIso(), updated_at:nowIso() };
+  if (deleted) fields.deleted_at = nowIso();
+  await saveConvFields(env, id, fields);
+  await enqueueDrive(env, "chat_thread",
+    { conversationId:id, revision, deleted:deleted || Boolean(row.deleted_at) },
+    backupKeyOk(env.NEXUS_BACKUP_KEY) ? "chat sync queued"
+      : "blocked: NEXUS_BACKUP_KEY missing, plaintext never uploaded");
+  const sync = { status:backupKeyOk(env.NEXUS_BACKUP_KEY) ? "queued" : "blocked",
+    label:backupKeyOk(env.NEXUS_BACKUP_KEY) ? "Queued" : "Not synced",
+    revision, driveRevision:Number(row.drive_revision) || 0 };
+  if (ctx?.waitUntil) ctx.waitUntil(
+    processDriveQueue(env, { ops:["chat_thread","chat_manifest"], limit:3 })
+      .catch(() => {}));
+  return sync;
+}
+async function hydrateConversation(env, row) {
+  if (!backupKeyOk(env.NEXUS_BACKUP_KEY))
+    throw Object.assign(new Error(
+      "chat hydration blocked: NEXUS_BACKUP_KEY missing"), { status:503 });
+  if (!row.drive_file_id)
+    throw Object.assign(new Error(
+      "conversation is pruned but has no verified Drive bundle"), { status:503 });
+  let back;
+  try { back = await driveDownload(env, row.drive_file_id); }
+  catch (e) { throw Object.assign(new Error(
+    "chat hydration Drive download failed: " + e.message), { status:502 }); }
+  const payload = await decodeChatBundle(back.bytes,
+    env.NEXUS_BACKUP_KEY, row.id); // checksum/revision verified inside
+  if ((Number(row.drive_revision) || 0) > 0 &&
+      payload.revision !== Number(row.drive_revision))
+    throw Object.assign(new Error(
+      "chat bundle revision mismatch; hydration refused"), { status:502 });
+  for (const m of payload.messages) {
+    const msgRow = { id:m.id, conversationId:row.id, role:m.role,
+      content:m.content, provider:m.provider || null,
+      model:m.model || null, at:m.at || nowIso() };
+    if (!memStore.messages.some(x => x.id === msgRow.id))
+      memStore.messages.push(msgRow);
+    await dbRun(env,
+      "INSERT OR IGNORE INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",
+      [msgRow.id, row.id, msgRow.role, msgRow.content,
+       msgRow.provider, msgRow.model, msgRow.at]);
+  }
+  await saveConvFields(env, row.id,
+    { hot_pruned_at:null, last_active_at:nowIso() });
+  return payload.messages;
+}
+async function processChatThread(env, item) {
+  const id = item.payload?.conversationId;
+  const row = await getConvRow(env, id);
+  if (!row) return { missing:true, synced:0 };
+  const deleted = Boolean(row.deleted_at);
+  if (!deleted && row.hot_pruned_at &&
+      (Number(row.drive_revision) || 0) >= (Number(row.revision) || 0) &&
+      row.drive_checksum) {
+    await saveConvFields(env, id, { sync_status:"synced" });
+    return { alreadySynced:true, synced:1, conversationId:id };
+  }
+  await saveConvFields(env, id, { sync_status:"syncing" });
+  let messages = [];
+  if (!deleted) {
+    // Pruned + newer turns: hydrate old bodies first so the new bundle
+    // is complete, never an empty overwrite of history.
+    if (row.hot_pruned_at && row.drive_file_id)
+      await hydrateConversation(env, row);
+    messages = await messagesForConv(env, id);
+  }
+  const revision = Number(row.revision) || 0;
+  const sealed = await encodeChatBundle({
+    conversation:{ id:row.id, title:row.title, createdAt:row.created_at,
+      updatedAt:row.updated_at, pinned:Boolean(row.pinned),
+      archived:Boolean(row.archived), target:row.target || "chat" },
+    messages, revision, deleted }, env.NEXUS_BACKUP_KEY);
+  const verified = await uploadBundleVerified({ sealed,
+    upload:o => driveUpload(env, o),
+    download:fid => driveDownload(env, fid),
+    secret:env.NEXUS_BACKUP_KEY, conversationId:id });
+  const current = await getConvRow(env, id);
+  const stillCurrent = (Number(current?.revision) || 0) === revision;
+  await saveConvFields(env, id, { drive_file_id:verified.fileId,
+    drive_checksum:verified.checksum, drive_revision:revision,
+    synced_at:nowIso(), sync_status:stillCurrent ? "synced" : "queued" });
+  await enqueueDrive(env, "chat_manifest", { revision },
+    "manifest update after verified thread bundle");
+  await brainNotify(env, { type:"thread", id,
+    status:stillCurrent ? "synced" : "queued", label:"conversation" });
+  return { synced:stillCurrent ? 1 : 0, conversationId:id, revision,
+    deduped:verified.deduped };
+}
+async function processChatManifest(env, item) {
+  const rows = await listConvRows(env, true);
+  const prevRows = await dbAll(env,
+    "SELECT * FROM chat_drive_manifest WHERE id=1");
+  const prev = prevRows ? prevRows[0] : memStore.chatManifest;
+  const revision = (Number(prev?.revision) || 0) + 1;
+  const sealed = await encodeChatManifest(
+    { entries:manifestEntries(rows), revision }, env.NEXUS_BACKUP_KEY);
+  const verified = await uploadBundleVerified({ sealed,
+    upload:o => driveUpload(env, o),
+    download:fid => driveDownload(env, fid),
+    secret:env.NEXUS_BACKUP_KEY, manifest:true });
+  const rec = { id:1, file_id:verified.fileId,
+    checksum:verified.checksum, revision, updated_at:nowIso() };
+  const saved = await dbRun(env,
+    "INSERT INTO chat_drive_manifest(id,file_id,checksum,revision,updated_at) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET file_id=excluded.file_id,checksum=excluded.checksum,revision=excluded.revision,updated_at=excluded.updated_at",
+    [rec.file_id, rec.checksum, rec.revision, rec.updated_at]);
+  if (!saved) memStore.chatManifest = rec;
+  return { manifestRevision:revision, entries:rows.length };
+}
+async function pruneHotCache(env, { force = false } = {}) {
+  const ttlHours = chatTtlHours(env);
+  let evicted = 0, skipped = 0;
+  for (const row of await listConvRows(env, true)) {
+    const gate = evictionEligible(row, { ttlHours, force });
+    if (!gate.ok) { skipped++; continue; }
+    await deleteHotMessages(env, row.id);
+    await saveConvFields(env, row.id, { hot_pruned_at:nowIso() });
+    evicted++;
+  }
+  return { evicted, skipped, ttlHours };
+}
+async function chatStorageStatus(env) {
+  const rows = await listConvRows(env, true);
+  const qmap = await chatQueueMap(env);
+  const counts = { total:0, synced:0, queued:0, syncing:0,
+    not_synced:0, blocked:0, hotPruned:0, deleted:0 };
+  const conversations = [];
+  for (const row of rows) {
+    if (row.deleted_at) { counts.deleted++; continue; }
+    counts.total++;
+    const api = convApi(env, row, qmap.get(row.id) || null);
+    counts[api.sync.status] = (counts[api.sync.status] || 0) + 1;
+    if (row.hot_pruned_at) counts.hotPruned++;
+    conversations.push({ id:row.id, sync:api.sync,
+      revision:api.revision, driveRevision:api.driveRevision,
+      hotPruned:api.hotPruned });
+  }
+  const queue = (await listDriveQueue(env))
+    .filter(q => q.op === "chat_thread" || q.op === "chat_manifest");
+  const manifestRows = await dbAll(env,
+    "SELECT * FROM chat_drive_manifest WHERE id=1");
+  const manifest = manifestRows ? manifestRows[0] : memStore.chatManifest;
+  let manifestDiscovered = null;
+  if (!manifest && driveConfig(env).configured && !oauthBlocked(env)) {
+    // drive.file: manifest is discoverable via appProperties search
+    // even if the D1 pointer was lost.
+    const found = await driveFindByAppProperty(env, "nexusKind",
+      "chat-manifest").catch(() => []);
+    if (found[0]) manifestDiscovered = { fileId:found[0].id,
+      name:found[0].name };
+  }
+  return { ok:true, counts, conversations, ttlHours:chatTtlHours(env),
+    manifestDiscovered,
+    queueDepth:queue.filter(q => q.status === "queued").length,
+    backupKeyConfigured:backupKeyOk(env.NEXUS_BACKUP_KEY),
+    driveConfigured:driveConfig(env).configured,
+    driveOauthBlocked:oauthBlocked(env),
+    manifest:manifest ? { fileId:manifest.file_id,
+      checksum:manifest.checksum, revision:manifest.revision,
+      updatedAt:manifest.updated_at } : null,
+    note:"zero-local chat; D1 hot cache, encrypted Drive bundles durable; " +
+      "Drive deletion of old revisions is not claimed" };
+}
+async function flushChatStorage(env) {
+  for (const item of await listDriveQueue(env)) {
+    if ((item.op === "chat_thread" || item.op === "chat_manifest") &&
+        item.status === "dead_letter") {
+      item.status = "queued"; item.attempts = 0; item.nextRetryAt = null;
+      await updateDriveQueueItem(env, item);
+    }
+  }
+  const processedRun = await processDriveQueue(env,
+    { force:true, ops:["chat_thread","chat_manifest"], limit:10 });
+  const prune = processedRun.deferred
+    ? { evicted:0, skipped:0 } : await pruneHotCache(env, { force:true });
+  const status = await chatStorageStatus(env);
+  const synced = (processedRun.results || [])
+    .reduce((n, r) => n + (r.synced || 0), 0);
+  return { ok:!processedRun.deferred, processed:processedRun.processed || 0,
+    synced, evicted:prune.evicted,
+    stillQueued:status.queueDepth,
+    deferred:Boolean(processedRun.deferred),
+    reason:processedRun.reason || null, counts:status.counts };
+}
+async function persistChatTurn(env, ctx, conversationId, messages,
+    assistantText, provider, model) {
+  let row = await getConvRow(env, conversationId);
+  if (!row) {
+    const c = { id:conversationId, title:"Conversation",
+      createdAt:nowIso(), updatedAt:nowIso() };
+    memStore.conversations.set(c.id, c);
+    await dbRun(env,
+      "INSERT OR IGNORE INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
+      [c.id, c.title, c.createdAt, c.updatedAt]);
+  }
+  // Duplicate fix: only the latest user message + assistant reply are
+  // inserted per turn, never the whole history again.
+  const lastUser = [...messages].reverse().find(m => m.role === "user");
+  const rows = [];
+  if (lastUser) rows.push({ role:"user", content:lastUser.content });
+  rows.push({ role:"assistant", content:assistantText });
+  for (const m of rows) {
+    const msgRow = { id:uid("msg"), conversationId, role:m.role,
+      content:m.content, provider, model, at:nowIso() };
+    memStore.messages.push(msgRow);
+    await dbRun(env,
+      "INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",
+      [msgRow.id, conversationId, msgRow.role, msgRow.content,
+       provider, model, msgRow.at]);
+  }
+  chatHotCache.invalidate("conv:");
+  return bumpAndQueueChatSync(env, ctx, conversationId);
+}
 async function processDriveQueue(env, opts = {}) {
   const force = opts.force === true; // auth-only manual override: bypass backoff, never bypass OAuth/config gates
   const cfg = driveConfig(env);
   if (env.DRIVE_DEFERRED === "1" || env.GOOGLE_DRIVE_OAUTH_BLOCKED === "1" || !cfg.configured)
     return { deferred:true, reason: env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1" ? OAUTH_BLOCKED_NOTE : env.DRIVE_DEFERRED==="1" ? "DRIVE_DEFERRED=1 (user-deferred OAuth)" : "drive not configured: missing "+cfg.missing.join(","),
       processed:0, note:"items stay queued safely; no attempts burned while deferred" };
-  const now = Date.now(); let processed=0; const results=[];
-  for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (force || !q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,5)) {
+  const now = Date.now(); let processed=0, blocked=0; const results=[];
+  const ops = Array.isArray(opts.ops) ? opts.ops : null;
+  const limit = Math.max(1, Math.min(20, Number(opts.limit) || 5));
+  for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!ops || ops.includes(q.op)) && (force || !q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,limit)) {
+    if ((item.op === "chat_thread" || item.op === "chat_manifest") &&
+        !backupKeyOk(env.NEXUS_BACKUP_KEY)) {
+      blocked++; // no attempt burned, never plaintext
+      results.push({id:item.id,op:item.op,status:"blocked",
+        error:"NEXUS_BACKUP_KEY missing; stays queued"});
+      continue;
+    }
     processed++;
     try {
       let out;
       if (item.op==="backup") out = await runBackup(env);
+      else if (item.op==="chat_thread") out = await processChatThread(env, item);
+      else if (item.op==="chat_manifest") out = await processChatManifest(env, item);
       else if (item.op==="upload") out = await driveUpload(env,{name:item.payload.name,bytes:unb64(item.payload.contentBase64),mimeType:item.payload.mimeType||mimeFor(item.payload.name),folderId:item.payload.folderId,project:item.payload.project});
       else out = await driveVerify(env,item.payload.fileId,item.payload.sha256);
       item.status="done"; item.lastError=null; item.nextRetryAt=null;
-      results.push({id:item.id,op:item.op,status:"done"});
+      results.push({id:item.id,op:item.op,status:"done",
+        synced:out?.synced || 0,
+        conversationId:out?.conversationId || null});
     } catch(e) {
+      if (item.op === "chat_thread" && item.payload?.conversationId)
+        await saveConvFields(env, item.payload.conversationId,
+          { sync_status:"queued" }).catch(() => {});
       item.attempts++; item.lastError=String(e.message||e).slice(0,200);
       Object.assign(item, driveQueueRetry(item.attempts));
       results.push({id:item.id,op:item.op,status:item.status,attempts:item.attempts,error:item.lastError,driveError:e.driveError||null,driveHttpStatus:e.driveHttpStatus||null});
     }
     await updateDriveQueueItem(env,item);
   }
-  return { deferred:false, forced:force, processed, results };
+  return { deferred:false, forced:force, processed, blocked, results };
 }
 
 const oauthBlocked=env=>env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1"||env.DRIVE_DEFERRED==="1";
@@ -2491,12 +2836,12 @@ async function engineTelemetry(env) {
     unknown: ["CI run status (not queried from Worker)", "provider-reported quota balance (observed usage only)"] };
 }
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "anywhere-2027-01-01", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "drive-chat-2027-01-01", features: { routerTest: true, chatStorage: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2505,7 +2850,7 @@ export default {
           .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
         note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", build: "anywhere-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", build: "drive-chat-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
@@ -3142,13 +3487,33 @@ export default {
           return json(request,{ok:true,proposal:prop,saved}); }
         return json(request,{ok:false,error:"unknown memory-proposals route"},404);
       }
+      if (seg[1] === "chat-storage") {
+        if (request.method === "GET" && seg[2] === "status")
+          return json(request, await chatStorageStatus(env));
+        if (request.method === "POST" && seg[2] === "flush")
+          return json(request, await flushChatStorage(env));
+        return json(request, { ok:false, error:"unknown chat-storage route",
+          routes:["GET /api/chat-storage/status","POST /api/chat-storage/flush"] }, 404);
+      }
       if (seg[1] === "conversations") {
-        if (request.method === "GET" && !seg[2]) { const rows = await dbAll(env,"SELECT * FROM conversations ORDER BY pinned DESC, updated_at DESC LIMIT 50");
-          return json(request, rows ? rows.map(r=>({id:r.id,title:r.title,createdAt:r.created_at,updatedAt:r.updated_at,pinned:Boolean(r.pinned),archived:Boolean(r.archived),target:r.target||"chat"})) : [...memStore.conversations.values()].reverse()); }
-        if (request.method === "POST" && !seg[2]) { const c={id:uid("conv"),title:String(body.title||"New conversation").slice(0,120),createdAt:nowIso(),updatedAt:nowIso()};
-          memStore.conversations.set(c.id,c); await dbRun(env,"INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",[c.id,c.title,c.createdAt,c.updatedAt]);
+        if (request.method === "GET" && !seg[2]) {
+          const cached = chatHotCache.get("conv:list");
+          if (cached) return json(request, cached);
+          const [rows, qmap] = await Promise.all(
+            [listConvRows(env), chatQueueMap(env)]);
+          const out = rows.slice(0, 50)
+            .map(r => convApi(env, r, qmap.get(r.id) || null));
+          chatHotCache.set("conv:list", out);
+          return json(request, out);
+        }
+        if (request.method === "POST" && !seg[2]) {
+          const c={id:uid("conv"),title:String(body.title||"New conversation").slice(0,120),createdAt:nowIso(),updatedAt:nowIso()};
+          memStore.conversations.set(c.id,c);
+          await dbRun(env,"INSERT INTO conversations(id,title,created_at,updated_at,revision,sync_status,last_active_at) VALUES(?,?,?,?,0,'queued',?)",[c.id,c.title,c.createdAt,c.updatedAt,c.createdAt]);
+          const sync = await bumpAndQueueChatSync(env, ctx, c.id);
           await brainNotify(env,{type:"thread",id:c.id,status:"created",label:"conversation"});
-          return json(request,{ok:true,conversation:c,persistence:persistence(env)}); }
+          return json(request,{ok:true,conversation:c,sync,persistence:persistence(env)});
+        }
         if (request.method === "PATCH" && seg[2]) {
           const patch = {};
           if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 120);
@@ -3164,19 +3529,77 @@ export default {
           if (patch.target !== undefined) { sets.push("target=?"); binds.push(patch.target); }
           sets.push("updated_at=?"); binds.push(nowIso(), seg[2]);
           await dbRun(env, `UPDATE conversations SET ${sets.join(",")} WHERE id=?`, binds);
+          const sync = await bumpAndQueueChatSync(env, ctx, seg[2]);
           await brainNotify(env,{type:"thread",id:seg[2],status:"updated",label:"conversation"});
-          return json(request,{ok:true,id:seg[2],patch}); }
+          return json(request,{ok:true,id:seg[2],patch,sync});
+        }
         if (request.method === "DELETE" && seg[2]) {
-          memStore.conversations.delete(seg[2]);
-          memStore.messages = memStore.messages.filter(m => m.conversationId !== seg[2]);
-          await dbRun(env,"DELETE FROM messages WHERE conversation_id=?",[seg[2]]);
-          await dbRun(env,"DELETE FROM conversations WHERE id=?",[seg[2]]);
+          // Tombstone sync: hot bodies removed, encrypted tombstone
+          // bundle + manifest entry queued. Drive bundle deletion is
+          // NOT claimed; old encrypted revisions stay in owner Drive.
+          await deleteHotMessages(env, seg[2]);
+          const sync = await bumpAndQueueChatSync(env, ctx, seg[2],
+            { deleted:true });
           await logEvent(env,"conversation_deleted",seg[2]);
-          return json(request,{ok:true,deleted:seg[2]}); }
-        if (request.method === "GET" && seg[2]) { const rows = await dbAll(env,"SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at",[seg[2]]);
-          const msgs = rows ? rows.map(r=>({id:r.id,role:r.role,content:r.content,provider:r.provider,model:r.model,at:r.created_at}))
-            : memStore.messages.filter(m=>m.conversationId===seg[2]);
-          return json(request,{ok:true,conversationId:seg[2],messages:msgs}); }
+          await brainNotify(env,{type:"thread",id:seg[2],status:"deleted",label:"conversation"});
+          return json(request,{ok:true,deleted:seg[2],tombstone:true,
+            driveDeletionClaimed:false,sync});
+        }
+        if (request.method === "GET" && seg[2]) {
+          const row = await getConvRow(env, seg[2]);
+          if (!row || row.deleted_at)
+            return json(request,{ok:false,error:"conversation not found",
+              deleted:Boolean(row?.deleted_at)},404);
+          const limit = Math.max(1, Math.min(100,
+            Number(url.searchParams.get("limit") || 30) || 30));
+          const before = url.searchParams.get("before");
+          const cacheKey = `conv:${seg[2]}:${limit}:${before || ""}`;
+          const cached = chatHotCache.get(cacheKey);
+          if (cached) return json(request, cached);
+          let msgs = await messagesForConv(env, seg[2]);
+          if (row.hot_pruned_at && !msgs.length) {
+            try { await hydrateConversation(env, row); }
+            catch (e) { return json(request,
+              { ok:false, error:e.message, sync:convApi(env,row).sync },
+              e.status || 502); }
+            msgs = await messagesForConv(env, seg[2]);
+          }
+          if (!row.last_active_at ||
+              Date.now() - Date.parse(row.last_active_at) > 3600_000)
+            await saveConvFields(env, seg[2], { last_active_at:nowIso() });
+          // Cursor page in SQL when D1 bound (latest `limit` before
+          // cursor); paginateMessages is the memory fallback.
+          let page = null;
+          const cur = decodeCursorLocal(before);
+          if (env.DB && (!before || cur)) {
+            const rowsPage = await dbAll(env,
+              "SELECT * FROM messages WHERE conversation_id=?" +
+              (cur ? " AND (created_at<? OR (created_at=? AND id<?))" : "") +
+              " ORDER BY created_at DESC, id DESC LIMIT ?",
+              cur ? [seg[2], cur.at, cur.at, cur.id, limit + 1]
+                  : [seg[2], limit + 1]);
+            if (rowsPage) {
+              const desc = rowsPage.map(r => ({ id:r.id, role:r.role,
+                content:r.content, provider:r.provider, model:r.model,
+                at:r.created_at }));
+              const hasOlder = desc.length > limit;
+              const pageMsgs = desc.slice(0, limit).reverse();
+              page = { messages:pageMsgs,
+                nextCursor:hasOlder && pageMsgs.length
+                  ? encodeCursorLocal(pageMsgs[0].at, pageMsgs[0].id)
+                  : null };
+            }
+          }
+          if (!page) page = paginateMessages(msgs, { limit, before });
+          const qmap = await chatQueueMap(env);
+          const fresh = await getConvRow(env, seg[2]) || row;
+          const out = { ok:true, conversationId:seg[2],
+            conversation:convApi(env, fresh, qmap.get(seg[2]) || null),
+            messages:page.messages, nextCursor:page.nextCursor,
+            sync:convApi(env, fresh, qmap.get(seg[2]) || null).sync };
+          chatHotCache.set(cacheKey, out);
+          return json(request, out);
+        }
       }
       if (seg[1] === "workflows") {
         if (request.method === "GET") { const rows = await dbAll(env,"SELECT * FROM workflows ORDER BY created_at DESC LIMIT 50");
@@ -4224,18 +4647,16 @@ export default {
                   attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
                   await recordD1(env, u);
                   await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+                  let sync = null;
                   if (body?.conversationId) {
-                    for (const m of [...messages, {role:"assistant",content:out.text}]) {
-                      const row={id:uid("msg"),conversationId:body.conversationId,role:m.role,content:m.content,provider:entry.provider,model:entry.model,at:nowIso()};
-                      memStore.messages.push(row);
-                      await dbRun(env,"INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",[row.id,row.conversationId,row.role,row.content,row.provider,row.model,row.at]); }
-                    await dbRun(env,"UPDATE conversations SET updated_at=? WHERE id=?",[nowIso(),body.conversationId]);
+                    sync = await persistChatTurn(env, ctx, body.conversationId,
+                      messages, out.text, entry.provider, entry.model);
                     await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
                   }
                   emit("done", { ok: true, provider: entry.provider, model: entry.model,
                     servedModel: out.servedModel, text: out.text, streamed: Boolean(out.streamed),
                     latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll,
-                    conversationId: body?.conversationId || null, attempts });
+                    conversationId: body?.conversationId || null, sync, attempts });
                   controller.close(); return;
                 } catch (err) {
                   recordHealth(entry.provider, false, err.latencyMs || 0);
@@ -4320,20 +4741,21 @@ export default {
           await recordD1(env, u);
           await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
           await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-          if (body?.conversationId) { await ensureSchema(env);
-            for (const m of [...messages, {role:"assistant",content:out.text}]) {
-              const row={id:uid("msg"),conversationId:body.conversationId,role:m.role,content:m.content,provider:entry.provider,model:entry.model,at:nowIso()};
-              memStore.messages.push(row);
-              await dbRun(env,"INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",[row.id,row.conversationId,row.role,row.content,row.provider,row.model,row.at]); } }
           const enforced = enforceLearnings(out.text, learningsAll, "conversation");
           await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
           await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
           const structured = validateStructured(enforced.text, body?.schema);
           if (body?.schema && !structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
+          let sync = null;
+          if (body?.conversationId) {
+            sync = await persistChatTurn(env, ctx, body.conversationId,
+              messages, enforced.text, entry.provider, entry.model);
+            await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
+          }
           if (!body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
-            provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
+            provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, sync, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
@@ -4377,6 +4799,8 @@ export default {
       await brainSyncAlarm(env);
       const dq = await processDriveQueue(env).catch(e=>({deferred:true,reason:e.message}));
       await logEvent(env,"drive_queue_process",JSON.stringify(dq).slice(0,300));
+      const prune = await pruneHotCache(env).catch(e=>({error:e.message}));
+      await logEvent(env,"chat_hot_prune",JSON.stringify(prune).slice(0,300));
     })());
   },
 };

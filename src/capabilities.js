@@ -100,7 +100,7 @@ export function routingReason(taskType, complexity, cap) {
 // ---- Deferred Drive queue (pure logic; Worker persists in D1/memory) ----
 // Drive OAuth is temporarily deferred by user order; integrations stay, and
 // Drive-dependent work queues safely instead of failing or being dropped.
-export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify"];
+export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify", "chat_thread", "chat_manifest"];
 const SECRET_NAME_RE = /(\.env$|\.pem$|\.key$|api[-_]?key|secret|password|credential|token)/i;
 export const DRIVE_QUEUE_MAX_CONTENT_B64 = 262144; // 256KB; larger = metadata only
 
@@ -122,12 +122,24 @@ export function sanitizeDriveQueuePayload(op, body = {}) {
     else payload.needsPayload = true; // metadata kept; content re-supplied after OAuth
   }
   if (op === "verify" && !payload.fileId) throw new Error("verify queue item needs fileId");
+  if (op === "chat_thread" || op === "chat_manifest") {
+    // IDs + revision only: chat bodies never enter the queue payload;
+    // the bundle is built from D1 hot cache at process time.
+    payload.conversationId = body.conversationId
+      ? String(body.conversationId).slice(0, 100) : null;
+    payload.revision = Math.max(0, Number(body.revision) || 0);
+    payload.deleted = Boolean(body.deleted);
+    if (op === "chat_thread" && !payload.conversationId)
+      throw new Error("chat_thread queue item needs conversationId");
+  }
   return payload;
 }
 
 export function driveQueueDedupeKey(op, payload, day = new Date().toISOString().slice(0, 10)) {
   if (op === "backup") return `backup:${day}`; // one queued backup per day
   if (op === "upload") return `upload:${payload.sha256 || payload.name}`;
+  if (op === "chat_thread") return `chat_thread:${payload.conversationId}`;
+  if (op === "chat_manifest") return "chat_manifest";
   return `verify:${payload.fileId}`;
 }
 

@@ -65,7 +65,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       slot.meta = { provider: r.provider || null, model: r.servedModel || r.model || null,
         latencyMs: r.latencyMs ?? r.totalLatencyMs ?? null,
         attempts: Array.isArray(r.attempts) ? r.attempts : [],
-        cached: Boolean(r.cached) };
+        cached: Boolean(r.cached), sync: r.sync || null };
     };
     try {
       if (attachment) {
@@ -203,10 +203,11 @@ export function quotaResetIn(quotaReset, now = new Date()) {
   return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-// ---- Thread-keyed conversation store ----
+// ---- Thread-keyed conversation store (volatile RAM only) ----
 // Transcripts are keyed by threadId so switching threads can never show
-// another thread's messages. Persisted to localStorage by the caller;
-// live backend conversations merge in by id.
+// another thread's messages. Zero-local: never persisted to web storage
+// or IndexedDB; live backend conversations merge in by id and the
+// durable copy is the encrypted Drive bundle (DRIVE_CHAT_STORAGE.md).
 export const titleFromPrompt = prompt =>
   String(prompt || "New chat").trim().replace(/\s+/g, " ").slice(0, 48) || "New chat";
 
@@ -241,9 +242,7 @@ export function createThreadStore(saved = []) {
     },
     touch(id, now = Date.now()) { const t = threads.get(id); if (t) t.updatedAt = now; },
     remove: id => threads.delete(id),
-    serialize: () => [...threads.values()].slice(0, 60).map(t => ({
-      ...t, messages: t.messages.slice(-80).map(m =>
-        ({ role: m.role, text: m.text, meta: m.meta || null, kind: m.kind || null })) }))
+    clear() { for (const t of threads.values()) t.messages.length = 0; threads.clear(); }
   };
 }
 

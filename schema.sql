@@ -77,3 +77,18 @@ CREATE TABLE IF NOT EXISTS ai_usage(day TEXT PRIMARY KEY,neurons_est REAL,embedd
 -- Phase 4: declarative playbooks + NEXUS-created Google Docs tracking
 CREATE TABLE IF NOT EXISTS playbooks(id TEXT PRIMARY KEY,name TEXT,origin TEXT,description TEXT,steps TEXT,created_at TEXT,updated_at TEXT);
 CREATE TABLE IF NOT EXISTS google_docs(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);
+
+-- Drive-first encrypted chat storage (DRIVE_CHAT_STORAGE.md): D1 is the
+-- hot cache, Drive holds immutable encrypted revision bundles. Columns
+-- are added by tolerant ALTERs in worker ensureSchema on existing DBs.
+-- ALTER TABLE conversations ADD COLUMN revision INTEGER;
+-- ALTER TABLE conversations ADD COLUMN sync_status TEXT;
+-- ALTER TABLE conversations ADD COLUMN drive_file_id TEXT;
+-- ALTER TABLE conversations ADD COLUMN drive_checksum TEXT;
+-- ALTER TABLE conversations ADD COLUMN drive_revision INTEGER;
+-- ALTER TABLE conversations ADD COLUMN synced_at TEXT;
+-- ALTER TABLE conversations ADD COLUMN last_active_at TEXT;
+-- ALTER TABLE conversations ADD COLUMN hot_pruned_at TEXT;
+-- ALTER TABLE conversations ADD COLUMN deleted_at TEXT;
+CREATE TABLE IF NOT EXISTS chat_drive_manifest(id INTEGER PRIMARY KEY,file_id TEXT,checksum TEXT,revision INTEGER,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS drive_queue(id TEXT PRIMARY KEY,op TEXT,payload TEXT,status TEXT,attempts INTEGER,last_error TEXT,next_retry_at TEXT,dedupe_key TEXT UNIQUE,created_at TEXT,updated_at TEXT);

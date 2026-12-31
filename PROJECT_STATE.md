@@ -1,5 +1,23 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 zero-local Drive-first encrypted chat sync (mocked; live Drive unverified)
+Chat no longer persists on device: RAM-only threads, startup legacy
+wipe (local/session keys + nexus IndexedDB), cookie-only volatile
+session flag, RAM pair code, SW shell v8 (api/chat never cached).
+Backend history on login/boot, top-3 prefetch latest-30, cursor
+pagination, honest sync badge, My Space Storage flush action.
+Worker: src/chat-storage.js gzip+AES-GCM (PBKDF2, NEXUS_BACKUP_KEY,
+fail-closed queued/blocked, never plaintext), immutable revision
+bundles + encrypted manifest, download-back checksum verify before
+pointer move, durable coalesced drive_queue before waitUntil,
+tombstone delete (Drive deletion not claimed), prune only
+verified-synced inactive >24h (CHAT_HOT_TTL_HOURS), cold hydration,
+flush/status endpoints inside auth gate, duplicate whole-history
+message re-insert fixed (latest user+assistant only).
+Evidence: mocked tests/drive-chat-storage.test.js (11) + full suite;
+live Drive sync/hydration unverified until owner signed-in flush on
+phone/laptop reports Synced to Drive. Detail DRIVE_CHAT_STORAGE.md.
+
 ## 1 Jan 2027 v2 deterministic self-check (live-verified health, mocked tests)
 Root cause of repeated 4-blocked report: live Worker b912e5d had
 Workflows/NEXUS_BRAIN bindings and D1, but chat/task self-verification

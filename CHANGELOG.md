@@ -1,5 +1,16 @@
 # Changelog
 
+## 2027-01-01 - Zero-local Drive-first encrypted chat sync
+- Browser chat is RAM-only: legacy local/session/IndexedDB chat and
+  session keys wiped at startup, cookie-only session with volatile
+  flag, RAM pair code, SW shell v8. Backend history load + top-3
+  prefetch (latest 30), cursor pagination, honest sync badge.
+- Encrypted immutable Drive revision bundles + manifest (gzip,
+  AES-GCM, PBKDF2 from NEXUS_BACKUP_KEY), verify-before-pointer,
+  durable coalesced queue, tombstone deletes, verified-only hot
+  prune (24h TTL), cold hydration, My Space flush action.
+- Fixed duplicate whole-history message persistence per chat turn.
+
 ## 2027-01-01 - NEXUS Anywhere cross-device
 - Installable PWA (PNG/maskable icons, theme-color light/dark, safe-area),
   strict shell-only service worker (api/chat never cached, legacy uncached).

@@ -98,7 +98,7 @@ export async function driveFindByHash(env, hash, fetchImpl = fetch) {
   if (!r.ok) throw driveFail("drive search", r, j);
   return (j.files || [])[0] || null;
 }
-export async function driveUpload(env, { name, bytes, mimeType, folderId, project }, fetchImpl = fetch) {
+export async function driveUpload(env, { name, bytes, mimeType, folderId, project, appProperties }, fetchImpl = fetch) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const hash = await sha256HexBytes(data);
   const existing = await driveFindByHash(env, hash, fetchImpl);
@@ -106,7 +106,7 @@ export async function driveUpload(env, { name, bytes, mimeType, folderId, projec
   const boundary = "nexus" + hash.slice(0, 16);
   const meta = { name, mimeType: mimeType || mimeFor(name),
     parents: [folderId || env.GOOGLE_DRIVE_FOLDER_ID].filter(Boolean),
-    appProperties: { nexusSha256: hash, ...(project ? { nexusProject: String(project).slice(0, 100) } : {}) } };
+    appProperties: { nexusSha256: hash, ...(project ? { nexusProject: String(project).slice(0, 100) } : {}), ...(appProperties || {}) } };
   const head = enc.encode(`--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\ncontent-type: ${meta.mimeType}\r\n\r\n`);
   const tail = enc.encode(`\r\n--${boundary}--`);
   const body = new Uint8Array(head.length + data.length + tail.length);
@@ -116,6 +116,18 @@ export async function driveUpload(env, { name, bytes, mimeType, folderId, projec
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.id) throw driveFail("drive upload", r, j);
   return { deduped: false, file: j, sha256: hash, sizeBytes: data.length };
+}
+// drive.file cannot list pre-existing folders; app-created files stay
+// discoverable by appProperties search (chat bundles/manifest).
+export async function driveFindByAppProperty(env, key, value, fetchImpl = fetch) {
+  const safe = v => String(v).replace(/['\\]/g, "").slice(0, 100);
+  const q = encodeURIComponent(
+    `appProperties has { key='${safe(key)}' and value='${safe(value)}' } and trashed=false`);
+  const r = await fetchImpl(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size,mimeType,md5Checksum,appProperties)&orderBy=modifiedTime desc`,
+    { headers: await driveHeaders(env, fetchImpl) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw driveFail("drive search", r, j);
+  return j.files || [];
 }
 export async function driveDownload(env, fileId, fetchImpl = fetch) {
   const r = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,

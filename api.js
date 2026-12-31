@@ -1,23 +1,34 @@
-// Live backend connector. Phase 3: session lives in an HttpOnly cookie
-// (SameSite=Strict on single-origin Pages); localStorage holds only a
-// non-secret "signed in" flag. A legacy localStorage session token from the
-// GitHub Pages rollback surface is still honoured until it expires/revokes.
-// Admin token is exchanged once and never stored. Rs 0.
+// Live backend connector. Zero-local chat: the session lives only in an
+// HttpOnly cookie (SameSite=Strict same-origin; Secure+None only for the
+// cross-origin GitHub Pages rollback). Nothing chat/session related is
+// written to web storage or IndexedDB; hasSession is volatile RAM set by
+// login/pair/session probe. Admin token exchanged once, never stored. Rs 0.
 const DEFAULT_API = "https://nexus-api.crazzyjadu.workers.dev";
-export const apiBase = () => localStorage.getItem("nexus_api")
-  || (location.hostname.endsWith(".pages.dev") ? "" : DEFAULT_API);
-export const hasSession = () => Boolean(
-  localStorage.getItem("nexus_session_present") || localStorage.getItem("nexus_session"));
-const clearSessionFlag = () => { localStorage.removeItem("nexus_session");
-  localStorage.removeItem("nexus_session_present"); };
+export const apiBase = () =>
+  (location.hostname.endsWith(".pages.dev") ? "" : DEFAULT_API);
+let sessionPresent = false;
+export const hasSession = () => sessionPresent;
+export const setSessionPresent = v => { sessionPresent = Boolean(v); };
+let pairCodeRam = "";
+export const setPairCode = code => { pairCodeRam = String(code || ""); };
+export const getPairCode = () => pairCodeRam;
+export const clearPairCode = () => { pairCodeRam = ""; };
+export async function probeSession() {
+  try {
+    const res = await fetch(apiBase() + "/api/auth/session",
+      { credentials: "include", cache: "no-store",
+        headers: { "x-nexus-request": "1" } });
+    sessionPresent = res.ok;
+  } catch { sessionPresent = false; }
+  return sessionPresent;
+}
 export async function api(path, opt = {}) {
-  const token = localStorage.getItem("nexus_session");
   const res = await fetch(apiBase() + path, {
     ...opt, credentials: "include", cache: "no-store",
     headers: { "content-type": "application/json", "x-nexus-request": "1",
-      ...(token ? { authorization: "Bearer " + token } : {}), ...(opt.headers || {}) }
+      ...(opt.headers || {}) }
   });
-  if (res.status === 401) clearSessionFlag();
+  if (res.status === 401) sessionPresent = false;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
     { status: res.status, data });
@@ -31,29 +42,25 @@ export async function login(adminToken) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  localStorage.setItem("nexus_session_present", "1");
-  localStorage.removeItem("nexus_session"); // token stays in HttpOnly cookie
-  localStorage.removeItem("nexus_token");
+  sessionPresent = true;
   return data;
 }
 export async function logout() {
   try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch {}
-  clearSessionFlag();
+  sessionPresent = false; clearPairCode();
 }
 // SSE chat: real provider deltas relayed by the Worker. Status events
 // surface routing/failover (e.g. 429 -> switching provider) live.
 export async function chatStream(prompt, opts = {}) {
-  const token = localStorage.getItem("nexus_session");
   const res = await fetch(apiBase() + "/chat", {
     method: "POST", credentials: "include", cache: "no-store", signal: opts.signal,
     headers: { "content-type": "application/json", "x-nexus-request": "1",
-      accept: "text/event-stream",
-      ...(token ? { authorization: "Bearer " + token } : {}) },
+      accept: "text/event-stream" },
     body: JSON.stringify({ prompt, stream: true, model: opts.model || undefined,
       provider: opts.provider || undefined, conversationId: opts.conversationId || undefined,
       messages: opts.messages || undefined })
   });
-  if (res.status === 401) clearSessionFlag();
+  if (res.status === 401) sessionPresent = false;
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
@@ -151,8 +158,7 @@ export async function pairRedeem(code, label) {
     body: JSON.stringify({ code, label: label || navigator.platform || "paired device" }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  localStorage.setItem("nexus_session_present", "1");
-  localStorage.removeItem("nexus_session");
+  sessionPresent = true; clearPairCode();
   return data;
 }
 export const live = {
@@ -185,7 +191,12 @@ export const live = {
     { method: "POST", body: JSON.stringify({ decision }) }),
   routerTestReadiness: () => api("/api/router/test"),
   conversations: () => api("/api/conversations"),
-  conversation: id => api(`/api/conversations/${encodeURIComponent(id)}`),
+  conversation: (id, { limit = 30, before = null } = {}) =>
+    api(`/api/conversations/${encodeURIComponent(id)}?limit=${limit}` +
+      (before ? `&before=${encodeURIComponent(before)}` : "")),
+  chatStorageStatus: () => api("/api/chat-storage/status"),
+  chatStorageFlush: () => api("/api/chat-storage/flush",
+    { method: "POST", body: "{}" }),
   createConversation: title => api("/api/conversations",
     { method: "POST", body: JSON.stringify({ title }) }),
   updateConversation: (id, patch) => api(`/api/conversations/${encodeURIComponent(id)}`,

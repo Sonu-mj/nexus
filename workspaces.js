@@ -542,6 +542,7 @@ registerWorkspace({
     const note = { text: "" };
     let profile = null, proposals = [], entities = [];
     let pushState = null, pairState = null, sessionRows = [];
+    let chatStorage = null, flushResult = null;
     const rows = [
       ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
       ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
@@ -551,6 +552,7 @@ registerWorkspace({
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
+      ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
       ["privacy", "Privacy", "Private by default, secrets never stored in memory"],
       ["security", "Security", "Revocable session, approval first"]
     ];
@@ -629,6 +631,28 @@ registerWorkspace({
           ${pushState?.subscriptions?.length ? `<p class="fine">Subscribed devices: ${
             pushState.subscriptions.map(x => escapeHtml(x.label || "device")).join(", ")}</p>` : ""}`;
       }
+      if (id === "storage") {
+        if (!ctx.hasSession())
+          return `<p class="fine">Sign in to see chat storage sync state. Chat is never stored on this device.</p>`;
+        const c = chatStorage?.counts || {};
+        const rowsHtml = chatStorage ? plain([
+          ["Synced to Drive", String(c.synced ?? 0)],
+          ["Queued / syncing", String((c.queued ?? 0) + (c.syncing ?? 0))],
+          ["Not synced", String((c.not_synced ?? 0) + (c.blocked ?? 0))],
+          ["Hot cache pruned", String(c.hotPruned ?? 0)],
+          ["Hot cache TTL", `${chatStorage.ttlHours ?? 24}h inactive, verified-synced only`],
+          ["Backup key", chatStorage.backupKeyConfigured ? "Configured" : "Missing - sync blocked, never plaintext"],
+          ["Drive", chatStorage.driveConfigured ? "Configured" : "Not configured - work stays queued"]])
+          : `<p class="fine">Loading storage status from the backend...</p>`;
+        return rowsHtml + `
+          <div class="list-item">
+            <strong>Flush hot cache to Drive</strong>
+            <small>Processes queued encrypted chat sync now, then evicts
+            verified-synced message bodies from D1. Unsynced bodies are never evicted.</small>
+            ${flushResult ? `<small>${escapeHtml(flushResult)}</small>` : ""}
+            <button class="primary-btn" id="chatFlush">Flush Hot Cache to Drive Now</button>
+          </div>`;
+      }
       if (id === "privacy") return plain([["Memory", "Visible, editable, removable"],
         ["Secrets", "Never learned or shown"], ["Sensitive screens", "Paused for you"]]);
       if (id === "security") return plain([["Admin session", ctx.hasSession() ? "Live session active" : "Not logged in"],
@@ -652,7 +676,7 @@ registerWorkspace({
           <label class="fine">Pairing code from a signed-in device
           <input id="pairCodeInput" inputmode="numeric" autocomplete="one-time-code"
             maxlength="6" pattern="[0-9]{6}" placeholder="6-digit code"
-            value="${escapeHtml(sessionStorage.getItem("nexus_pair_code") || "")}"></label>
+            value="${escapeHtml(ctx.getPairCode ? ctx.getPairCode() : "")}"></label>
           <label class="fine">Device label
           <input id="pairLabelInput" maxlength="60" placeholder="e.g. My phone"></label>
           <button class="primary-btn" type="submit">Pair this device</button>
@@ -760,7 +784,8 @@ registerWorkspace({
         const label = el.querySelector("#pairLabelInput").value.trim();
         try {
           await ctx.pairRedeem(code, label || undefined);
-          sessionStorage.removeItem("nexus_pair_code");
+          ctx.clearPairCode?.();
+          ctx.onSessionChanged?.(true);
           note.text = "Paired. This device has its own revocable session.";
           loadLiveMemory(); loadPushState();
         } catch (err) { note.text = `Pairing failed: ${err.message}`; }
@@ -772,6 +797,7 @@ registerWorkspace({
       try {
         await ctx.login(input.value.trim());
         input.value = "";
+        ctx.onSessionChanged?.(true);
         note.text = "Logged in. Live data is on.";
         loadLiveMemory();
       } catch (err) { note.text = `Login failed: ${err.message}`; }
@@ -818,9 +844,22 @@ registerWorkspace({
         } catch (err) { note.text = `Decision failed: ${err.message}`; }
         renderRows(); return;
       }
+      if (e.target.id === "chatFlush") {
+        e.target.disabled = true;
+        try {
+          const r = await ctx.live.chatStorageFlush();
+          flushResult = `Processed ${r.processed ?? 0}, synced ${r.synced ?? 0}, ` +
+            `evicted ${r.evicted ?? 0}, still queued ${r.stillQueued ?? 0}` +
+            (r.deferred ? ` - deferred: ${r.reason || "Drive unavailable"}` : "") + ".";
+          chatStorage = await ctx.live.chatStorageStatus().catch(() => chatStorage);
+          ctx.onSessionChanged?.(true);
+        } catch (err) { flushResult = `Flush failed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id !== "liveLogout") return;
       await ctx.logout();
-      note.text = "Logged out. Session revoked.";
+      ctx.onSessionChanged?.(false);
+      note.text = "Logged out. Session revoked. Chat cleared from this device.";
       renderRows();
     });
     const loadPushState = async () => {
@@ -839,6 +878,8 @@ registerWorkspace({
     const loadLiveMemory = () => {
       if (!ctx.hasSession()) return;
       loadPushState();
+      ctx.live.chatStorageStatus().then(st => { chatStorage = st; renderRows(); })
+        .catch(() => {});
       Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities()])
         .then(([pr, pp, en]) => {
           if (pr.status === "fulfilled") profile = pr.value.profile;
@@ -963,6 +1004,7 @@ registerWorkspace({
         try {
           await ctx.login(input.value.trim());
           input.value = "";
+          ctx.onSessionChanged?.(true);
           ctx.open("engine");
         } catch (err) {
           el.querySelector("#engineLoginNote").textContent = `Sign in failed: ${err.message}`;
@@ -972,7 +1014,7 @@ registerWorkspace({
       el.querySelector("#engineToken")?.focus();
       return;
     }
-    let theme = sessionStorage.getItem("nexus-engine-theme") || "light";
+    let theme = "light"; // RAM only, zero-local
     let stopped = false;
     let routerData = null; // live /api/router/settings payload
     let telemetry = null; // live /api/engine/telemetry payload
@@ -1241,12 +1283,13 @@ registerWorkspace({
     themeBtn.onclick = () => {
       theme = theme === "dark" ? "light" : "dark";
       root.dataset.theme = theme;
-      sessionStorage.setItem("nexus-engine-theme", theme);
+      // theme stays in RAM only
       themeBtn.setAttribute("aria-pressed", String(theme === "dark"));
       themeBtn.textContent = `${theme === "dark" ? "Light" : "Dark"} Engine Room`;
     };
     el.querySelector("#lockEngine").onclick = async () => {
       await ctx.logout();
+      ctx.onSessionChanged?.(false);
       ctx.open("memory");
     };
     ctx.bindControls(el);

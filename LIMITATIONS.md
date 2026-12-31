@@ -84,3 +84,16 @@ Drive refresh/upload/dedupe/verify with mocked Google, encrypted backup
 - Streaming token-real only for OpenAI-compatible providers.
 - API key entry in browser remains forbidden; keys stay Worker secrets.
 - Drive upload and Google scope grants unverified by release-check.
+
+## Zero-local Drive chat limitations (2027-01-01)
+- Live Drive sync/hydration is mocked evidence only until the owner
+  runs a signed-in flush and sees Synced to Drive on phone/laptop.
+- Immutable revision bundles accumulate in Drive; tombstones do not
+  delete Drive files (manual cleanup only, not claimed otherwise).
+- drive.file cannot see pre-existing folders; bundles/manifest are
+  discoverable via appProperties, folder only if app-created or
+  GOOGLE_DRIVE_FOLDER_ID points to an accessible folder.
+- D1 hot cache still bounded by free-plan limits; prune needs
+  verified sync + 24h inactivity or explicit flush.
+- Open conversation exists in browser RAM while the tab lives;
+  zero-local means no persistence, not no in-memory display.

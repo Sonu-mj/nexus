@@ -1,6 +1,7 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
-import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem } from "./api.js";
+import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
+import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn } from "./companion-core.js";
@@ -8,24 +9,46 @@ import { icon } from "./icons.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
-const loadThreads = () => { try { return JSON.parse(localStorage.getItem("nexus_threads") || "[]"); } catch { return []; } };
-const threads = createThreadStore(loadThreads());
-let activeThreadId = localStorage.getItem("nexus_active_thread") || null;
-if (!threads.get(activeThreadId)) {
-  const first = threads.list()[0] || threads.create("New chat");
-  activeThreadId = first.id;
-}
+// Zero-local chat: wipe legacy chat/session keys + nexus IndexedDB,
+// then keep threads in volatile RAM only. Backend history loads after
+// the session probe; durable copy is the encrypted Drive bundle.
+wipeLegacyChatStorage({ local: window.localStorage,
+  session: window.sessionStorage, indexedDBRef: window.indexedDB });
+const threads = createThreadStore([]);
+let activeThreadId = threads.create("New chat").id;
 // Temporary / incognito thread: memory only, never persisted, never
 // given a backend conversation id.
 let incognitoThread = null, preIncognitoId = null;
 const activeThread = () => incognitoThread || threads.get(activeThreadId);
-const persistThreads = () => {
-  if (incognitoThread) return;
+// Sync badge: honest backend state only (Synced to Drive / Syncing /
+// Queued / Not synced). Refreshed after send/mutation/brain events.
+function renderSyncBadge() {
+  const el = document.querySelector("#syncBadge");
+  if (!el) return;
+  const t = incognitoThread ? null : threads.get(activeThreadId);
+  el.textContent = incognitoThread ? "Not saved"
+    : !hasSession() ? "Not synced" : syncBadgeLabel(t?.sync);
+  el.dataset.state = incognitoThread ? "not_synced"
+    : (t?.sync?.status || "not_synced");
+}
+let syncPollTimer = null;
+async function refreshSyncBadge() {
+  renderSyncBadge();
+  if (!hasSession()) return;
   try {
-    localStorage.setItem("nexus_threads", JSON.stringify(threads.serialize()));
-    localStorage.setItem("nexus_active_thread", activeThreadId);
-  } catch { /* storage full: live backend remains source of truth */ }
-};
+    const st = await live.chatStorageStatus();
+    for (const row of st.conversations || []) {
+      const t = threads.get(row.id);
+      if (t) t.sync = row.sync;
+    }
+    renderSyncBadge(); renderRailHistory();
+  } catch { /* badge keeps last honest backend state */ }
+}
+function pollSyncBadge() {
+  refreshSyncBadge();
+  clearTimeout(syncPollTimer);
+  syncPollTimer = setTimeout(refreshSyncBadge, 4000);
+}
 
 const state = {
   view: getWorkspace(params.get("view")) ? params.get("view") : "home",
@@ -68,6 +91,8 @@ const attribution = m => {
   return `<div class="msg-meta">${escapeHtml(parts.join(" · "))}${fb ? ` · ${escapeHtml(fb)}` : ""}</div>`;
 };
 
+const mapBackendMessage = m => ({ role: m.role, text: m.content,
+  meta: m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
 function renderMessages(stick = false) {
   const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
   const msgs = activeThread().messages;
@@ -119,7 +144,26 @@ function updateScrollBottom() {
   const far = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 240;
   scrollBottomBtn.hidden = !far || state.view === "home";
 }
-messagesEl.addEventListener("scroll", updateScrollBottom);
+let loadingOlder = false;
+messagesEl.addEventListener("scroll", async () => {
+  updateScrollBottom();
+  const t = activeThread();
+  if (loadingOlder || messagesEl.scrollTop > 40 || !t?.nextCursor ||
+      !t.liveId || !hasSession() || incognitoThread) return;
+  loadingOlder = true;
+  const prevHeight = messagesEl.scrollHeight;
+  try {
+    const data = await live.conversation(t.liveId,
+      { limit: 30, before: t.nextCursor });
+    const older = (data.messages || []).map(mapBackendMessage);
+    t.messages = [...older, ...t.messages];
+    t.nextCursor = data.nextCursor || null;
+    if (data.sync) t.sync = data.sync;
+    renderMessages(); renderSyncBadge();
+    messagesEl.scrollTop = messagesEl.scrollHeight - prevHeight;
+  } catch { toast("Could not load older messages from the backend."); }
+  loadingOlder = false;
+});
 scrollBottomBtn.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateScrollBottom(); };
 
 // Per-request reply slots (companion-core): concurrent sends completing
@@ -131,7 +175,7 @@ async function send(text, attachment = null) {
   if ((clean || attachment) && thread.messages.every(m => m.role !== "user"))
     thread.title = titleFromPrompt(clean || attachment.name);
   if (state.view === "home") { state.view = "chat"; state.mode = "inline"; render(); }
-  threads.touch(thread.id); persistThreads(); renderRailHistory();
+  threads.touch(thread.id); renderRailHistory();
   const ctrl = new AbortController();
   abortCurrent = ctrl;
   state.running++; updateActionButton();
@@ -140,11 +184,19 @@ async function send(text, attachment = null) {
       try {
         const created = await live.createConversation(thread.title);
         thread.liveId = created.conversation?.id || null;
+        thread.sync = created.sync || { status: "queued", label: "Queued" };
+        if (thread.liveId && thread.id !== thread.liveId) {
+          // Re-key the RAM thread to its backend id (still RAM only).
+          threads.remove(thread.id);
+          thread.id = thread.liveId;
+          threads.upsert(thread);
+          if (!incognitoThread) activeThreadId = thread.id;
+        }
       } catch { /* local thread still works; backend sync retried next send */ }
     }
     const sender = createSender({ messages: thread.messages, chat: live.chat,
       chatStream: live.chatStream, vision: live.vision, hasSession,
-      render: () => { renderMessages(true); persistThreads(); } });
+      render: () => { renderMessages(true); } });
     return await sender(text, attachment, {
       provider: state.model.provider || undefined,
       model: state.model.model || undefined,
@@ -153,8 +205,11 @@ async function send(text, attachment = null) {
   } finally {
     state.running = Math.max(0, state.running - 1);
     if (abortCurrent === ctrl) abortCurrent = null;
-    threads.touch(thread.id); persistThreads();
-    renderMessages(true); renderRailHistory();
+    threads.touch(thread.id);
+    const lastMeta = [...thread.messages].reverse()
+      .find(m => m.meta?.sync)?.meta;
+    if (lastMeta?.sync) thread.sync = lastMeta.sync;
+    renderMessages(true); renderRailHistory(); pollSyncBadge();
   }
 }
 
@@ -308,13 +363,14 @@ async function openThread(id) {
   const t = threads.get(id);
   if (!t) return;
   incognitoThread = null; syncIncognito();
-  activeThreadId = id; persistThreads();
-  if (t.liveId && hasSession() && !t.messages.length) {
+  activeThreadId = id; 
+  if (t.liveId && hasSession() && !t.loaded) {
     try {
-      const data = await live.conversation(t.liveId);
-      t.messages = (data.messages || []).map(m => ({ role: m.role, text: m.content,
-        meta: m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null }));
-      persistThreads();
+      const data = await live.conversation(t.liveId, { limit: 30 });
+      t.messages = (data.messages || []).map(mapBackendMessage);
+      t.nextCursor = data.nextCursor || null;
+      t.loaded = true;
+      if (data.sync) t.sync = data.sync;
     } catch { toast("Could not load that conversation from the backend."); }
   }
   closeHistory(); closeRailMobile();
@@ -328,7 +384,7 @@ async function openThread(id) {
 function newChat() {
   incognitoThread = null; syncIncognito();
   const t = threads.create("New chat");
-  activeThreadId = t.id; persistThreads();
+  activeThreadId = t.id; 
   closeHistory(); closeRailMobile();
   state.view = "home"; state.mode = "inline"; state.conversationVisible = true;
   setComposerMode(null);
@@ -338,6 +394,16 @@ function newChat() {
 
 const ctx = {
   send, api, live, login, logout, hasSession, toast, prefillComposer, newChat, openThread,
+  getPairCode, clearPairCode,
+  onSessionChanged(loggedIn) {
+    if (loggedIn) { loadLiveHistory(); startBrain(); pollSyncBadge(); }
+    else {
+      threads.clear(); incognitoThread = null;
+      activeThreadId = threads.create("New chat").id;
+      state.view = "home"; state.mode = "inline";
+      renderRailHistory(); renderMessages(true); renderSyncBadge();
+    }
+  },
   enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem,
   get mode() { return state.mode; },
   get engineUnlocked() { return hasSession(); },
@@ -351,14 +417,14 @@ const ctx = {
     state.mode = getWorkspace(id).defaultMode;
     if (t && !incognitoThread) t.mode = state.mode;
     state.conversationVisible = state.mode !== "full";
-    persistThreads();
+    
     render();
   },
   setMode(mode) {
     if (!MODES.includes(mode)) return;
     state.mode = mode;
     const t = activeThread();
-    if (t && !incognitoThread) { t.mode = mode; persistThreads(); }
+    if (t && !incognitoThread) { t.mode = mode; }
     render();
   },
   toggleConversation() { state.conversationVisible = !state.conversationVisible; render(); },
@@ -411,6 +477,7 @@ function render() {
   $("#segChat").setAttribute("aria-selected", String(home));
   $("#segTask").setAttribute("aria-selected", String(!home));
   renderMessages();
+  renderSyncBadge();
   syncUrl();
 }
 fab.addEventListener("click", () => ctx.toggleConversation());
@@ -635,7 +702,9 @@ function renderRailHistory() {
     const t = threads.get(b.dataset.id), act = b.dataset.railAct;
     if (!t) return;
     const sync = patch => { if (t.liveId && hasSession())
-      live.updateConversation(t.liveId, patch).catch(() => toast("Backend sync failed; change kept on this device.")); };
+      live.updateConversation(t.liveId, patch)
+        .then(r => { if (r.sync) t.sync = r.sync; pollSyncBadge(); })
+        .catch(() => toast("Backend sync failed; change was not saved.")); };
     if (act === "pin") { t.pinned = !t.pinned; sync({ pinned: t.pinned }); }
     if (act === "archive") { t.archived = !t.archived; sync({ archived: t.archived }); }
     if (act === "delete") {
@@ -647,7 +716,7 @@ function renderRailHistory() {
         activeThreadId = next.id; state.view = "home"; state.mode = "inline"; render();
       }
     }
-    persistThreads(); renderRailHistory();
+    renderRailHistory();
   });
   el.querySelector("#railManage").onclick = () => { closeRailMobile(); openHistory(); };
 }
@@ -671,7 +740,7 @@ function renderHistory() {
             <button class="primary-btn" type="submit">Save</button></form>`
           : `<button class="history-open" data-open-history="${t.id}">
                <strong>${escapeHtml(t.title)}</strong>
-               <small>${t.archived ? "Archived - " : ""}${t.liveId ? "Synced to backend" : "On this device"} - opens its messages and workspace</small></button>`}
+               <small>${t.archived ? "Archived - " : ""}${t.liveId ? syncBadgeLabel(t.sync) : "Not synced - sign in to save"} - opens its messages and workspace</small></button>`}
         <div class="task-actions">
           <button class="quiet-btn" data-h="pin" data-id="${t.id}">${t.pinned ? "Unpin" : "Pin"}</button>
           <button class="quiet-btn" data-h="rename" data-id="${t.id}">Rename</button>
@@ -691,7 +760,9 @@ function renderHistory() {
     const t = threads.get(b.dataset.id), act = b.dataset.h;
     if (!t) return;
     const sync = patch => { if (t.liveId && hasSession())
-      live.updateConversation(t.liveId, patch).catch(() => toast("Backend sync failed; change kept on this device.")); };
+      live.updateConversation(t.liveId, patch)
+        .then(r => { if (r.sync) t.sync = r.sync; pollSyncBadge(); })
+        .catch(() => toast("Backend sync failed; change was not saved.")); };
     if (act === "pin") { t.pinned = !t.pinned; sync({ pinned: t.pinned });
       historyNote.text = `${t.pinned ? "Pinned" : "Unpinned"}: ${t.title}`; }
     if (act === "rename") renaming = t.id;
@@ -709,7 +780,7 @@ function renderHistory() {
         activeThreadId = next.id; state.view = "home"; state.mode = "inline"; render();
       }
     }
-    persistThreads(); renderHistory(); renderRailHistory();
+    renderHistory(); renderRailHistory();
   });
   drawer.querySelectorAll("[data-rename]").forEach(f => f.onsubmit = e => {
     e.preventDefault();
@@ -719,7 +790,7 @@ function renderHistory() {
       if (t.liveId && hasSession()) live.updateConversation(t.liveId, { title: value }).catch(() => {});
       historyNote.text = `Renamed to: ${value}`;
     }
-    renaming = null; persistThreads(); renderHistory(); renderRailHistory();
+    renaming = null; renderHistory(); renderRailHistory();
   });
   drawer.querySelector("#toggleArchived").onclick = () => { showArchived = !showArchived; renderHistory(); };
 }
@@ -727,15 +798,37 @@ async function loadLiveHistory() {
   if (!hasSession()) return;
   try {
     const rows = await live.conversations();
-    if (Array.isArray(rows)) {
-      for (const r of rows) threads.upsert({ id: r.id, liveId: r.id, title: r.title || "Conversation",
-        createdAt: Date.parse(r.createdAt) || Date.now(),
-        updatedAt: Date.parse(r.updatedAt) || Date.now(),
-        pinned: Boolean(r.pinned), archived: Boolean(r.archived), target: r.target || "chat" });
-      historyNote.text = "Live conversations from your NEXUS backend.";
-      persistThreads(); renderHistory(); renderRailHistory();
+    if (!Array.isArray(rows)) return;
+    const placeholder = threads.get(activeThreadId);
+    for (const r of rows) threads.upsert({ id: r.id, liveId: r.id,
+      title: r.title || "Conversation",
+      createdAt: Date.parse(r.createdAt) || Date.now(),
+      updatedAt: Date.parse(r.updatedAt) || Date.now(),
+      pinned: Boolean(r.pinned), archived: Boolean(r.archived),
+      target: r.target || "chat", sync: r.sync || null,
+      loaded: threads.get(r.id)?.loaded || false,
+      nextCursor: threads.get(r.id)?.nextCursor || null });
+    if (rows.length && placeholder && !placeholder.liveId &&
+        !placeholder.messages.length) {
+      threads.remove(placeholder.id);
+      if (activeThreadId === placeholder.id) activeThreadId = rows[0].id;
     }
-  } catch {}
+    historyNote.text = "Live conversations from your NEXUS backend. " +
+      "Chat is not stored on this device.";
+    renderHistory(); renderRailHistory(); renderSyncBadge();
+    await Promise.allSettled(rows.slice(0, 3).map(async r => {
+      const t = threads.get(r.id);
+      if (!t || t.loaded) return;
+      const data = await live.conversation(r.id, { limit: 30 });
+      if (!t.messages.length)
+        t.messages = (data.messages || []).map(mapBackendMessage);
+      t.nextCursor = data.nextCursor || null;
+      t.loaded = true;
+      if (data.sync) t.sync = data.sync;
+    }));
+    renderRailHistory(); renderSyncBadge();
+    if (state.view === "chat") renderMessages(true);
+  } catch { /* badge/history keep last honest backend state */ }
 }
 function openHistory() {
   drawer.hidden = false; scrim.hidden = false;
@@ -829,22 +922,39 @@ document.addEventListener("keydown", e => {
 });
 if (params.get("voice") === "open") openVoice(true);
 
+let brainStarted = false;
+function startBrain() {
+  if (brainStarted || !hasSession()) return;
+  brainStarted = true;
+  connectBrain(ev => {
+    if (["activity", "engine", "memory"].includes(state.view)) render();
+    if (ev?.type === "thread") { loadLiveHistory(); pollSyncBadge(); }
+    if (ev?.type === "approval" && ev.status === "pending")
+      toast("Approval needed - open Activity to review.");
+  });
+}
+const clearRamChat = () => {
+  threads.clear();
+  if (incognitoThread) incognitoThread.messages.length = 0;
+  incognitoThread = null;
+  composerInput.value = "";
+};
+addEventListener("pagehide", clearRamChat);
+addEventListener("beforeunload", clearRamChat);
+
 render();
 renderRailHistory();
+renderSyncBadge();
 loadModelOptions();
-loadHealth();
-loadLiveHistory();
-connectBrain(ev => {
-  // Multi-device sync: task/approval/thread events refresh every device.
-  if (["activity", "engine", "memory"].includes(state.view)) render();
-  if (ev?.type === "thread") { loadLiveHistory(); renderRailHistory(); }
-  if (ev?.type === "approval" && ev.status === "pending")
-    toast("Approval needed - open Activity to review.");
+probeSession().then(ok => {
+  loadHealth();
+  if (ok) { loadLiveHistory(); startBrain(); pollSyncBadge(); }
+  else renderSyncBadge();
 });
 // Pairing QR deep link: ?pair=123456 -> open My Space > Security with the
 // code prefilled, then strip it from the URL/history immediately.
 if (/^\d{6}$/.test(params.get("pair") || "")) {
-  sessionStorage.setItem("nexus_pair_code", params.get("pair"));
+  setPairCode(params.get("pair")); // RAM only
   history.replaceState(null, "", location.pathname + location.hash);
   ctx.open("memory");
   toast("Pairing code received - confirm in My Space > Security within 60 seconds.");

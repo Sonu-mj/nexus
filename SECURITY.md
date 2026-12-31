@@ -18,3 +18,17 @@ Admin token auth, secrets only in Worker secrets/.env, never frontend/chat. Poli
   root confinement, secret filenames refused, approval hash verified.
 - Rs 0: no paid bindings; AI Gateway off by default, Unified Billing
   must stay OFF, provider credentials required if ever enabled.
+
+## Zero-local chat storage (2027-01-01)
+- No chat/session/token/pair-code persistence in localStorage,
+  sessionStorage, IndexedDB, or Cache Storage; startup wipes legacy
+  keys and nexus-named IndexedDB databases. Only theme/rail/split
+  UI prefs persist. Session cookie HttpOnly+Secure+SameSite=Strict
+  same-origin; Secure+None only cross-origin GitHub rollback;
+  X-Nexus-Request CSRF header on cookie mutations.
+- Drive chat bundles/manifest AES-GCM encrypted with PBKDF2 from
+  NEXUS_BACKUP_KEY; missing key = queued/blocked, never plaintext.
+  Immutable revisions, download-back checksum verify before pointer
+  moves, tombstone deletes (Drive file deletion not claimed),
+  prune only verified-synced bodies. All chat-storage endpoints
+  inside the existing auth gate (401 unauthenticated).

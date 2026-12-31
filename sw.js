@@ -3,12 +3,13 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v7-anywhere";
+const CACHE = "nexus-shell-v8-zero-local";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
   "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./apple-touch-icon.png", "./privacy.html", "./terms.html",
   "./styles.css", "./app.js", "./api.js", "./registry.js",
-  "./workspaces.js", "./companion-core.js", "./icons.js", "./qr.js"];
+  "./workspaces.js", "./companion-core.js", "./chat-storage-client.js",
+  "./icons.js", "./qr.js"];
 const SHELL_PATHS = new Set(SHELL.map(p => new URL(p, self.location.href).pathname));
 function isShellRequest(request) {
   if (request.method !== "GET") return false;

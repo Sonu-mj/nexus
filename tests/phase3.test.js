@@ -232,5 +232,7 @@ test('phase3 Pages proxy + wrangler config: no paid bindings', async () => {
   assert.match(pages, /binding = "API_WORKER"/);
   const api = readFileSync(new URL('../api.js', import.meta.url), 'utf8');
   assert.doesNotMatch(api, /setItem\("nexus_session", data\.sessionToken\)/);
-  assert.match(api, /nexus_session_present/);
+  // Zero-local: no stored session flag/token; volatile RAM + cookie only.
+  assert.doesNotMatch(api, /nexus_session_present|localStorage\.|sessionStorage\./);
+  assert.match(api, /probeSession/);
 });
