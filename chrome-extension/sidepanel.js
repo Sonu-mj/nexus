@@ -142,6 +142,39 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "nexus-state-update") renderState();
+  if (msg && msg.type === "nexus-preview-frame") renderStageFrame(msg.frame);
+});
+// Live stage: frames are RAM only, never stored. Subscribe as a viewer so
+// the streamer runs only while this panel (or the phone) is watching.
+function renderStageFrame(f) {
+  if (!f) return;
+  const t = f.telemetry || {}, img = $("stageimg");
+  $("stageredacted").hidden = f.redacted !== true;
+  if (f.image && !f.redacted) { img.src = f.image; img.hidden = false; }
+  const verb = { click: "Tapping", type: "Typing", scroll: "Scrolling",
+    upload: "Uploading", navigate: "Opening", select: "Selecting" }[t.type] || "Working";
+  $("stagepill").textContent = f.redacted ? "Sensitive screen: your turn"
+    : verb + (t.label ? " " + t.label : "") + "...";
+  const cursor = $("stagecursor"); cursor.hidden = false;
+  cursor.style.left = ((t.xNorm ?? 0.5) * 100) + "%";
+  cursor.style.top = ((t.yNorm ?? 0.5) * 100) + "%";
+  const hl = $("stagehl");
+  if (Array.isArray(t.boxNorm)) { hl.hidden = false;
+    hl.style.left = (t.boxNorm[0] * 100) + "%";
+    hl.style.top = (t.boxNorm[1] * 100) + "%";
+    hl.style.width = (t.boxNorm[2] * 100) + "%";
+    hl.style.height = (t.boxNorm[3] * 100) + "%";
+  } else hl.hidden = true;
+  const li = document.createElement("li");
+  li.textContent = $("stagepill").textContent;
+  const steps = $("stagesteps"); steps.appendChild(li);
+  while (steps.children.length > 30) steps.firstChild.remove();
+}
+chrome.runtime.sendMessage({ type: "nexus-preview-subscribe", subscribed: true })
+  .catch(() => {});
+addEventListener("beforeunload", () => {
+  chrome.runtime.sendMessage({ type: "nexus-preview-subscribe", subscribed: false })
+    .catch(() => {});
 });
 chrome.tabs.onActivated.addListener(() => renderTabs());
 chrome.tabs.onUpdated.addListener((_id, info) => { if (info.title || info.url) renderTabs(); });

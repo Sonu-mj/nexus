@@ -9,7 +9,7 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.1.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.2.0";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
   navigate: ["url"], gmail_search: ["query"],
@@ -21,8 +21,10 @@ const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   type_ref: ["ref", "text", "tabId", "urlHash", "domEpoch", "approved"],
   select_ref: ["ref", "value", "tabId", "urlHash", "domEpoch", "approved"],
   wait_for: ["text", "tabId"], screenshot_tab: ["tabId"],
+  upload_ref: ["ref", "fileName", "fileType", "fileDataUrl", "tabId", "urlHash", "domEpoch", "approved"],
+  scroll_ref: ["direction", "tabId"],
   read_page_diagnostics: ["tabId"] };
-const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved"]);
+const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType"]);
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
@@ -371,6 +373,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ error: String(e.message || e) }));
     return true;
   }
+  if (msg.type === "nexus-preview-subscribe") {
+    previewViewers.sidepanel = msg.subscribed === true;
+    updateStreamer(); sendResponse({ ok: true, viewers: viewerCount() });
+    return true;
+  }
   if (msg.type === "nexus-get-state") {
     sessionSnapshot().then((st) => sendResponse(st)); return true;
   }
@@ -400,7 +407,7 @@ chrome.tabs.onRemoved.addListener((tabId) => { clearEpochLease(tabId); });
 // ---------------------------------------------------------------------------
 const V21_ACTIONS = new Set(["list_tabs", "read_tab", "read_multiple_tabs",
   "click_ref", "type_ref", "select_ref", "wait_for", "screenshot_tab",
-  "read_page_diagnostics"]);
+  "read_page_diagnostics", "upload_ref", "scroll_ref"]);
 // Conservative firewall: banking/UPI/password managers/auth consoles/payment.
 const BLOCKED_RE = /bank|upi|paytm|phonepe|gpay|razorpay|paypal|stripe\.com|checkout|1password|lastpass|bitwarden|dashlane|keepass|accounts\.google\.com|login\.microsoftonline|auth0|okta|console\.aws|console\.cloud\.google|portal\.azure/i;
 function assertNotBlocked(url) {
@@ -493,21 +500,148 @@ function nexusOverlayPage(show) {
   document.body.appendChild(bar);
   return "overlay shown";
 }
-async function showOverlay(tabId) {
-  try {
-    await chrome.scripting.executeScript({ target: { tabId }, func: nexusOverlayPage, args: [true] });
-    const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
-    const tabs = new Set(nexusOverlayTabs || []); tabs.add(tabId);
-    await sessionSet({ nexusOverlayTabs: [...tabs] });
-  } catch (e) { /* no host permission for this origin yet: side panel still controls */ }
-}
+async function showOverlay(tabId) { await mountVisual(tabId, "working"); }
 async function hideOverlays() {
   const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
   for (const tabId of nexusOverlayTabs || []) {
+    await visualCall(tabId, "unmount");
     try { await chrome.scripting.executeScript({ target: { tabId }, func: nexusOverlayPage, args: [false] }); }
     catch (e) {}
   }
   await sessionSet({ nexusOverlayTabs: [] });
+}
+
+
+// ---- Visual Cinema Mode v2.2.0 -------------------------------------------
+// Shadow-DOM overlay (content/visual-overlay.js) + throttled live preview.
+// Frames: RAM only, never chrome.storage/D1/Drive/logs. Capture only while
+// a task is running AND a viewer (side panel or phone) is subscribed, at
+// most 1fps (Chrome MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND is 2).
+const previewViewers = { sidepanel: false, phone: 0 };
+const viewerCount = () => (previewViewers.sidepanel ? 1 : 0) + previewViewers.phone;
+let streamTimer = null, lastCaptureAt = 0, capturePending = false, stepSeq = 0;
+const SECRET_FILE_RE = /(^|\/)(\.env(\..*)?|id_rsa.*|id_ed25519.*|.*\.(pem|key|p12|pfx|keystore)|credentials.*|.*secret.*|.*token.*|\.npmrc|\.netrc)$/i;
+async function visualCall(tabId, method, arg) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId },
+      files: ["content/visual-overlay.js"] });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId },
+      func: (m, a) => window.__nexusVisual ? window.__nexusVisual[m](a) : "no-overlay",
+      args: [method, arg || null] });
+    return result;
+  } catch (e) { return null; /* no host permission: side panel still controls */ }
+}
+async function mountVisual(tabId, state, label) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId },
+      files: ["content/visual-overlay.js"] });
+    await chrome.scripting.executeScript({ target: { tabId },
+      func: (st, lb) => window.__nexusVisual && window.__nexusVisual.mount(st, lb),
+      args: [state || "working", label || "NEXUS is browsing this tab"] });
+    const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
+    const tabs = new Set(nexusOverlayTabs || []); tabs.add(tabId);
+    await sessionSet({ nexusOverlayTabs: [...tabs] });
+  } catch (e) {}
+}
+async function visualState(tabId, state, label) {
+  try { await chrome.scripting.executeScript({ target: { tabId },
+    func: (st, lb) => window.__nexusVisual && window.__nexusVisual.setState(st, lb),
+    args: [state, label || ""] }); } catch (e) {}
+}
+// Injected probe: bbox/label/sensitive flags for a ref, values never read.
+function nexusProbeRefPage(ref) {
+  const el = ref ? document.querySelector('[data-nexus-ref="' + ref + '"]') : null;
+  const sensitive = !!document.querySelector(
+    'input[type="password"],input[autocomplete="one-time-code"],' +
+    'input[autocomplete^="cc-"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],' +
+    '.g-recaptcha,[class*="captcha" i]');
+  const r = el ? el.getBoundingClientRect() : null;
+  return { sensitivePresent: sensitive, captchaPresent: sensitive,
+    url: location.href, vw: innerWidth, vh: innerHeight,
+    box: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
+    label: el ? (el.getAttribute("aria-label") || el.innerText || el.placeholder ||
+      el.name || el.title || "").trim().replace(/\s+/g, " ").slice(0, 80) : "" };
+}
+function telemetryFor(type, probe, label) {
+  const vw = probe?.vw || 1, vh = probe?.vh || 1, b = probe?.box;
+  return { type, label: String(label || probe?.label || "").slice(0, 120),
+    url: BLOCKED_RE.test(probe?.url || "") ? "[blocked]" : (probe?.url || "").slice(0, 300),
+    xNorm: b ? Math.min(1, Math.max(0, (b[0] + b[2] / 2) / vw)) : 0.5,
+    yNorm: b ? Math.min(1, Math.max(0, (b[1] + b[3] / 2) / vh)) : 0.5,
+    boxNorm: b ? [b[0] / vw, b[1] / vh, b[2] / vw, b[3] / vh]
+      .map(v => Math.min(1, Math.max(0, v))) : null,
+    stepIndex: ++stepSeq, totalSteps: 0 };
+}
+function emitPreview(frame) { // phone via BRAIN WS, side panel via runtime msg
+  if (nexusWs && nexusWs.readyState === WebSocket.OPEN && previewViewers.phone > 0) {
+    try { nexusWs.send(JSON.stringify(frame)); } catch (e) {}
+  }
+  if (previewViewers.sidepanel) {
+    try { chrome.runtime.sendMessage({ type: "nexus-preview-frame", frame })
+      .catch(() => {}); } catch (e) {}
+  }
+}
+async function capturePreview(tab, telemetry) {
+  if (!viewerCount()) return;
+  const { state } = await getTaskState();
+  if (state !== "running") return;
+  const wait = 1000 - (Date.now() - lastCaptureAt); // 1fps cap, coalesced
+  if (wait > 0) {
+    if (capturePending) return;
+    capturePending = true;
+    setTimeout(() => { capturePending = false;
+      capturePreview(tab, telemetry).catch(() => {}); }, wait);
+    return;
+  }
+  let probe = null;
+  try { probe = await runInTab(tab.id, nexusProbeRefPage, [""]); } catch (e) {}
+  if (!probe || probe.sensitivePresent || BLOCKED_RE.test(tab.url || "")) {
+    // Auto-blur gate: no pixels captured, redacted placeholder + takeover.
+    emitPreview({ type: "preview-frame", redacted: true, image: null,
+      telemetry: { ...telemetry, redacted: true } });
+    await visualState(tab.id, "takeover", "Sensitive screen: your turn");
+    await applyTaskControl({ action: "takeover" }).catch(() => {});
+    return;
+  }
+  lastCaptureAt = Date.now();
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId,
+      { format: "jpeg", quality: 50 });
+    const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const scale = Math.min(1, 720 / bmp.width);
+    const canvas = new OffscreenCanvas(Math.round(bmp.width * scale),
+      Math.round(bmp.height * scale));
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.5 });
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = ""; for (let i = 0; i < buf.length; i += 8192)
+      bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+    emitPreview({ type: "preview-frame", redacted: false,
+      image: "data:image/jpeg;base64," + btoa(bin), telemetry });
+  } catch (e) { /* tab not visible / rate cap: next tick retries */ }
+}
+function updateStreamer() {
+  clearInterval(streamTimer); streamTimer = null;
+  if (!viewerCount()) return;
+  streamTimer = setInterval(async () => {
+    const { state } = await getTaskState();
+    if (state !== "running") return;
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) capturePreview(tab, telemetryFor("scroll", null, "Live preview"))
+      .catch(() => {});
+  }, 1000);
+}
+async function visualBeforeAction(tab, type, ref, extra) {
+  await mountVisual(tab.id, "working");
+  let probe = null;
+  try { probe = await runInTab(tab.id, nexusProbeRefPage, [ref || ""]); } catch (e) {}
+  const telemetry = telemetryFor(type, probe, extra?.label);
+  await visualCall(tab.id, "act", { type, box: probe?.box || null,
+    label: probe?.label || "", fileName: extra?.fileName || "",
+    direction: extra?.direction || "down" });
+  await new Promise(r => setTimeout(r, 480)); // let cursor arrive first
+  capturePreview(tab, telemetry).catch(() => {});
+  return telemetry;
 }
 
 // Injected compact snapshot: interactive refs e1.., role/name/value
@@ -640,6 +774,20 @@ function nexusActRefPage(ref, mode, value, expectUrlHash, expectEpoch, approved)
   }
   return { ok: true, ref, label, action: mode, url: location.href, urlHash, domEpoch };
 }
+
+// Injected upload: approved file onto input[type=file] via DataTransfer.
+async function nexusUploadRefPage(ref, fileName, fileType, dataUrl) {
+  const el = document.querySelector('[data-nexus-ref="' + ref + '"]');
+  if (!el || el.type !== "file") return { error: "BROWSER_PAGE_STALE",
+    note: "file input ref gone; read_tab again" };
+  const blob = await (await fetch(dataUrl)).blob();
+  const dt = new DataTransfer();
+  dt.items.add(new File([blob], fileName, { type: fileType || blob.type }));
+  el.files = dt.files;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return { ok: true, ref, fileName, url: location.href };
+}
 function nexusWaitForPage(text, timeoutMs) {
   const needle = String(text || "").toLowerCase(), start = Date.now();
   return new Promise((resolve) => {
@@ -766,6 +914,7 @@ async function executeV21(job, p) {
       throw new Error("ANTI_LOOP: " + mode + "_ref " + p.ref +
         " already failed 2x on this epoch; fresh snapshot, different ref/strategy");
     const value = mode === "type" ? p.text : mode === "select" ? p.value : "";
+    const telemetry = await visualBeforeAction(tab, mode, p.ref);
     let res;
     try { res = await runInTab(tab.id, nexusActRefPage,
       [p.ref, mode, value, p.urlHash || "", p.domEpoch || "", p.approved || ""]); }
@@ -774,6 +923,7 @@ async function executeV21(job, p) {
       const pending = { id: Date.now() + "-" + p.ref, status: "pending",
         createdAt: new Date().toISOString(), tabId: tab.id, ...res.binding };
       await sessionSet({ nexusPendingApproval: pending });
+      await visualState(tab.id, "approval", "Waiting for your approval");
       await logStep("approval required: " + mode + " " + p.ref + " \"" + res.binding.label + "\"");
       try { chrome.runtime.sendMessage({ type: "nexus-state-update" }).catch(() => {}); } catch (e) {}
       throw new Error("APPROVAL_REQUIRED " + JSON.stringify(res.binding));
@@ -787,8 +937,46 @@ async function executeV21(job, p) {
     }
     await clearRefFails(tab.id, p.ref);
     await showOverlay(tab.id);
+    capturePreview(tab, telemetry).catch(() => {}); // after-action frame
     await logStep(mode + "_ref " + p.ref + " \"" + (res.label || "") + "\"");
     return JSON.stringify(res);
+  }
+  if (job.action === "upload_ref") {
+    const tab = await resolveTab(p.tabId);
+    assertNotBlocked(tab.url);
+    if (SECRET_FILE_RE.test(p.fileName || ""))
+      throw new Error("BLOCKED: secret-file upload refused: " + p.fileName);
+    if (!/^data:[^;]+;base64,/.test(p.fileDataUrl || "") ||
+        p.fileDataUrl.length > 8 * 1024 * 1024)
+      throw new Error("upload_ref needs approved fileDataUrl under 6MB");
+    if (p.approved !== "1") { // always single-use approval, never auto
+      const pending = { id: Date.now() + "-" + p.ref, status: "pending",
+        createdAt: new Date().toISOString(), tabId: tab.id, ref: p.ref,
+        label: "Upload " + p.fileName, action: "upload", url: tab.url };
+      await sessionSet({ nexusPendingApproval: pending });
+      await visualState(tab.id, "approval", "Waiting for your approval");
+      throw new Error("APPROVAL_REQUIRED " + JSON.stringify(pending));
+    }
+    const telemetry = await visualBeforeAction(tab, "upload", p.ref,
+      { fileName: p.fileName, label: "Upload " + p.fileName });
+    const res = await runInTab(tab.id, nexusUploadRefPage,
+      [p.ref, p.fileName, p.fileType || "", p.fileDataUrl]);
+    if (res && res.error) throw new Error(res.error + ": " + (res.note || ""));
+    capturePreview(tab, telemetry).catch(() => {});
+    await logStep("upload_ref " + p.ref + " " + p.fileName);
+    return JSON.stringify(res);
+  }
+  if (job.action === "scroll_ref") {
+    const tab = await resolveTab(p.tabId);
+    assertNotBlocked(tab.url);
+    const dir = p.direction === "up" ? "up" : "down";
+    const telemetry = await visualBeforeAction(tab, "scroll", "",
+      { direction: dir, label: "Scrolling " + dir });
+    await runInTab(tab.id, (d) => { scrollBy({ top: innerHeight * 0.8 *
+      (d === "up" ? -1 : 1), behavior: "smooth" }); return "scrolled"; }, [dir]);
+    await new Promise(r => setTimeout(r, 600));
+    capturePreview(tab, telemetry).catch(() => {});
+    return JSON.stringify({ ok: true, scrolled: dir, url: tab.url });
   }
   if (job.action === "wait_for") {
     const tab = await resolveTab(p.tabId);
@@ -858,8 +1046,12 @@ async function applyTaskControl(msg) {
     heartbeatAndPoll().catch(() => {});
   } else if (action === "pause") {
     await setTaskState({ state: "paused" }); await logStep("task paused by user");
+    for (const t of (await sessionGet(["nexusOverlayTabs"])).nexusOverlayTabs || [])
+      await visualState(t, "paused", "Paused");
   } else if (action === "resume") {
     await setTaskState({ state: "running" }); await logStep("task resumed by user");
+    for (const t of (await sessionGet(["nexusOverlayTabs"])).nexusOverlayTabs || [])
+      await visualState(t, "working", "NEXUS is browsing this tab");
     chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
     ensureWs(); heartbeatAndPoll().catch(() => {});
   } else if (action === "takeover") {
@@ -920,6 +1112,10 @@ async function ensureWs() {
       const m = JSON.parse(String(ev.data || ""));
       if (m && m.type === "task-control" && m.action)
         applyTaskControl({ action: m.action }).catch(() => {});
+      if (m && m.type === "preview-viewers") {
+        previewViewers.phone = Math.max(0, Math.min(5, Number(m.count) || 0));
+        updateStreamer();
+      }
     } catch (e) {}
   };
   ws.onclose = () => {

@@ -93,37 +93,72 @@ registerWorkspace({
   description: "Active browser execution",
   render(el, ctx) {
     el.innerHTML = `<div class="workspace">
-      ${head("Browser task", "Searching your inbox", "Paired Chrome, read-only. Nothing is sent, deleted or changed.", "Working")}
-      <div class="browser-frame">
-        <div class="browserbar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <code>mail.google.com/mail/u/0/#search/NEXUS</code><span class="state-pill is-done">Read-only</span></div>
-        <div class="browser-view">
-          <div class="browser-search"><span aria-hidden="true">${icon("search",16)}</span><code>NEXUS</code></div>
-          ${[["Meldport", "Your shared monthly free tokens expire soon", "6:02 AM"],
-             ["Bitwarden", "Welcome to Bitwarden", "12:09 AM"],
-             ["Google", "Security alert", "Dec 30"]]
-            .map(([from, subject, when]) => `<div class="mail-row"><strong>${from}</strong><span>${subject}</span><small>${when}</small></div>`).join("")}
-          <p class="fine">Sample rows. No live browser is connected in this prototype.</p>
+      ${head("Browser task", "Live Browser Stage",
+        "Watch NEXUS browse your paired Chrome live. Frames stream RAM-only and are never stored.",
+        ctx.hasSession() ? "Live" : "Sign in", ctx.hasSession() ? "is-working" : "is-pending", ctx.hasSession())}
+      <div class="live-stage" id="liveStage">
+        <div class="live-stage-view">
+          <img id="stageImg" alt="Live laptop tab preview" hidden>
+          <div class="live-stage-redacted" id="stageRedacted" hidden>
+            Sensitive screen hidden. Take over on your laptop.</div>
+          <div class="live-stage-hl" id="stageHl" hidden></div>
+          <div class="live-stage-cursor" id="stageCursor" hidden>&#10148;</div>
+          <div class="live-stage-pill" id="stagePill">Waiting for a browser task...</div>
         </div>
+        <div class="live-stage-controls">
+          <button class="quiet-btn" data-stage-ctl="pause">Pause</button>
+          <button class="quiet-btn" data-stage-ctl="takeover">Take Over</button>
+          <button class="quiet-btn" id="stageApprove">Approve Write</button>
+          <button class="quiet-btn" data-stage-ctl="stop">Stop</button>
+        </div>
+        <details><summary>Step timeline</summary>
+          <ol class="live-stage-steps" id="stageSteps"></ol></details>
+        <p class="fine" id="stageNote" aria-live="polite"></p>
       </div>
-      <div class="progress" role="progressbar" aria-valuenow="80" aria-valuemin="0" aria-valuemax="100" aria-label="Task progress"><span style="width:80%"></span></div>
-      ${steps([
-        ["Open inbox", "done", "Title verified"],
-        ["Find search field", "done", "Accessibility tree, no password read"],
-        ["Search NEXUS", "done", "Query echoed in the field"],
-        ["Extract sender, subject, date", "active", "51 rows observed - sample"],
-        ["Verify read-only result", "pending", "No message opened or modified"]
-      ])}
-      ${controls(ctx, `<button class="quiet-btn" id="pauseTask" aria-pressed="false">Pause</button>`)}
+      ${controls(ctx)}
     </div>`;
     ctx.bindControls(el);
-    const pause = el.querySelector("#pauseTask");
-    pause.onclick = () => {
-      const paused = pause.getAttribute("aria-pressed") !== "true";
-      pause.setAttribute("aria-pressed", String(paused));
-      pause.textContent = paused ? "Resume" : "Pause";
-      el.querySelector(".state-pill").lastChild.textContent = paused ? "Paused" : "Working";
+    const img = el.querySelector("#stageImg"), pill = el.querySelector("#stagePill"),
+      cursor = el.querySelector("#stageCursor"), hl = el.querySelector("#stageHl"),
+      redacted = el.querySelector("#stageRedacted"),
+      stepsEl = el.querySelector("#stageSteps"), note = el.querySelector("#stageNote");
+    const onFrame = e => { // RAM only: frame image never persisted
+      const f = e.detail || {}, t = f.telemetry || {};
+      redacted.hidden = f.redacted !== true;
+      if (f.image && !f.redacted) { img.src = f.image; img.hidden = false; }
+      const verb = { click: "Tapping", type: "Typing", scroll: "Scrolling",
+        upload: "Uploading", navigate: "Opening", select: "Selecting" }[t.type] || "Working";
+      pill.textContent = f.redacted ? "Sensitive screen: your turn"
+        : verb + (t.label ? " " + t.label : "") + "...";
+      cursor.hidden = false;
+      cursor.style.left = ((t.xNorm ?? 0.5) * 100) + "%";
+      cursor.style.top = ((t.yNorm ?? 0.5) * 100) + "%";
+      if (Array.isArray(t.boxNorm)) { hl.hidden = false;
+        hl.style.left = (t.boxNorm[0] * 100) + "%";
+        hl.style.top = (t.boxNorm[1] * 100) + "%";
+        hl.style.width = (t.boxNorm[2] * 100) + "%";
+        hl.style.height = (t.boxNorm[3] * 100) + "%";
+      } else hl.hidden = true;
+      const li = document.createElement("li");
+      li.textContent = pill.textContent;
+      stepsEl.appendChild(li);
+      while (stepsEl.children.length > 30) stepsEl.firstChild.remove();
     };
+    addEventListener("nexus-preview-frame", onFrame);
+    el.querySelectorAll("[data-stage-ctl]").forEach(b => b.onclick = async () => {
+      try { await ctx.live.browserControl(b.dataset.stageCtl);
+        note.textContent = "Sent: " + b.textContent; }
+      catch (err) { note.textContent = "Control failed: " + err.message; }
+    });
+    el.querySelector("#stageApprove").onclick = async () => {
+      try { await ctx.live.browserApprove({});
+        note.textContent = "Approval recorded for the exact pending write."; }
+      catch (err) { note.textContent = "Approve failed: " + err.message; }
+    };
+    if (ctx.hasSession())
+      ctx.live.browserPreviewSubscribe()
+        .then(r => { note.textContent = r.note || ""; })
+        .catch(err => { note.textContent = "Preview subscribe failed: " + err.message; });
   }
 });
 

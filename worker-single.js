@@ -30,6 +30,7 @@ import { CURATED_REPOS, CORE_PACK_REPOS } from "./src/skills/curated-catalog.js"
 import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subrequestBudget, percentile } from "./src/agent/optimizer.js";
 import { compilePrompt } from "./src/agent/prompt-compiler.js";
 import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
+import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT } from "./src/autopilot/index.js";
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
@@ -3026,6 +3027,21 @@ export class NexusBrain extends DurableObjectBase {
     return new Response("not found", { status: 404 });
   }
   async webSocketMessage(ws, message) {
+    let msg = null; try { msg = JSON.parse(String(message)); } catch {}
+    const tags = this.ctx.getTags ? this.ctx.getTags(ws) : [];
+    if (msg?.type === "preview-frame" && tags.includes("device")) {
+      const v = validatePreviewFrame(msg); // size/JPEG/redacted gate
+      if (v.ok) for (const o of this.ctx.getWebSockets("owner")) {
+        try { o.send(JSON.stringify(v.frame)); } catch {} } // RAM relay, never stored
+      return;
+    }
+    if (msg?.type === "preview-subscribe" && !tags.includes("device")) {
+      const count = this.ctx.getWebSockets("owner").length;
+      for (const d of this.ctx.getWebSockets("device")) {
+        try { d.send(JSON.stringify({ type: "preview-viewers", count })); } catch {} }
+      try { ws.send(JSON.stringify({ type: "preview-subscribed", viewers: count })); } catch {}
+      return;
+    }
     const v = validateBrainClientMessage(message);
     if (v.reply) { try { ws.send(JSON.stringify(v.reply)); } catch {} }
   }
@@ -4655,6 +4671,12 @@ export default {
           return json(request, { ok: true, ...granted, singleUse: true });
         }
         if (seg[2] === "action" && request.method === "POST") {
+          if (body.action === "upload_ref") {
+            const ug = uploadGate({ fileName: body.payload?.fileName,
+              approved: body.payload?.approved });
+            if (!ug.ok && ug.decision === "block")
+              return json(request, { ok: false, decision: "block", error: ug.error }, 403);
+          }
           const gate = classifyBrowserAction(body);
           if (gate.decision === "takeover" || gate.decision === "block")
             return json(request, { ok: false, decision: gate.decision, error: gate.reason }, 403);
@@ -4680,6 +4702,12 @@ export default {
           if (!control) return json(request, { ok: false, error: "control must be pause|takeover|resume|stop" }, 400);
           await brainNotify(env, { type: "browser", status: control, label: String(body.jobId || "") });
           return json(request, { ok: true, control, relayed: "NEXUS_BRAIN" });
+        }
+        if (seg[2] === "preview" && seg[3] === "subscribe" && request.method === "POST") {
+          const gate = previewSubscribeGate({ authed: true, taskActive: extOnline });
+          return json(request, { ok: gate.ok, streaming: gate.streaming,
+            extensionOnline: extOnline, note: gate.note,
+            transport: "NEXUS_BRAIN websocket, frames RAM-only" });
         }
         if (seg[2] === "snapshot" && request.method === "POST")
           return json(request, { ok: true, snapshot: capSnapshot(body.snapshot || {}),

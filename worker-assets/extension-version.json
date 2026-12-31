@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "Auto-Browse v2.1.1: status now shows next to Send/permission buttons; pair from My Space > Devices if pairing was lost. Reload unpacked extension.",
+  "notes": "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Extract zip over same folder, reload unpacked extension; pairing stays.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.1.1",
+  "actionLibraryVersion": "2.2.0",
   "files": [
     "manifest.json",
     "background.js",
@@ -15,7 +15,8 @@
     "popup.js",
     "sidepanel.html",
     "sidepanel.js",
-    "README.md"
+    "README.md",
+    "content/visual-overlay.js"
   ],
   "permissions": [
     "storage",
@@ -33,6 +34,6 @@
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
-  "sha256": "6ce07d37a68a7bad2c9b9785df7bcc2f1305e4c410b9034a6970c227430657db",
-  "signature": "gnpWKN8ljO9iU63GDixfhTXEuMigSY0g2iyPNQKq8UevubXZ9YNlBtkRjtHiUqb6F3cNC7uDmnRb+RZxHIhRWA=="
+  "sha256": "ac1f1a6bdb282776962a63998002bc119b8e6cdf42eca9c8861a4844238ac8d3",
+  "signature": "RYMMQCz2ae+ITUV0hylcA3GC1XvrBJtTmqGKbg1c5CPVfOZXHwW/G+uJWt2JQRQ83Ts5Mly8m2DP83ou/uhZAg=="
 }

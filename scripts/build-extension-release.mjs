@@ -14,9 +14,9 @@ const zip = fs.readFileSync("chrome-extension/nexus-companion.zip");
 const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
 const release = { name: "NEXUS Companion", version: manifest.version,
   downloadUrl: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  notes: "Auto-Browse v2.1.1: status now shows next to Send/permission buttons; pair from My Space > Devices if pairing was lost. Reload unpacked extension.",
+  notes: "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Extract zip over same folder, reload unpacked extension; pairing stays.",
   releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "workers-dev",
-  protocolVersion: 2, actionLibraryVersion: "2.1.1",
+  protocolVersion: 2, actionLibraryVersion: "2.2.0",
   files: EXPECTED_RELEASE_FILES, permissions: manifest.permissions || [],
   optionalPermissions: manifest.optional_permissions || [],
   hostPermissions: manifest.host_permissions || [], sha256 };

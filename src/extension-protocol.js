@@ -6,7 +6,7 @@
 // remote-code interpreter: unknown actions/fields are rejected.
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 0; // protocol 0 = pre-1.4 heartbeat
-export const ACTION_LIBRARY_VERSION = "2.1.0";
+export const ACTION_LIBRARY_VERSION = "2.2.0";
 // action -> {capability, consequential, fields:{name:[type,maxLen,required]}}
 export const ACTION_LIBRARY = {
   snapshot: { capability: "accessibility", consequential: false, since: "1.0.0", fields: {} },
@@ -53,6 +53,14 @@ export const ACTION_LIBRARY = {
     fields: { tabId: ["number", 12, false] } },
   read_page_diagnostics: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0",
     fields: { tabId: ["number", 12, false] } },
+  // Visual Cinema v2.2: approval-gated upload + smooth scroll telemetry.
+  upload_ref: { capability: "type", consequential: true, approvalRequired: true, since: "2.2.0",
+    fields: { ref: ["string", 10, true], fileName: ["string", 200, true],
+      fileType: ["string", 100, false], fileDataUrl: ["string", 8388608, true],
+      tabId: ["number", 12, false], urlHash: ["string", 20, false],
+      domEpoch: ["string", 40, false], approved: ["string", 2, false] } },
+  scroll_ref: { capability: "scroll", consequential: false, readOnly: true, since: "2.2.0",
+    fields: { direction: ["string", 10, false], tabId: ["number", 12, false] } },
 };
 export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 // Actions an older build can run, inferred from its version when the
@@ -181,7 +189,8 @@ export function migrateStorage(stored = {}) {
 export const RELEASE_CHANNEL_ORIGIN = "https://nexus-api.crazzyjadu.workers.dev";
 export const RELEASE_ROLLBACK_ORIGIN = "https://sonu-mj.github.io";
 export const EXPECTED_RELEASE_FILES = ["manifest.json", "background.js",
-  "popup.html", "popup.js", "sidepanel.html", "sidepanel.js", "README.md"];
+  "popup.html", "popup.js", "sidepanel.html", "sidepanel.js", "README.md",
+  "content/visual-overlay.js"];
 export function validateArchivePaths(entries = []) {
   for (const e of entries) {
     const p = String(e).replace(/\\/g, "/");

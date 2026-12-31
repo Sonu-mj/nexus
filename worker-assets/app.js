@@ -1752,6 +1752,8 @@ function startBrain() {
   if (brainStarted || !hasSession()) return;
   brainStarted = true;
   connectBrain(ev => {
+    if (ev?.type === "preview-frame")
+      dispatchEvent(new CustomEvent("nexus-preview-frame", { detail: ev }));
     if (["activity", "engine", "memory"].includes(state.view)) render();
     if (ev?.type === "thread") { loadLiveHistory(); pollSyncBadge(); }
     if (ev?.type === "approval" && ev.status === "pending")

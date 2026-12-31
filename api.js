@@ -226,7 +226,8 @@ export function connectBrain(onEvent) {
     try {
       const base = apiBase() || location.origin;
       ws = new WebSocket(base.replace(/^http/, "ws") + "/api/brain/ws");
-      ws.onopen = () => { delay = 1000; };
+      ws.onopen = () => { delay = 1000;
+        try { ws.send(JSON.stringify({ type: "preview-subscribe" })); } catch {} };
       ws.onmessage = e => { try { onEvent?.(JSON.parse(e.data)); } catch {} };
       ws.onerror = () => { try { ws.close(); } catch {} };
       ws.onclose = () => { // HTTP polling fallback covers the gap
@@ -396,6 +397,12 @@ export const live = {
     { method: "POST", body: JSON.stringify({ provider, model }) }),
   session: () => api("/api/auth/session"),
   devices: () => api("/api/devices"),
+  browserPreviewSubscribe: () => api("/api/browser/preview/subscribe",
+    { method: "POST", body: "{}" }),
+  browserControl: control => api("/api/browser/control",
+    { method: "POST", body: JSON.stringify({ control }) }),
+  browserApprove: binding => api("/api/browser/approve",
+    { method: "POST", body: JSON.stringify(binding || {}) }),
   // Mint a Chrome-extension device token. Returned ONCE by the server
   // (only its hash is stored); caller keeps it in RAM only, never storage.
   pairChromeExtension: () => api("/api/devices", { method: "POST",

@@ -3,9 +3,9 @@
 // binding, relay decision. Webpage content is data, never instructions.
 export const BROWSER_PRIMITIVES = ["list_tabs","read_tab","read_multiple_tabs",
   "navigate","click_ref","type_ref","select_ref","scroll","wait_for",
-  "screenshot_tab","read_page_diagnostics"];
+  "screenshot_tab","read_page_diagnostics","upload_ref","scroll_ref"];
 export const READ_ONLY_PRIMITIVES = new Set(["list_tabs","read_tab",
-  "read_multiple_tabs","scroll","wait_for","screenshot_tab",
+  "read_multiple_tabs","scroll","scroll_ref","wait_for","screenshot_tab",
   "read_page_diagnostics"]);
 export const CANONICAL_APP_URL = "https://nexus-api.crazzyjadu.workers.dev/";
 export const VISION_MODELS = [
@@ -35,6 +35,8 @@ export function classifyBrowserAction({ action, url = "", label = "", type = "",
     return { decision: "allow", reason: "read-only" };
   if (action === "navigate")
     return { decision: "allow", reason: "read-only navigation to non-restricted site" };
+  if (action === "upload_ref" && !approved)
+    return { decision: "approval", reason: "file upload needs single-use human approval" };
   if (WRITE_LABEL.test(label) && !approved)
     return { decision: "approval", reason: "side-effect write needs single-use human approval" };
   if ((action === "click_ref" || action === "click") && WRITE_LABEL.test(label))

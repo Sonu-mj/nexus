@@ -1,5 +1,21 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Visual Cinema Mode ext v2.2.0 (mocked; owner laptop/phone live unverified)
+Shadow-DOM overlay (content/visual-overlay.js): glowing border blue
+working/amber approval-paused/red takeover, input-lock shield with
+HUD pulse, Escape/Take Over instant unlock, eased AI cursor +
+highlight/ripple/typing/upload/scroll animations, typed text never
+shown. upload_ref single-use approval + secret-file blocklist via
+DataTransfer; scroll_ref smooth. Live preview streamer: task-active
+AND viewer-subscribed only, 1fps coalesced throttle (Chrome cap
+2/sec), OffscreenCanvas 720px JPEG 0.5, telemetry normalized coords,
+NEXUS_BRAIN relay device->owner RAM-only (never localStorage/D1/
+Drive), auto-blur redacted placeholder + mandatory takeover on
+password/OTP/CAPTCHA/payment/banking. Phone 390 Live Browser Stage
++ side panel stage, step timeline, Pause/Take Over/Approve/Stop.
+Preview subscribe fail-closed 401. Evidence mocked
+tests/visual-cinema.test.js, suite 399/399.
+
 ## 1 Jan 2027 Extension pairing UX fix v2.1.1 (mocked; owner re-pair unverified)
 My Space > Devices now mints a Chrome-extension device token
 (POST /api/devices, session-authenticated), shown once in a copyable
