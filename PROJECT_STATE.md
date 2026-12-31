@@ -1,5 +1,18 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 read_tab tabId type fix ext v2.2.1 (mocked; owner laptop unverified)
+Owner log: job read_tab failed: read_tab needs string tabId. Root cause:
+server sent numeric Chrome tabId, extension validation demanded string.
+Both boundaries normalize now (server accepts numeric-string -> number;
+extension accepts number -> string; tabIds array -> CSV), covering
+read_tab/read_multiple_tabs/click_ref/type_ref/select_ref/upload_ref/
+scroll_ref/wait_for/screenshot_tab/read_page_diagnostics. Epoch/approval
+binding unchanged. Signed zip v2.2.1 rebuilt; update via fixed-folder
+nexus-companion.bat updater + reload icon, pairing preserved. Same pass:
+HUD Pause/Take Over/Stop were dead (host pointer-events:none, HUD never
+re-enabled); .hud/.hud button now pointer-events:auto above shield,
+Escape unlock regression-tested.
+
 ## 1 Jan 2027 One-click extension updater + BRAIN WS 404 fix (mocked; owner laptop unverified)
 Root fix for wrong-folder extracts/re-pairing: updater
 chrome-extension/update-nexus-companion.bat/.ps1 always installs into

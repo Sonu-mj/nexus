@@ -6,7 +6,7 @@
 // remote-code interpreter: unknown actions/fields are rejected.
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 0; // protocol 0 = pre-1.4 heartbeat
-export const ACTION_LIBRARY_VERSION = "2.2.0";
+export const ACTION_LIBRARY_VERSION = "2.2.1";
 // action -> {capability, consequential, fields:{name:[type,maxLen,required]}}
 export const ACTION_LIBRARY = {
   snapshot: { capability: "accessibility", consequential: false, since: "1.0.0", fields: {} },
@@ -92,7 +92,12 @@ export function validateCommand(cmd = {}) {
   }
   const clean = {};
   for (const [name, [type, maxLen, required]] of Object.entries(spec.fields)) {
-    const v = payload[name];
+    let v = payload[name];
+    // Chrome tab ids are numbers; some clients send them as numeric
+    // strings (or tabIds as an array). Normalize at the boundary so
+    // job creation and extension execution agree on one type.
+    if (name === "tabId" && typeof v === "string" && /^\d+$/.test(v)) v = Number(v);
+    if (name === "tabIds" && Array.isArray(v)) v = v.map((x) => String(x)).join(",");
     if (v == null || v === "") {
       if (required) return { error: action + " needs " + name };
       clean[name] = null; continue;

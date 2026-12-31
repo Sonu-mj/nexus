@@ -18,13 +18,13 @@
     .border.red{border-color:#ef4444;box-shadow:inset 0 0 24px rgba(239,68,68,.6)}
     .shield{position:fixed;inset:0;pointer-events:auto;z-index:2147483645;
       background:transparent;cursor:not-allowed}
-    .hud{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);
+    .hud{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:auto;
       z-index:2147483647;display:flex;gap:8px;align-items:center;
       background:rgba(8,15,35,.92);color:#e8ecff;font:600 13px system-ui;
       padding:8px 12px;border-radius:999px;border:1px solid rgba(34,211,238,.6);
       box-shadow:0 8px 30px rgba(0,0,0,.45);max-width:94vw}
     .hud .label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
-    .hud button{background:#1a2140;color:#fff;border:1px solid #334;
+    .hud button{pointer-events:auto;background:#1a2140;color:#fff;border:1px solid #334;
       border-radius:999px;padding:5px 12px;cursor:pointer;font:600 12px system-ui}
     .hud button.takeover{background:#b45309}
     .hud.pulse{animation:pulse .45s ease}

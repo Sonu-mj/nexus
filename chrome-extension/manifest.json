@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEXUS Companion",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Pair this Chrome with NEXUS: Visual Cinema auto-browse, glowing active-tab overlay, live preview to phone, approval-gated writes, human-takeover firewall. No banking, no password capture.",
   "permissions": [
     "storage",

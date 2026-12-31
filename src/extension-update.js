@@ -19,13 +19,13 @@ export const EXTENSION_UPDATER_PS1_URL =
   "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.ps1";
 export const EXTENSION_FIXED_FOLDER = "%USERPROFILE%\\nexus-companion";
 export const LATEST_EXTENSION = {
-  version: "2.2.0",
+  version: "2.2.1",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
   updaterBatUrl: EXTENSION_UPDATER_BAT_URL,
   updaterPs1Url: EXTENSION_UPDATER_PS1_URL,
   fixedFolder: EXTENSION_FIXED_FOLDER,
-  notes: "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  notes: "v2.2.1: read_tab tabId type fix (numeric Chrome tab ids accepted). Visual Cinema glowing border, AI cursor, live preview. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());

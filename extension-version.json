@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Extract zip over same folder, reload unpacked extension; pairing stays.",
+  "notes": "v2.2.1: read_tab tabId type fix (numeric Chrome tab ids accepted). Visual Cinema glowing border, AI cursor, live preview. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.2.0",
+  "actionLibraryVersion": "2.2.1",
   "files": [
     "manifest.json",
     "background.js",
@@ -34,6 +34,6 @@
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
-  "sha256": "ac1f1a6bdb282776962a63998002bc119b8e6cdf42eca9c8861a4844238ac8d3",
-  "signature": "RYMMQCz2ae+ITUV0hylcA3GC1XvrBJtTmqGKbg1c5CPVfOZXHwW/G+uJWt2JQRQ83Ts5Mly8m2DP83ou/uhZAg=="
+  "sha256": "7abc83713227b50ebb41fa04bac5f9b88cce4c65626885502e7690991eb3bc95",
+  "signature": "A9/BXa5rombLspVxP/rBZ+rrqoBh9MTm4kq5F1l80ZHqPC2dcBDBJ/Q83MpNeG3crrEL1+pj+ZNLt1uXvbYxKQ=="
 }

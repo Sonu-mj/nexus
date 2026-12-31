@@ -14,9 +14,9 @@ const zip = fs.readFileSync("chrome-extension/nexus-companion.zip");
 const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
 const release = { name: "NEXUS Companion", version: manifest.version,
   downloadUrl: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  notes: "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  notes: "v2.2.1: read_tab tabId type fix (numeric Chrome tab ids accepted). Visual Cinema glowing border, AI cursor, live preview. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "workers-dev",
-  protocolVersion: 2, actionLibraryVersion: "2.2.0",
+  protocolVersion: 2, actionLibraryVersion: "2.2.1",
   files: EXPECTED_RELEASE_FILES, permissions: manifest.permissions || [],
   optionalPermissions: manifest.optional_permissions || [],
   hostPermissions: manifest.host_permissions || [], sha256 };

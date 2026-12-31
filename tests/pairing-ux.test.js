@@ -49,6 +49,6 @@ test("side panel status is visible next to Send and permission buttons", () => {
   assert.match(js, /\["status", "sendstatus", "permstatus"\]/);
   assert.match(js, /Not paired yet\. Pair in the extension popup first\./);
   const manifest = JSON.parse(read("chrome-extension/manifest.json"));
-  assert.equal(manifest.version, "2.2.0");
-  assert.match(read("src/extension-update.js"), /version: "2\.2\.0"/);
+  assert.equal(manifest.version, "2.2.1");
+  assert.match(read("src/extension-update.js"), /version: "2.2.1"/);
 });

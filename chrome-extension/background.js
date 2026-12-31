@@ -9,7 +9,7 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.2.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.2.1";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
   navigate: ["url"], gmail_search: ["query"],
@@ -29,7 +29,20 @@ const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
   if (!fields) throw new Error("unsupported action rejected: " + (job && job.action));
-  const payload = (job.payload && typeof job.payload === "object") ? job.payload : {};
+  const payload = { ...((job.payload && typeof job.payload === "object") ? job.payload : {}) };
+  // Chrome tab ids are numbers; the server sends them as numbers while
+  // this layer works with strings. Normalize at the boundary (accept
+  // either, coerce to string) so read_tab/click_ref/type_ref/scroll_ref
+  // etc. never fail on type alone. Epoch/approval binding is unchanged:
+  // the coerced id must still match the leased tab exactly.
+  if (payload.tabId != null) {
+    if (Number.isInteger(payload.tabId) && payload.tabId >= 0)
+      payload.tabId = String(payload.tabId);
+    else if (typeof payload.tabId !== "string" || !/^\d+$/.test(payload.tabId))
+      throw new Error(job.action + " needs numeric tabId");
+  }
+  if (Array.isArray(payload.tabIds))
+    payload.tabIds = payload.tabIds.map((x) => String(x)).join(",");
   for (const k of Object.keys(payload))
     if (payload[k] != null && !fields.includes(k))
       throw new Error("field not allowed for " + job.action + ": " + k);
