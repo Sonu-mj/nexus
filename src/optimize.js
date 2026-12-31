@@ -314,7 +314,7 @@ export function reconcileExpiredJobs(jobs = [], now = Date.now()) {
     : j);
 }
 export function jobResultTransition(job, result = {}, now = Date.now()) {
-  if (result.ok) return { ...job, status: "done", result: String(result.detail || "ok").slice(0, 2000),
+  if (result.ok) return { ...job, status: "done", result: String(result.detail || "ok").slice(0, 4000),
     leaseUntil: null, updatedAt: new Date(now).toISOString() };
   const attempts = (job.attempts || 0) + 1;
   const recovery = recoveryPlan(result.error || "device job failed", { attempt: attempts });

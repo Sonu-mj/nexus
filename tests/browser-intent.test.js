@@ -107,6 +107,55 @@ test("wait timeout checkpoints pending; job result finalizes task later", async 
   assert.match(got.body.result.text, /Inbox \(3\)/);
 });
 
+// Live bug 2026-12-31: Gmail navigate result JSON (title+headings+text)
+// overflowed the 2000-char detail cap, stored truncated mid-JSON. Title
+// parse failed, snapshot fallback truncated the same way, task stuck at
+// checkpoint despite the Gmail title sitting in the navigate result.
+const truncatedGmail = (job) => JSON.stringify({ title: "Inbox (3) - user@gmail.com - Gmail",
+  url: "https://mail.google.com/mail/u/0/#inbox",
+  headings: Array.from({ length: 30 }, (_, i) => "heading " + i + " " + "x".repeat(60)),
+  text: "y".repeat(3000) }).slice(0, 2000);
+
+test("truncated JSON job result still yields title (tolerant parse)", () => {
+  const obs = parseJobObservation({ result: truncatedGmail({}), payload: { url: "https://mail.google.com/" } });
+  assert.equal(obs.title, "Inbox (3) - user@gmail.com - Gmail");
+  assert.match(obs.url, /mail\.google\.com/);
+});
+
+test("open email with truncated Gmail result completes, no snapshot fallback", async () => {
+  const taskP = call("/api/tasks", "POST", { goal: "open email and tel me the page title",
+    browserWaitMs: 8000, browserPollMs: 25 });
+  const seen = await serveDevice(taskP, truncatedGmail);
+  const t = (await taskP).body.task;
+  assert.deepEqual(seen.map((j) => j.action), ["navigate"]);
+  assert.equal(t.status, "completed");
+  assert.ok(t.result.observations >= 1);
+  assert.match(t.result.text, /Inbox \(3\)/);
+});
+
+test("checkpoint snapshot fallback finalizes from truncated snapshot title", async () => {
+  const r = await call("/api/tasks", "POST", { goal: "open email and tel me the page title",
+    browserWaitMs: 60, browserPollMs: 25 });
+  const t = r.body.task;
+  assert.equal(t.status, "checkpoint");
+  const token = await pair();
+  const poll1 = await call("/api/devices/jobs/poll", "POST", {}, { authorization: "Bearer " + token });
+  assert.equal(poll1.body.job.action, "navigate");
+  // Legacy navigate: no title, finalize queues snapshot fallback.
+  const res1 = await call("/api/devices/jobs/" + poll1.body.job.id + "/result", "POST",
+    { ok: true, detail: "navigated to https://mail.google.com/" }, { authorization: "Bearer " + token });
+  assert.equal(res1.body.taskFinalized.status, "checkpoint");
+  const poll2 = await call("/api/devices/jobs/poll", "POST", {}, { authorization: "Bearer " + token });
+  assert.equal(poll2.body.job.action, "snapshot");
+  const res2 = await call("/api/devices/jobs/" + poll2.body.job.id + "/result", "POST",
+    { ok: true, detail: truncatedGmail(poll2.body.job) }, { authorization: "Bearer " + token });
+  assert.equal(res2.body.taskFinalized.status, "completed");
+  const got = await call("/api/tasks/" + t.id);
+  assert.equal(got.body.status, "completed");
+  assert.ok(got.body.result.observations >= 1);
+  assert.match(got.body.result.text, /Inbox \(3\)/);
+});
+
 test("model-invented device_navigate without user goal is approval-gated", async () => {
   const r = await call("/api/tools/run", "POST", { tool: "device_navigate", args: { url: "https://example.com/" } });
   assert.equal(r.status, 403);

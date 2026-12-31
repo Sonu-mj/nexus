@@ -43,14 +43,28 @@ function isSimple(g) {
     .replace(/https:\/\/[^\s)]+/g, " ").replace(/[^a-z ]/g, " ").trim();
   return rest.split(/\s+/).filter(Boolean).length <= 2;
 }
+function jsonField(raw, name) {
+  // Extract one string field even from truncated JSON. Extension detail is
+  // capped (2000 chars) and Gmail headings+text overflow it, so the stored
+  // result is often JSON cut mid-string: title/url sit at the front and are
+  // still recoverable. Without this the title reads empty and the task
+  // checkpoints forever behind a snapshot fallback that truncates the same way.
+  const m = raw.match(new RegExp('"' + name + '"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"'));
+  if (!m) return "";
+  try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; }
+}
 export function parseJobObservation(job) {
   // Extension navigate/snapshot results are JSON {title,url,...}; legacy
   // navigate returned plain "navigated to <url>" with no title.
-  const raw = typeof job?.result === "string" ? job.result : "";
+  const raw = typeof job?.result === "string" ? job.result
+    : job?.result && typeof job.result === "object" ? JSON.stringify(job.result) : "";
   try { const j = JSON.parse(raw);
     if (j && (j.title || j.url)) return { title: String(j.title || "").slice(0, 300),
       url: String(j.url || job?.payload?.url || ""), headings: j.headings || [], legacy: false };
-  } catch { /* legacy plain text */ }
+  } catch { /* truncated JSON or legacy plain text */ }
+  const title = jsonField(raw, "title").slice(0, 300);
+  const url = jsonField(raw, "url") || String(job?.payload?.url || "");
+  if (title || url) return { title, url, headings: [], legacy: false, truncated: true };
   const m = raw.match(/navigated to (\S+)/);
   return { title: "", url: m ? m[1] : String(job?.payload?.url || ""), headings: [], legacy: true };
 }

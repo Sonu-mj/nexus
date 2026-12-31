@@ -261,3 +261,8 @@ falls back to snapshot job. Extension v1.1.0: navigate opens new tab, waits
 load, reports title/url/headings, polls every 30s, tabs permission.
 Dashboard polls pending browser tasks. Tests 162/162.
 Pending live: user reloads extension v1.1.0, dashboard "open email" test.
+
+## 2026-12-31 email checkpoint fix
+Truncated-JSON title parse + finalize cross-job lookup + reconcile on task
+read; extension v1.1.1 smaller payload. Tests 165/165. Stuck live email
+task self-heals on next dashboard poll after deploy.

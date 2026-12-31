@@ -168,3 +168,16 @@ read-summarize not hijacked), simulated paired device navigate email +
 example.com completed verified observations>=1 with observed title, legacy
 no-title snapshot fallback, timeout checkpoint + result-endpoint finalize,
 model-invented device_navigate approval-gated. Full suite 162/162.
+
+## 2026-12-31 email task checkpoint fix (truncated JSON title)
+Live: navigate job done, Gmail title in result, task stuck checkpoint behind
+snapshot fallback. Root cause: extension detail capped 2000 chars, Gmail
+JSON (title+headings+1500 text) truncated mid-JSON, title parse failed;
+snapshot result truncated identically, finalize returned null forever.
+Fix: tolerant parseJobObservation extracts title/url from truncated JSON;
+finalize cross-job lookup (done navigate title wins over snapshot stage);
+reconcileBrowserTask self-heals checkpointed task on GET /api/tasks(/:id)
+so the stuck live task completes on next dashboard poll, no new job.
+Extension v1.1.1: text 600, headings 10, detail cap 4000 (server result cap
+4000 too). Tests: browser-intent 9/9 (3 new truncated-JSON cases), full
+suite 165/165 (162 preserved). Rs 0.

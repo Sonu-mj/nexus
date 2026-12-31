@@ -51,7 +51,7 @@ async function execute(job) {
     } catch (e) { /* no host permission for this origin: title/url still reported */ }
     return JSON.stringify({ title: (snap && snap.title) || loaded.title || "",
       url: (snap && snap.url) || loaded.url || u.href,
-      headings: snap ? snap.headings : [], text: snap ? snap.text.slice(0, 1500) : "" });
+      headings: snap ? snap.headings.slice(0, 10) : [], text: snap ? snap.text.slice(0, 600) : "" });
   }
   const run = async (fn, args) => {
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
@@ -59,8 +59,8 @@ async function execute(job) {
   };
   if (job.action === "snapshot" || job.action === "extract") {
     const snap = await run(snapshotPage, []);
-    return JSON.stringify({ title: snap.title, url: snap.url, headings: snap.headings,
-      text: snap.text.slice(0, 1500) });
+    return JSON.stringify({ title: snap.title, url: snap.url, headings: snap.headings.slice(0, 10),
+      text: snap.text.slice(0, 600) });
   }
   if (job.action === "scroll") return run(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, []);
   if (job.action === "click") return run((sel) => {
@@ -86,7 +86,7 @@ async function heartbeatAndPoll() {
     try {
       const detail = await execute(job);
       const ok = !/^not found|^refused/.test(String(detail));
-      await post(c, "/api/devices/jobs/" + job.id + "/result", { ok, detail: String(detail).slice(0, 2000),
+      await post(c, "/api/devices/jobs/" + job.id + "/result", { ok, detail: String(detail).slice(0, 4000),
         error: ok ? null : String(detail) });
     } catch (e) {
       await post(c, "/api/devices/jobs/" + job.id + "/result", { ok: false, error: String(e.message || e).slice(0, 300) });

@@ -975,12 +975,23 @@ async function finalizeBrowserTask(env, job) {
   const intent = task.checkpoint?.browserIntent || parseBrowserIntent(task.goal);
   if (!intent) return null;
   let obs = parseJobObservation(job);
+  if (!obs.title) {
+    // Cross-job lookup: a done navigate job for this task may already carry
+    // the title (e.g. task checkpointed behind snapshot fallback while the
+    // navigate result had it). Never stay stuck when a title exists.
+    const siblings = (await listDeviceJobs(env)).filter((j) => j.taskId === task.id && j.status === "done" && j.id !== job.id);
+    for (const sib of siblings) { const so = parseJobObservation(sib);
+      if (so.title) { obs = so; job = sib; break; } }
+  }
   if (!obs.title && job.action === "navigate") {
     const snap = await queueDeviceJob(env, { action: "snapshot", priority: 1, taskId: task.id,
       idempotencyKey: task.id + ":snapshot-after-navigate" });
-    if (!snap.error) { task.checkpoint = { ...task.checkpoint, browserJobId: snap.job.id, browserStage: "snapshot", browserIntent: intent };
+    if (!snap.error && snap.job.status !== "done") { task.checkpoint = { ...task.checkpoint, browserJobId: snap.job.id, browserStage: "snapshot", browserIntent: intent };
       task.status = "checkpoint"; await saveTask(env, task); return task; }
-    return null;
+    if (!snap.error && snap.job.status === "done") {
+      const so = parseJobObservation(snap.job);
+      if (so.title) { obs = so; job = snap.job; }
+    }
   }
   if (!obs.title) return null;
   const observations = task.checkpoint?.observations || [];
@@ -999,6 +1010,18 @@ async function finalizeBrowserTask(env, job) {
   task.checkpoint = { ...task.checkpoint, observations, browserJobId: job.id, browserIntent: intent, updatedAt: nowIso() };
   await saveTask(env, task); await logEvent(env, "task_completed", task.id + " " + task.goal.slice(0, 80));
   return task;
+}
+// Self-heal a checkpointed browser task whose device job already reported a
+// title (result-endpoint finalize missed it, e.g. truncated-JSON title parse
+// before the tolerant parser). Called on task reads; dashboard polls pending
+// tasks, so a stuck task completes on the next poll with no new job.
+async function reconcileBrowserTask(env, task) {
+  if (!task || task.status !== "checkpoint") return task;
+  if (!(task.checkpoint?.browserIntent || parseBrowserIntent(task.goal))) return task;
+  const done = (await listDeviceJobs(env)).filter((j) => j.taskId === task.id && j.status === "done");
+  const withTitle = done.find((j) => parseJobObservation(j).title);
+  if (!withTitle) return task;
+  return (await finalizeBrowserTask(env, withTitle).catch(() => null)) || task;
 }
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
@@ -1676,9 +1699,11 @@ export default {
         const res = await runTool(env, body.tool, body.args || {}, { taskId: body.taskId, approvalId: body.approvalId });
         return json(request, { ok: Boolean(res.ok), result: res }, res.needsApproval ? 403 : 200); }
       if (seg[1] === "tasks") {
-        if (request.method === "GET" && !seg[2]) return json(request, await listTasks(env));
+        if (request.method === "GET" && !seg[2]) { const ts = await listTasks(env);
+          for (let i = 0; i < ts.length; i++) ts[i] = await reconcileBrowserTask(env, ts[i]);
+          return json(request, ts); }
         if (request.method === "GET" && seg[2]) { const t = await getTask(env, seg[2]);
-          return t ? json(request,t) : json(request,{ok:false,error:"task not found"},404); }
+          return t ? json(request, await reconcileBrowserTask(env, t)) : json(request,{ok:false,error:"task not found"},404); }
         if (request.method === "POST" && !seg[2]) {
           if (!body.goal) return json(request,{ok:false,error:"goal required"},400);
           memStore.stopped = false;
