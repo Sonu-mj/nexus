@@ -183,4 +183,5 @@ export function quotaGovernor(used = {}) {
 }
 export const BACKUP_TABLES = ["conversations","messages","tasks","memory","workflows","approvals","logs",
   "learning_entries","experience","model_benchmarks","storage_registry","storage_accounts",
-  "file_projects","file_index","file_versions","dev_projects","dev_files","provider_usage"];
+  "file_projects","file_index","file_versions","dev_projects","dev_files","provider_usage",
+  "owner_profile","entities","entity_links","memory_proposals","ai_usage"];

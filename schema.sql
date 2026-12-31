@@ -59,3 +59,16 @@ CREATE TABLE IF NOT EXISTS backup_records(id TEXT PRIMARY KEY,drive_file_id TEXT
 
 CREATE TABLE IF NOT EXISTS admin_sessions(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,label TEXT,created_at TEXT,expires_at TEXT,last_seen_at TEXT,revoked_at TEXT,ua_hash TEXT);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_hash ON admin_sessions(token_hash);
+
+-- Phase 2: 3-tier personal memory + perfection loop support
+CREATE TABLE IF NOT EXISTS owner_profile(id INTEGER PRIMARY KEY,identity TEXT,priorities TEXT,style_rules TEXT,heuristics TEXT,non_negotiables TEXT,updated_at TEXT);
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(source_type UNINDEXED,source_id UNINDEXED,text,tags);
+CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY,type TEXT,name TEXT,aliases TEXT,state TEXT,constraints TEXT,status TEXT,created_at TEXT,updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_entities_status ON entities(status,type);
+CREATE TABLE IF NOT EXISTS entity_links(id TEXT PRIMARY KEY,entity_id TEXT,target_type TEXT,target_id TEXT,relation TEXT,created_at TEXT,UNIQUE(entity_id,target_type,target_id,relation));
+CREATE TABLE IF NOT EXISTS memory_proposals(id TEXT PRIMARY KEY,text TEXT,source TEXT,confidence REAL,hash TEXT UNIQUE,status TEXT,created_at TEXT,decided_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_proposals_status ON memory_proposals(status,created_at);
+CREATE TABLE IF NOT EXISTS ai_usage(day TEXT PRIMARY KEY,neurons_est REAL,embedding_calls INTEGER,input_tokens_est INTEGER,updated_at TEXT);
+-- embedding columns (quantized int8 base64, @cf/baai/bge-small-en-v1.5):
+-- ALTER TABLE memory ADD COLUMN embedding TEXT; embedding_model; embedding_hash
+-- ALTER TABLE learning_entries ADD COLUMN embedding TEXT; embedding_model; embedding_hash

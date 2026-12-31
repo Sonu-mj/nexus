@@ -535,7 +535,11 @@ registerWorkspace({
       { text: "Continue with Google for provider sign-in", source: "Your corrections", confidence: "Learned", on: true }
     ];
     const note = { text: "" };
+    let profile = null, proposals = [], entities = [];
     const rows = [
+      ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
+      ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
+      ["entities", "Entities", "Projects, people and goals NEXUS tracks"],
       ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
       ["files", "Files", "Drive backup verified, restore tested"],
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
@@ -559,6 +563,42 @@ registerWorkspace({
     const plain = items => `<div class="list">${items.map(([a, b]) =>
       `<div class="list-item row between"><strong>${a}</strong><span class="status">${b}</span></div>`).join("")}</div>`;
     const pane = id => {
+      if (id === "profile") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to view and edit your live core profile. Nothing sample is saved.</p>`;
+        const f = profile || {};
+        const field = (name, label) => `<label class="fine">${label}
+          <input name="${name}" value="${escapeHtml(f[name] || "")}" maxlength="300"></label>`;
+        return `<form id="profileForm" class="memory-edit">
+          ${field("identity", "Identity")}${field("priorities", "Active priorities")}
+          ${field("styleRules", "Tone and style rules")}${field("heuristics", "Decision heuristics")}
+          ${field("nonNegotiables", "Non-negotiables")}
+          <button class="primary-btn" type="submit">Save core profile</button></form>
+          <p class="fine">Compact profile injected into non-trivial chats. Your latest instruction always overrides it.</p>`;
+      }
+      if (id === "proposals") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to review live memory proposals.</p>`;
+        return `<div class="list">${proposals.filter(x => x.status === "pending").map(x => `
+          <div class="list-item"><strong>${escapeHtml(x.text)}</strong>
+          <small>Proposed, not saved yet - ${escapeHtml(x.source || "nightly compaction")}</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-proposal="accepted" data-id="${escapeHtml(x.id)}">Accept</button>
+            <button class="quiet-btn" data-proposal="rejected" data-id="${escapeHtml(x.id)}">Reject</button>
+          </div></div>`).join("") || `<p class="fine">No pending proposals. Nothing is auto-saved.</p>`}</div>`;
+      }
+      if (id === "entities") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to inspect live entities.</p>`;
+        return `<div class="list">${entities.map(e => `
+          <div class="list-item"><strong>${escapeHtml(e.name)}</strong>
+          <small>${escapeHtml(e.type)} - ${escapeHtml(e.status)} - ${escapeHtml(e.state || "No state yet")}</small>
+          ${e.constraints ? `<small>Constraints: ${escapeHtml(e.constraints)}</small>` : ""}</div>`).join("")
+          || `<p class="fine">No entities yet.</p>`}</div>
+          <form id="entityForm" class="memory-edit">
+            <label class="fine">Type <input name="type" value="project" maxlength="20"></label>
+            <label class="fine">Name <input name="name" maxlength="80" required></label>
+            <label class="fine">Current state <input name="state" maxlength="240"></label>
+            <label class="fine">Constraints <input name="constraints" maxlength="240"></label>
+            <button class="primary-btn" type="submit">Add entity</button></form>`;
+      }
       if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
       if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
         ["Personal files", "Never opened without you"]]);
@@ -649,6 +689,21 @@ registerWorkspace({
     renderRows();
     // Delegated so the login form works whenever the Security row opens.
     el.addEventListener("submit", async e => {
+      if (e.target.id === "profileForm" || e.target.id === "entityForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        try {
+          if (e.target.id === "profileForm") {
+            profile = (await ctx.live.saveProfile(data)).profile;
+            note.text = "Core profile saved to D1.";
+          } else {
+            const r = await ctx.live.saveEntity(data);
+            entities = [r.entity, ...entities];
+            note.text = `Entity saved: ${r.entity.name}`;
+          }
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id !== "liveLogin") return;
       e.preventDefault();
       const input = el.querySelector("#adminToken");
@@ -661,6 +716,17 @@ registerWorkspace({
       renderRows();
     });
     el.addEventListener("click", async e => {
+      const pb = e.target.closest?.("[data-proposal]");
+      if (pb) {
+        try {
+          await ctx.live.decideProposal(pb.dataset.id, pb.dataset.proposal);
+          proposals = proposals.map(x => x.id === pb.dataset.id
+            ? { ...x, status: pb.dataset.proposal } : x);
+          note.text = pb.dataset.proposal === "accepted"
+            ? "Proposal accepted and saved to memory." : "Proposal rejected. Nothing saved.";
+        } catch (err) { note.text = `Decision failed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id !== "liveLogout") return;
       await ctx.logout();
       note.text = "Logged out. Session revoked.";
@@ -668,6 +734,13 @@ registerWorkspace({
     });
     const loadLiveMemory = () => {
       if (!ctx.hasSession()) return;
+      Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities()])
+        .then(([pr, pp, en]) => {
+          if (pr.status === "fulfilled") profile = pr.value.profile;
+          if (pp.status === "fulfilled") proposals = pp.value.proposals || [];
+          if (en.status === "fulfilled") entities = en.value.entities || [];
+          renderRows();
+        });
       ctx.live.memory("").then(rows => {
         const list = Array.isArray(rows) ? rows : rows.results || rows.memory || [];
         memories = list.slice(0, 50).map(m => ({

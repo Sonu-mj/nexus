@@ -352,3 +352,25 @@ worker-single.js remains wrangler entrypoint and re-exports test surface.
 Live owner checks pending: deploy branch, login click-through My Space +
 Engine Room, explicit live retests above. Drive upload unverified by
 release-check. Tests: see commit report (241 preserved + 7 phase1).
+
+## 2026-12-31 v2 Phase 2 (feature/phase-1-v2, not deployed)
+Plan+grill first (PHASE2.md): Rs0, Workers Free 10ms CPU, D1 free rows,
+prompt injection. Grill fixes: schema DDL via one D1 batch (sequential DDL
+could exceed 50 queries/invocation), FTS5 candidate cap 24 + int8 cosine,
+embedding neuron reserve 2500/day (25% of 10k pool) + 500 calls/day cap,
+FTS5-only fallback, deterministic nightly compaction (no model quota),
+retrieved memory labelled data-only, trivial prompts skip retrieval.
+3-tier memory (mocked evidence): owner_profile (~300 token, owner-editable,
+latest instruction wins), memory_fts FTS5 over memory+learnings with
+embedding columns (memory/learning_entries, @cf/baai/bge-small-en-v1.5,
+quantized int8) hybrid rerank, entities+entity_links mention-only inject,
+memory_proposals staged nightly (never auto-applied, owner accept/reject),
+ai_usage neuron accounting. APIs /api/profile, /api/entities(+links),
+/api/memory-proposals(+compact/decide). My Space: Core Profile, Memory
+Proposals, Entities rows wired live, sample never saved.
+Perfection loop (mocked): role routing plan/critic strongest, extract/
+format/classify cheap-fast; Architect acceptance criteria 2-4 before
+execution; deterministic Critic + schema-validated actions; max 2 repairs;
+honest partial/blocked with unmet criteria; 12-step/emergency/checkpoint
+preserved. Tests 260/260 (248 preserved + 12 phase2). Live unverified:
+D1 FTS5/embedding on production, My Space click-through after deploy.
