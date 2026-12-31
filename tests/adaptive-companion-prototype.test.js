@@ -17,20 +17,55 @@ test("registry accepts valid workspaces and rejects invalid or duplicate ones", 
   assert.deepEqual(MODES, ["inline", "split", "full"]);
 });
 
-test("prototype ships all seven views, three modes, and honest labels", () => {
+test("approved home is preserved and temporary navigation is gone", () => {
   const workspaces = read("workspaces.js");
-  for (const id of ["home", "chat", "browser", "dev", "research", "activity", "memory"])
-    assert.match(workspaces, new RegExp(`id: "${id}"`));
   const html = read("index.html");
-  for (const mode of ["inline", "split", "full"]) assert.match(html, new RegExp(`data-mode="${mode}"`));
-  assert.match(html, /PROTOTYPE/);
-  assert.match(html, /no backend connected/);
-  assert.match(read("app.js"), /Prototype reply only/);
+  const css = read("styles.css");
   assert.match(workspaces, /I'm here\. What's next\?/);
-  assert.match(workspaces, /My space/);
-  // No network calls: the prototype must not simulate real backend work.
+  assert.match(workspaces, /Ask, create, learn, or get something done/);
+  for (const label of ["Talk", "Activity", "My space"]) assert.match(workspaces, new RegExp(label));
+  assert.match(css, /\.home\{background:#f4f1ea/);
+  assert.match(css, /\.orb span\{width:38px;height:38px;border-radius:50%;background:#4f6f57\}/);
+  // No temporary global view nav or mode switcher in the shell.
+  assert.doesNotMatch(html, /viewNav|mode-switch|topbar/);
+  assert.doesNotMatch(read("app.js"), /listWorkspaces/);
+  // Contextual controls live inside each workspace instead.
+  assert.match(workspaces, /context-controls/);
+  assert.match(workspaces, /data-toggle-conversation/);
+});
+
+test("workspaces share ivory forest charcoal language and execution states", () => {
+  const css = read("styles.css");
+  for (const token of ["--ivory:#f4f1ea", "--forest:#35543f", "--charcoal:#2b2b28"])
+    assert.match(css, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const workspaces = read("workspaces.js");
+  for (const id of ["home", "chat", "browser", "dev", "research", "activity", "memory", "engine"])
+    assert.match(workspaces, new RegExp(`id: "${id}"`));
+  for (const state of ["Verified", "Working", "Waiting", "Needs you"])
+    assert.match(workspaces, new RegExp(state));
+  assert.match(read("index.html"), /PROTOTYPE/);
+  assert.match(read("index.html"), /no backend connected/);
+  assert.match(read("app.js"), /Prototype reply only/);
   for (const src of [read("app.js"), workspaces])
     assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|WebSocket/);
+});
+
+test("Engine Room is separately gated with all operations sections", () => {
+  const workspaces = read("workspaces.js");
+  assert.match(workspaces, /engineUnlocked/);
+  assert.match(workspaces, /Unlock prototype/);
+  assert.match(workspaces, /checks no password/);
+  for (const section of ["Overview", "Intelligence", "Execution", "Engineering",
+    "Evolution", "Infrastructure", "Provider management", "Provider history",
+    "Model routing", "Workflow studio", "Tools", "Software engineering",
+    "Continuous improvement", "Adaptive learning", "Scheduling",
+    "Security", "Audit log", "Emergency controls", "Future additions"])
+    assert.match(workspaces, new RegExp(section));
+  assert.match(read("app.js"), /sessionStorage/);
+  assert.match(workspaces, /Step-up required/);
+  assert.match(workspaces, /Emergency stop/);
+  assert.match(workspaces, /ENGINE_GROUPS/);
+  assert.match(read("styles.css"), /engine\[data-theme="dark"\]/);
 });
 
 test("conversation persists as one node across mode transitions", () => {
@@ -39,5 +74,6 @@ test("conversation persists as one node across mode transitions", () => {
   assert.match(app, /never recreates or loses the thread/);
   const css = read("styles.css");
   for (const mode of ["mode-inline", "mode-split", "mode-full"]) assert.match(css, new RegExp(mode));
-  assert.match(css, /@media\(max-width:760px\)/);
+  assert.match(css, /@media\(max-width:820px\)/);
+  assert.match(css, /prefers-reduced-motion/);
 });

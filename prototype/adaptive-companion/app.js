@@ -1,33 +1,36 @@
 import "./workspaces.js";
-import { getWorkspace, listWorkspaces, MODES } from "./registry.js";
+import { getWorkspace, MODES } from "./registry.js";
 
 const params = new URLSearchParams(location.search);
 const state = {
   view: getWorkspace(params.get("view")) ? params.get("view") : "home",
   mode: MODES.includes(params.get("mode")) ? params.get("mode") : null,
   conversationVisible: true,
+  engineUnlocked: sessionStorage.getItem("nexus-prototype-engine") === "unlocked",
   messages: [
-    { role: "assistant", text: "Prototype conversation. This thread stays with you when the workspace expands." },
+    { role: "assistant", text: "This thread stays with you when the workspace expands." },
     { role: "user", text: "Search my inbox for NEXUS, read-only." },
-    { role: "assistant", text: "Sample result: 51 rows observed. Open the Browser workspace to see the execution view." }
+    { role: "assistant", text: "Sample result: 51 rows observed. The browser workspace shows each verified step." }
   ]
 };
 if (!state.mode) state.mode = getWorkspace(state.view).defaultMode;
+state.conversationVisible = state.mode !== "full";
 
 const shell = document.querySelector("#shell");
 const conversationSlot = document.querySelector("#conversationSlot");
 const workspaceSlot = document.querySelector("#workspaceSlot");
-const nav = document.querySelector("#viewNav");
+const fab = document.querySelector("#conversationFab");
 
 // One conversation DOM node for the whole session: moving between
 // inline / split / full-screen never recreates or loses the thread.
 const conversationNode = document.querySelector("#conversationTemplate").content.firstElementChild.cloneNode(true);
 conversationSlot.append(conversationNode);
 const messagesEl = conversationNode.querySelector("#messages");
+const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function renderMessages() {
   messagesEl.innerHTML = state.messages.map(m =>
-    `<div class="msg ${m.role}"><small>${m.role === "user" ? "You" : "NEXUS"} - prototype</small>${m.text.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}</div>`).join("");
+    `<div class="msg ${m.role}"><small>${m.role === "user" ? "You" : "NEXUS"}</small>${escapeHtml(m.text)}</div>`).join("");
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function send(text) {
@@ -42,23 +45,49 @@ conversationNode.querySelector("#composer").addEventListener("submit", e => {
   const input = conversationNode.querySelector("#composerInput");
   send(input.value); input.value = "";
 });
+conversationNode.querySelector("#conversationHome").addEventListener("click", () => ctx.open("home"));
 conversationNode.querySelectorAll("[data-prompt]").forEach(b =>
-  b.addEventListener("click", () => send(b.dataset.prompt)));
+  b.addEventListener("click", () => { send(b.dataset.prompt); ctx.open(b.dataset.open); }));
 
 const ctx = {
   send,
-  open(id) { state.view = id; state.mode = getWorkspace(id).defaultMode; render(); },
-  setMode(mode) { if (MODES.includes(mode)) { state.mode = mode; render(); } }
+  get mode() { return state.mode; },
+  get engineUnlocked() { return state.engineUnlocked; },
+  open(id) {
+    if (!getWorkspace(id)) return;
+    state.view = id;
+    state.mode = getWorkspace(id).defaultMode;
+    state.conversationVisible = state.mode !== "full";
+    render();
+  },
+  setMode(mode) { if (MODES.includes(mode)) { state.mode = mode; render(); } },
+  toggleConversation() { state.conversationVisible = !state.conversationVisible; render(); },
+  unlockEngine() {
+    state.engineUnlocked = true;
+    sessionStorage.setItem("nexus-prototype-engine", "unlocked");
+    render();
+  },
+  lockEngine() {
+    state.engineUnlocked = false;
+    sessionStorage.removeItem("nexus-prototype-engine");
+    render();
+  },
+  // Contextual workspace controls replace the temporary global navigation:
+  // every workspace header carries only the actions that fit that task.
+  bindControls(el) {
+    el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => ctx.open(b.dataset.open));
+    el.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => ctx.setMode(b.dataset.mode));
+    el.querySelectorAll("[data-toggle-conversation]").forEach(b => b.onclick = () => ctx.toggleConversation());
+  }
 };
 
 function render() {
-  document.body.classList.toggle("view-home", state.view === "home");
+  document.body.className = `view-${state.view}`;
   shell.className = `shell mode-${state.mode}${state.conversationVisible ? "" : " conversation-hidden"}`;
-  document.querySelectorAll("[data-mode]").forEach(b =>
-    b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
-  nav.innerHTML = listWorkspaces().map(w =>
-    `<button data-view="${w.id}" aria-current="${w.id === state.view ? "page" : "false"}" title="${w.description}">${w.label}</button>`).join("");
-  nav.querySelectorAll("[data-view]").forEach(b => b.onclick = () => ctx.open(b.dataset.view));
+  const showFab = state.view !== "home" && !state.conversationVisible;
+  fab.hidden = !showFab;
+  fab.setAttribute("aria-expanded", String(state.conversationVisible));
+  fab.lastChild.textContent = state.conversationVisible ? " Hide conversation" : " Conversation";
   workspaceSlot.innerHTML = "";
   getWorkspace(state.view).render(workspaceSlot, ctx);
   const url = new URL(location.href);
@@ -66,12 +95,6 @@ function render() {
   url.searchParams.set("mode", state.mode);
   history.replaceState(null, "", url);
 }
-document.querySelectorAll("[data-mode]").forEach(b =>
-  b.addEventListener("click", () => ctx.setMode(b.dataset.mode)));
-document.querySelector("#conversationToggle").addEventListener("click", e => {
-  state.conversationVisible = !state.conversationVisible;
-  e.currentTarget.setAttribute("aria-expanded", String(state.conversationVisible));
-  render();
-});
+fab.addEventListener("click", () => ctx.toggleConversation());
 renderMessages();
 render();

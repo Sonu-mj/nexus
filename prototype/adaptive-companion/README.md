@@ -11,7 +11,7 @@ python3 -m http.server 4173 --directory prototype/adaptive-companion
 # open http://localhost:4173/
 ```
 
-Deep links: `?view=home|chat|browser|dev|research|activity|memory&mode=inline|split|full`
+Deep links: `?view=home|chat|browser|dev|research|activity|memory|engine&mode=inline|split|full`
 
 ## Presentation modes
 
@@ -26,9 +26,38 @@ modes and views never recreates or loses the thread.
 
 ## Views
 
-Companion home (definitive reference: calm warm neutral, muted green orb, "I'm here. What's next?", rounded composer with attach/mic/send, Talk/Activity/My space, Available + history; no sidebar, cards, stats or gradients), normal conversation, active browser execution, software
-development (preview/files/code tabs), research (sources and findings),
-activity/task history, personal memory and preferences.
+Companion home is approved and preserved exactly: calm warm neutral, muted
+green orb, "I'm here. What's next?", rounded composer with attach/mic/send,
+Talk/Activity/My space, Available + history; no sidebar, cards, stats or
+gradients.
+
+All other workspaces use the same ivory, forest-green and charcoal language
+with contextual controls inside each workspace (home, expand, conversation,
+plus task actions such as pause or approval). There is no temporary global
+navigation. Views: normal conversation, active browser execution with
+verified/working/waiting/needs-you step states, software development
+(preview/files/code/tests), research with sources and findings, activity
+with working filters, and My space (memory, projects, files, preferences,
+devices, settings).
+
+## Engine Room
+
+Separately protected operations interface, reached from My space, with its
+own modular module registry and light/dark theme (Engine Room only; the
+companion stays ivory). Groups:
+
+- Overview: health/cost summary and future additions (voice companion,
+  Android app, deferred providers, optional cloud browser, production UI).
+- Intelligence: provider management, provider history, model routing.
+- Execution: workflow studio, tools, scheduling.
+- Engineering: software engineering, CI and rollback.
+- Evolution: continuous improvement and adaptive learning.
+- Infrastructure: Worker/D1/Drive/devices, plus step-up-protected security,
+  audit log and emergency controls.
+
+Production will use the existing NEXUS admin session with step-up
+confirmation for security actions; the prototype gates are visual locks
+only, check no password and connect to nothing.
 
 ## Modular workspace registry
 
@@ -39,8 +68,8 @@ Duplicate ids and invalid modes are rejected.
 
 ## Honesty rules
 
-- Neutral grayscale wireframe only; no final colors, branding, typography
-  or decorative visuals.
+- Ivory, forest-green and charcoal visual language matching the approved
+  home; consistent typography across desktop and mobile.
 - Every view is labelled prototype/sample data.
 - No backend is connected. Sending a message, toggling a preference or
   pressing a sample action changes only this page and says so.
@@ -48,7 +77,10 @@ Duplicate ids and invalid modes are rejected.
 
 ## Screenshots
 
-`screenshots/` contains desktop inline home, desktop split browser,
-desktop full-screen development, and mobile split research captures.
+`screenshots/` contains desktop home, split browser/research/activity/My
+space, full-screen development, Engine Room gate and unlocked Engine Room,
+plus mobile home, browser and research captures.
 Regenerate with `node scripts/screenshot-prototype.mjs` (uses the local
 Playwright Chromium already present for the browser engine).
+
+Engine Room visual style is not finalised; a dark sidebar reference was rejected by the user on 2026-12-31. Keep the ivory/forest/charcoal plan until he chooses a style.
