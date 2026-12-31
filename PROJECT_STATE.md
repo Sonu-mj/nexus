@@ -445,3 +445,19 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Root cause: Tier-1 profile was skipped for trivial prompts and empty profile was silent; chat did not pass tool definitions; Google Calendar/Gmail OAuth secrets are not configured live; extension v2/local bridge have no current heartbeat. Live health showed Workflows+Brain bindings true, Drive configured, Google services configured:false.
 - Fix: personalContext always loads profile/entities/FTS retrieval for authenticated chat/tasks and states accessible-but-empty profile; deterministic "Save this as my Tier-1 Core Profile: ..." persists to D1 in chat and tasks; tool registry adds profile/entities/schedule/Google calendar/Gmail draft/device heartbeat/system status with approval-gated writes; chat passes tool definitions and executes allowlisted tool calls (max 3 rounds); GET /api/system/v2-status (auth) reports build/gitSha/deployment version, D1 v2 tables, profile populated, bindings, Google required scopes/missing config, schedules, extension/bridge heartbeats.
 - Evidence: mocked integration tests in tests/v2-wiring.test.js; full suite 286/286 before deploy. Live Google/extension/bridge remain unverified until owner OAuth consent, extension reload, bridge start.
+
+## 2027-01-01 local-bridge Windows path fix (mocked)
+- Failure (owner report, Node v20.19.4 Windows): `node bridge.mjs pair`
+  ENOENT on `C:\C:\Users\sonim\nexus\local-bridge\bridge.config.json`.
+  Root cause: `new URL(import.meta.url).pathname` yields `/C:/...`.
+- Fix: `bridgeModuleDir()` in bridge-lib uses `fileURLToPath` +
+  `path.join`/`path.resolve`; roots normalized with `path.resolve`
+  (C:/ == C:\); containment via `isPathWithinRoot` (sibling-prefix and
+  `..foo` handled); absolute targets must land inside a root;
+  drive-relative `C:foo`, UNC/root-relative escapes, secret filenames
+  and symlink escapes refused. No auth/approval/allowlist weakening.
+- Regression tests: tests/local-bridge-windows.test.js
+  ("regression: Windows file URL resolves without doubled drive",
+  "Windows roots: C:/ and C:\ equivalent, traversal refused"),
+  evidence mocked (path.win32 semantics on Linux CI). Live Windows
+  re-run unverified until owner runs pair/start again.

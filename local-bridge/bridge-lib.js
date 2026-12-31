@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 export const BRIDGE_TOOLS = ["fs_read", "fs_list", "fs_write",
   "git_status", "git_diff", "run_script", "clipboard_write"];
@@ -15,9 +16,51 @@ export const BRIDGE_CONSEQUENTIAL = ["fs_write", "run_script",
 const SECRET_NAME = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*|id_ed25519.*|credentials.*|.*secret.*|.*token.*|\.npmrc|\.netrc)$/i;
 export const isSecretPath = (p) => SECRET_NAME.test(String(p).replace(/\\/g, "/"));
 
+// Resolve a module URL to its directory without URL.pathname, whose
+// leading slash turns C:\... into the bogus C:\C:\... on Windows.
+// The explicit windows option exists so Linux CI can regression-test
+// the exact Windows file URL shape; production Windows uses the
+// native fileURLToPath behaviour with no options.
+export function bridgeModuleDir(moduleUrl,
+  { windows = process.platform === "win32" } = {}) {
+  const filePath = windows && process.platform !== "win32"
+    ? fileURLToPath(moduleUrl, { windows: true })
+    : fileURLToPath(moduleUrl);
+  return (windows ? path.win32 : path).dirname(filePath);
+}
+// True only for root itself or a descendant. A plain startsWith("..")
+// would wrongly refuse an in-root name like "..foo" and is not a
+// containment proof on either separator style.
+export function isPathWithinRoot(root, candidate, pathApi = path) {
+  const rel = pathApi.relative(root, candidate);
+  return rel === "" || !(rel === ".." ||
+    rel.startsWith(".." + pathApi.sep) || pathApi.isAbsolute(rel));
+}
+// Pure Windows-semantics resolver (no fs) so drive-letter and
+// separator normalization is testable on any OS. C:/ and C:\ roots
+// are equivalent; absolute targets must land inside the root;
+// drive-relative targets (C:foo) are ambiguous and refused.
+export function resolveWindowsInRoot(root, target) {
+  const raw = String(target || "");
+  if (!raw || raw.includes("\0")) return { error: "path required" };
+  if (isSecretPath(raw)) return { error: "refused: secret-like filename" };
+  if (/^[a-z]:[^\\/]/i.test(raw))
+    return { error: "refused: drive-relative path" };
+  const rootAbs = path.win32.resolve(String(root || ""));
+  const abs = path.win32.isAbsolute(raw)
+    ? path.win32.resolve(raw)
+    : path.win32.resolve(rootAbs, raw);
+  if (!isPathWithinRoot(rootAbs, abs, path.win32))
+    return { error: "refused: path outside configured roots" };
+  if (isSecretPath(abs)) return { error: "refused: secret-like filename" };
+  return { ok: true, root: rootAbs, path: abs,
+    rel: path.win32.relative(rootAbs, abs).replace(/\\/g, "/") };
+}
+
 export function validateBridgeConfig(cfg = {}) {
+  // path.resolve normalizes C:/... and C:\... to one canonical form.
   const roots = (Array.isArray(cfg.roots) ? cfg.roots : [])
-    .map(String).filter(Boolean);
+    .map(String).filter(Boolean).map((r) => path.resolve(r));
   if (!roots.length) return { error: "bridge.config.json needs roots[] (project directories)" };
   const scripts = {};
   for (const [name, s] of Object.entries(cfg.scripts || {})) {
@@ -45,20 +88,26 @@ export function resolveInRoots(config, target) {
   const raw = String(target || "");
   if (!raw || raw.includes("\0")) return { error: "path required" };
   if (isSecretPath(raw)) return { error: "refused: secret-like filename" };
+  // Drive-relative C:foo depends on a per-drive cwd; never guess it.
+  if (/^[a-z]:[^\\/]/i.test(raw))
+    return { error: "refused: drive-relative path" };
   for (const root of config.roots) {
     let rootReal;
-    try { rootReal = fs.realpathSync(root); } catch { continue; }
-    const abs = path.resolve(rootReal, raw.startsWith("/") ? "." + raw : raw);
+    try { rootReal = fs.realpathSync(path.resolve(root)); }
+    catch { continue; }
+    // Absolute targets resolve as themselves and must still land
+    // inside a root; relative targets resolve against the root.
+    const abs = path.isAbsolute(raw)
+      ? path.resolve(raw) : path.resolve(rootReal, raw);
     let probe = abs;
     while (!fs.existsSync(probe) && probe !== path.dirname(probe))
       probe = path.dirname(probe);
     let probeReal;
     try { probeReal = fs.realpathSync(probe); } catch { continue; }
-    const rel = path.relative(rootReal, probeReal);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    if (!isPathWithinRoot(rootReal, probeReal)) continue;
     const full = path.join(probeReal, path.relative(probe, abs));
     const relFull = path.relative(rootReal, full);
-    if (relFull.startsWith("..") || path.isAbsolute(relFull)) continue;
+    if (!isPathWithinRoot(rootReal, full)) continue;
     if (isSecretPath(full)) return { error: "refused: secret-like filename" };
     return { ok: true, root: rootReal, path: full,
       rel: relFull.replace(/\\/g, "/") };

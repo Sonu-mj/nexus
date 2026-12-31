@@ -8,12 +8,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
-import { validateBridgeConfig, validateBridgeRequest, resolveInRoots }
-  from "./bridge-lib.js";
+import { validateBridgeConfig, validateBridgeRequest, resolveInRoots,
+  bridgeModuleDir } from "./bridge-lib.js";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
-const cfgPath = process.env.NEXUS_BRIDGE_CONFIG ||
-  path.join(here, "bridge.config.json");
+// fileURLToPath via bridgeModuleDir: URL.pathname yields /C:/... on
+// Windows and path.join then produced C:\C:\... (ENOENT).
+const here = bridgeModuleDir(import.meta.url);
+const cfgPath = path.resolve(process.env.NEXUS_BRIDGE_CONFIG ||
+  path.join(here, "bridge.config.json"));
 const tokenPath = path.join(here, "bridge.token.json");
 const raw = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 const v = validateBridgeConfig(raw);
