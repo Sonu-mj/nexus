@@ -101,3 +101,26 @@ test("Activity is a calm unified task view with genuine progress", () => {
   assert.doesNotMatch(activity, /\d+%/);
   assert.match(read("styles.css"), /\.task-card\.is-approval/);
 });
+
+test("My space rows, memory correction, and history drawer", () => {
+  const workspaces = read("workspaces.js");
+  for (const row of ["Projects", "Files", "Memory", "Preferences", "Devices",
+    "Privacy", "Security", "Engine Room"])
+    assert.match(workspaces, new RegExp(row));
+  assert.match(workspaces, /Source:/);
+  assert.match(workspaces, /Save correction/);
+  assert.match(workspaces, /space-row-head/);
+  const app = read("app.js"), html = read("index.html"), css = read("styles.css");
+  assert.match(html, /historyDrawer/);
+  assert.match(app, /openHistory/);
+  for (const label of ["Pinned", "Today", "Yesterday", "Earlier", "Archived",
+    "Pin", "Rename", "Archive", "Confirm delete"])
+    assert.match(app, new RegExp(label));
+  assert.match(app, /permanent sidebar/);
+  assert.match(css, /\.history-drawer\{position:fixed/);
+  assert.match(css, /@media\(max-width:820px\)\{[^}]*\.history-drawer\{width:100vw/s);
+  // Minimal premium: separators over cards, philosophy documented.
+  assert.match(css, /Strict minimal premium pass/);
+  assert.match(read("DESIGN.md"), /Plain lists, tables and separators over cards/);
+  assert.match(read("DESIGN.md"), /Approved companion home is fixed/);
+});

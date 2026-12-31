@@ -66,7 +66,7 @@ registerWorkspace({
         <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
       </nav></div>`;
     el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => ctx.open(b.dataset.open));
-    el.querySelector("#homeHistory").onclick = () => ctx.open("activity");
+    el.querySelector("#homeHistory").onclick = () => ctx.openHistory();
     const file = el.querySelector("#homeFile");
     el.querySelector("#homeAttach").onclick = () => file.click();
     file.onchange = () => { el.querySelector("#homeAttachName").textContent = file.files[0] ? file.files[0].name : ""; };
@@ -396,32 +396,108 @@ registerWorkspace({
 
 registerWorkspace({
   id: "memory", label: "My space", defaultMode: "split",
-  description: "Memory, projects, files, preferences, devices and settings",
+  description: "Projects, files, memory, preferences, devices, privacy, security",
   render(el, ctx) {
-    const prefs = [
-      ["Short replies", "Brief status first, detail when asked"],
-      ["Rs 0 only", "Never use a paid fallback"],
-      ["Approval first", "Ask before sending or submitting"],
-      ["Continue with Google", "Preferred provider sign-in"]
+    // Minimal rows. Advanced management stays in Engine Room.
+    let memories = [
+      { text: "Short replies first, detail when asked", source: "You said so", confidence: "Explicit", on: true },
+      { text: "Rs 0 only, never a paid fallback", source: "You said so", confidence: "Explicit", on: true },
+      { text: "Ask before sending or submitting anything", source: "Your approvals", confidence: "Explicit", on: true },
+      { text: "Continue with Google for provider sign-in", source: "Your corrections", confidence: "Learned", on: true }
+    ];
+    const note = { text: "" };
+    const rows = [
+      ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
+      ["files", "Files", "Drive backup verified, restore tested"],
+      ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
+      ["preferences", "Preferences", "How NEXUS replies and asks"],
+      ["devices", "Devices", "Chrome laptop paired"],
+      ["privacy", "Privacy", "Private by default, secrets never stored in memory"],
+      ["security", "Security", "Revocable session, approval first"]
     ];
     el.innerHTML = `<div class="workspace">
-      ${head("My space", "Memory and preferences", "What NEXUS remembers stays visible, editable and removable.", "Private", "is-done")}
-      <div class="space-grid">
-        ${[["Projects", "RetailIQ, MARGIN, NEXUS"], ["Files", "Drive backup verified"],
-           ["Devices", "Chrome laptop paired"], ["Schedules", "Daily report, 9:00 AM"]]
-          .map(([title, sub]) => `<button class="space-tile" data-open="activity"><strong>${title}</strong><small>${sub} - sample</small></button>`).join("")}
-      </div>
-      <h2 class="section-title">Preferences</h2>
-      <div class="list">${prefs.map(([t, d]) => `
-        <label class="switch"><span><strong>${t}</strong><br><small>${d} - sample</small></span>
-        <input type="checkbox" checked aria-label="${t}"></label>`).join("")}</div>
+      ${head("My space", "Yours, plainly", "Projects, files, memory and settings in simple rows. Advanced controls live in Engine Room.", "Private", "is-done")}
+      <p class="fine" id="spaceNote" aria-live="polite"></p>
+      <div class="list" id="spaceRows"></div>
       <button class="engine-entry" data-open="engine">
         <span><strong>Engine Room</strong><small>Providers, workflows, tools and infrastructure. Protected separately.</small></span>
         <span aria-hidden="true">🔒</span>
       </button>
-      <p class="fine">Prototype toggles change nothing outside this page.</p>
+      <nav class="home-nav activity-nav" aria-label="Companion">
+        <button data-open="chat"><span aria-hidden="true">○</span>Talk</button>
+        <button data-open="activity"><span aria-hidden="true">≡</span>Activity</button>
+        <button data-open="memory" aria-current="page"><span aria-hidden="true">◎</span>My space</button>
+      </nav>
       ${controls(ctx)}
     </div>`;
+    const list = el.querySelector("#spaceRows");
+    let openRow = "memory";
+    const plain = items => `<div class="list">${items.map(([a, b]) =>
+      `<div class="list-item row between"><strong>${a}</strong><span class="status">${b}</span></div>`).join("")}</div>`;
+    const pane = id => {
+      if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
+      if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
+        ["Personal files", "Never opened without you"]]);
+      if (id === "devices") return plain([["Chrome laptop", "Paired, extension v1.4.1"],
+        ["Android", "Interface only"], ["Offline tasks", "Queue and resume"]]);
+      if (id === "privacy") return plain([["Memory", "Visible, editable, removable"],
+        ["Secrets", "Never learned or shown"], ["Sensitive screens", "Paused for you"]]);
+      if (id === "security") return plain([["Admin session", "Revocable"], ["Approvals", "One-time, scoped"],
+        ["Engine Room", "Separately protected"]]);
+      if (id === "preferences") return `<div class="list">${[
+        ["Short replies", "Brief status first"], ["Approval first", "Before sending or submitting"],
+        ["Daily report", "9:00 AM"]].map(([t, d]) => `
+        <label class="switch"><span><strong>${t}</strong><br><small>${d} - sample</small></span>
+        <input type="checkbox" checked aria-label="${t}"></label>`).join("")}</div>`;
+      // Memory: inspect source and confidence, correct, disable, remove.
+      return `<div class="list">${memories.map((m, i) => `
+        <div class="list-item memory-row ${m.on ? "" : "is-off"}">
+          <div class="row between"><strong>${m.text}</strong>
+            <span class="status">${m.on ? m.confidence : "Disabled"}</span></div>
+          <small>Source: ${m.source} - sample</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-mem="correct" data-i="${i}">Correct</button>
+            <button class="quiet-btn" data-mem="toggle" data-i="${i}">${m.on ? "Disable" : "Enable"}</button>
+            <button class="quiet-btn" data-mem="remove" data-i="${i}">Remove</button>
+          </div>
+          <form class="memory-edit" data-edit="${i}" hidden>
+            <label class="sr" for="memEdit${i}">Corrected memory</label>
+            <input id="memEdit${i}" value="${m.text.replace(/"/g, "&quot;")}">
+            <button class="primary-btn" type="submit">Save correction</button>
+          </form>
+        </div>`).join("") || `<p class="fine">Nothing remembered right now.</p>`}</div>
+        <p class="fine">Corrections apply from the next conversation. Prototype changes stay on this page.</p>`;
+    };
+    const renderRows = () => {
+      el.querySelector("#spaceNote").textContent = note.text;
+      list.innerHTML = rows.map(([id, title, sub]) => `
+        <div class="space-row">
+          <button class="space-row-head" data-row="${id}" aria-expanded="${openRow === id}">
+            <span><strong>${title}</strong><small>${sub} - sample</small></span>
+            <span aria-hidden="true">${openRow === id ? "−" : "+"}</span>
+          </button>
+          ${openRow === id ? `<div class="space-pane">${pane(id)}</div>` : ""}
+        </div>`).join("");
+      list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
+        openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
+      });
+      list.querySelectorAll("[data-mem]").forEach(b => b.onclick = () => {
+        const i = Number(b.dataset.i), m = memories[i];
+        if (b.dataset.mem === "correct") { list.querySelector(`[data-edit="${i}"]`).hidden = false; return; }
+        if (b.dataset.mem === "toggle") { m.on = !m.on; note.text = `${m.on ? "Enabled" : "Disabled"}: ${m.text} (prototype only).`; }
+        if (b.dataset.mem === "remove") { memories.splice(i, 1); note.text = `Removed: ${m.text} (prototype only).`; }
+        renderRows();
+      });
+      list.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = e => {
+        e.preventDefault();
+        const i = Number(f.dataset.edit), value = f.querySelector("input").value.trim();
+        if (!value) return;
+        memories[i] = { ...memories[i], text: value, source: "Corrected by you", confidence: "Explicit", on: true };
+        note.text = `Corrected: ${value} (prototype only).`;
+        renderRows();
+      });
+    };
+    renderRows();
     ctx.bindControls(el);
   }
 });

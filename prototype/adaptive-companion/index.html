@@ -15,6 +15,21 @@
 <button id="conversationFab" class="conversation-fab" aria-expanded="true" hidden>
   <span class="fab-orb" aria-hidden="true"></span> Conversation
 </button>
+<div id="historyScrim" class="history-scrim" hidden></div>
+<aside id="historyDrawer" class="history-drawer" aria-label="Conversation history" hidden>
+  <div class="drawer-head">
+    <div><p class="eyebrow">History</p><h2>Conversations</h2></div>
+    <button type="button" class="quiet-btn" id="historyClose">Close</button>
+  </div>
+  <div class="activity-search">
+    <span aria-hidden="true">⌕</span>
+    <label class="sr" for="historySearch">Search history</label>
+    <input id="historySearch" type="search" placeholder="Search conversations...">
+  </div>
+  <p class="fine" id="historyNote" aria-live="polite"></p>
+  <div id="historyList"></div>
+  <p class="fine">Prototype sample history. Opening a conversation restores its workspace.</p>
+</aside>
 <template id="conversationTemplate">
   <div class="conversation">
     <div class="conversation-head">
@@ -22,7 +37,8 @@
         <span class="mini-orb" aria-hidden="true"><span></span></span>
         <div><strong>NEXUS</strong><small id="conversationState">Available - prototype</small></div>
       </div>
-      <button type="button" class="quiet-btn" id="conversationHome">Home</button>
+      <span><button type="button" class="quiet-btn" id="conversationHistory">History</button>
+      <button type="button" class="quiet-btn" id="conversationHome">Home</button></span>
     </div>
     <div id="messages" class="messages" aria-live="polite"></div>
     <div class="chips" aria-label="Sample prompts">

@@ -45,6 +45,7 @@ conversationNode.querySelector("#composer").addEventListener("submit", e => {
   const input = conversationNode.querySelector("#composerInput");
   send(input.value); input.value = "";
 });
+conversationNode.querySelector("#conversationHistory").addEventListener("click", () => ctx.openHistory());
 conversationNode.querySelector("#conversationHome").addEventListener("click", () => ctx.open("home"));
 conversationNode.querySelectorAll("[data-prompt]").forEach(b =>
   b.addEventListener("click", () => { send(b.dataset.prompt); ctx.open(b.dataset.open); }));
@@ -62,6 +63,7 @@ const ctx = {
   },
   setMode(mode) { if (MODES.includes(mode)) { state.mode = mode; render(); } },
   toggleConversation() { state.conversationVisible = !state.conversationVisible; render(); },
+  openHistory() { openHistory(); },
   unlockEngine() {
     state.engineUnlocked = true;
     sessionStorage.setItem("nexus-prototype-engine", "unlocked");
@@ -96,5 +98,93 @@ function render() {
   history.replaceState(null, "", url);
 }
 fab.addEventListener("click", () => ctx.toggleConversation());
+
+// History drawer: overlay on desktop, full view on mobile. Never a
+// permanent sidebar. Searchable, grouped by date, restores workspaces.
+const drawer = document.querySelector("#historyDrawer");
+const scrim = document.querySelector("#historyScrim");
+let historyItems = [
+  { title: "Search my inbox for NEXUS", group: "Today", target: "browser", pinned: true },
+  { title: "Drive backup and restore test", group: "Today", target: "memory" },
+  { title: "Expense tracker update", group: "Today", target: "dev" },
+  { title: "Free browser capacity research", group: "Yesterday", target: "research" },
+  { title: "Internship application draft", group: "Yesterday", target: "chat" },
+  { title: "Provider onboarding plan", group: "Earlier", target: "memory" },
+  { title: "Daily improvement report", group: "Earlier", target: "activity" }
+];
+let historyQuery = "", showArchived = false, confirmDelete = null, renaming = null;
+const historyNote = { text: "" };
+function renderHistory() {
+  document.querySelector("#historyNote").textContent = historyNote.text;
+  const match = h => !historyQuery || h.title.toLowerCase().includes(historyQuery);
+  const visible = historyItems.filter(h => match(h) && (showArchived || !h.archived));
+  const groups = [["Pinned", visible.filter(h => h.pinned && !h.archived)],
+    ...["Today", "Yesterday", "Earlier"].map(g =>
+      [g, visible.filter(h => h.group === g && !h.pinned && !h.archived)]),
+    ["Archived", visible.filter(h => h.archived)]].filter(([, items]) => items.length);
+  document.querySelector("#historyList").innerHTML = (groups.length ? groups.map(([g, items]) => `
+    <h3 class="section-title">${g}</h3>
+    <div class="list">${items.map(h => { const i = historyItems.indexOf(h); return `
+      <div class="list-item history-row">
+        ${renaming === i ? `<form data-rename="${i}" class="memory-edit">
+            <label class="sr" for="rename${i}">New name</label>
+            <input id="rename${i}" value="${escapeHtml(h.title)}">
+            <button class="primary-btn" type="submit">Save</button></form>`
+          : `<button class="history-open" data-open-history="${i}">
+               <strong>${escapeHtml(h.title)}</strong>
+               <small>${h.archived ? "Archived - " : ""}Opens its workspace - sample</small></button>`}
+        <div class="task-actions">
+          <button class="quiet-btn" data-h="pin" data-i="${i}">${h.pinned ? "Unpin" : "Pin"}</button>
+          <button class="quiet-btn" data-h="rename" data-i="${i}">Rename</button>
+          <button class="quiet-btn" data-h="archive" data-i="${i}">${h.archived ? "Restore" : "Archive"}</button>
+          ${confirmDelete === i
+            ? `<button class="danger-btn" data-h="delete" data-i="${i}">Confirm delete</button>
+               <button class="quiet-btn" data-h="cancel" data-i="${i}">Keep</button>`
+            : `<button class="quiet-btn" data-h="askDelete" data-i="${i}">Delete</button>`}
+        </div>
+      </div>`; }).join("")}</div>`).join("")
+    : `<p class="fine">No conversation matches that search.</p>`) +
+    `<div class="task-actions"><button class="quiet-btn" id="toggleArchived">
+       ${showArchived ? "Hide archived" : "Show archived"}</button></div>`;
+  drawer.querySelectorAll("[data-open-history]").forEach(b => b.onclick = () => {
+    const h = historyItems[Number(b.dataset.openHistory)];
+    closeHistory(); ctx.open(h.target);
+  });
+  drawer.querySelectorAll("[data-h]").forEach(b => b.onclick = () => {
+    const i = Number(b.dataset.i), h = historyItems[i], act = b.dataset.h;
+    if (act === "pin") { h.pinned = !h.pinned; historyNote.text = `${h.pinned ? "Pinned" : "Unpinned"}: ${h.title} (prototype only).`; }
+    if (act === "rename") renaming = i;
+    if (act === "archive") { h.archived = !h.archived; historyNote.text = `${h.archived ? "Archived" : "Restored"}: ${h.title} (prototype only).`; }
+    if (act === "askDelete") confirmDelete = i;
+    if (act === "cancel") confirmDelete = null;
+    if (act === "delete") { historyItems.splice(i, 1); confirmDelete = null;
+      historyNote.text = `Deleted: ${h.title} (prototype only).`; }
+    renderHistory();
+  });
+  drawer.querySelectorAll("[data-rename]").forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const i = Number(f.dataset.rename), value = f.querySelector("input").value.trim();
+    if (value) { historyItems[i].title = value; historyNote.text = `Renamed to: ${value} (prototype only).`; }
+    renaming = null; renderHistory();
+  });
+  drawer.querySelector("#toggleArchived").onclick = () => { showArchived = !showArchived; renderHistory(); };
+}
+function openHistory() {
+  drawer.hidden = false; scrim.hidden = false;
+  document.body.classList.add("drawer-open");
+  renderHistory();
+  document.querySelector("#historySearch").focus();
+}
+function closeHistory() {
+  drawer.hidden = true; scrim.hidden = true;
+  document.body.classList.remove("drawer-open");
+}
+document.querySelector("#historyClose").addEventListener("click", closeHistory);
+scrim.addEventListener("click", closeHistory);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !drawer.hidden) closeHistory(); });
+document.querySelector("#historySearch").addEventListener("input", e => {
+  historyQuery = e.target.value.trim().toLowerCase(); renderHistory();
+});
+if (params.get("history") === "open") openHistory();
 renderMessages();
 render();

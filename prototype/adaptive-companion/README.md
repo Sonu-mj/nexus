@@ -41,7 +41,13 @@ scheduled, completed, failed with recovery, searchable history; every task
 opens its conversation/workspace; pause/stop/resume/review/approve actions;
 progress described by step, never invented percentages; advanced management
 stays in Engine Room), and My space (memory, projects, files, preferences,
-devices, settings).
+devices, settings). My space is minimal expandable rows - Projects, Files,
+Memory (inspect source/confidence, correct, disable, remove), Preferences,
+Devices, Privacy, Security - plus the protected Engine Room entry.
+History is a drawer (overlay on desktop, full view on mobile, never a
+permanent sidebar): searchable, grouped Pinned/Today/Yesterday/Earlier/
+Archived, open restores the workspace, pin, rename, archive, and delete
+only after confirmation.
 
 ## Engine Room
 
@@ -68,6 +74,12 @@ only, check no password and connect to nothing.
 description, render(el, ctx) })`. Future capabilities add a workspace in
 `workspaces.js` (or their own module) without rebuilding the app shell.
 Duplicate ids and invalid modes are rejected.
+
+## Design philosophy
+
+Strict minimal premium basic, documented in `DESIGN.md`: plain lists and
+separators over cards, subtle color, contextual controls only, advanced
+detail hidden in Engine Room, approved home untouched.
 
 ## Honesty rules
 

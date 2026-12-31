@@ -30,6 +30,9 @@ const shots = [
   ["mobile-split-research.png", "?view=research&mode=split", { width: 390, height: 844 }],
   ["mobile-split-activity.png", "?view=activity&mode=split", { width: 390, height: 844 }],
   ["mobile-split-browser.png", "?view=browser&mode=split", { width: 390, height: 844 }],
+  ["desktop-history-drawer.png", "?view=home&mode=inline&history=open", { width: 1440, height: 950 }],
+  ["mobile-history.png", "?view=home&mode=inline&history=open", { width: 390, height: 844 }],
+  ["mobile-split-memory.png", "?view=memory&mode=split", { width: 390, height: 844 }],
   ["mobile-inline-home.png", "?view=home&mode=inline", { width: 390, height: 844 }]
 ];
 const browser = await chromium.launch({
