@@ -307,7 +307,22 @@ export const isSidepanelSearch = search =>
   new URLSearchParams(String(search || "")).get("mode") === "sidepanel";
 const PAGE_INTENT_RE = /\b(title|heading|headline|this page|the page|current page|active tab|this tab|scroll|click|tap|press|open|read|summarise|summarize|what('s| is) on|page par|is page|heading batao|title batao)\b/i;
 export const hasPageIntent = text => PAGE_INTENT_RE.test(String(text || ""));
+const BROWSER_INTENT_RE = /^(?:please\s+)?(?:open|go to|visit|navigate to|click|tap|press|scroll|type|fill|select|submit|check|show|read|summarise|summarize)\b|\b(?:this page|the page|current page|active tab|this tab|open tabs?|title of the page|page title|scroll down|scroll up|click search)\b/i;
+export const hasBrowserIntent = text => BROWSER_INTENT_RE.test(String(text || "").trim());
+export function browserChatContext({ sidepanel = false, browserView = false,
+  driverConnected = false, activeTab = null } = {}) {
+  const blocked = /\[blocked|bitwarden|bank|payment|checkout|paypal|wallet/i
+    .test(String(activeTab?.title || "") + " " + String(activeTab?.url || ""));
+  return { sidepanel: Boolean(sidepanel), browserView: Boolean(browserView),
+    driverConnected: Boolean(driverConnected || sidepanel || activeTab),
+    activeTab: activeTab ? (blocked
+      ? { title: "[blocked - human takeover]", url: "[blocked]" }
+      : { tabId: activeTab.tabId ?? null,
+          title: String(activeTab.title || "").slice(0, 160),
+          url: String(activeTab.url || "").slice(0, 400) }) : null };
+}
 export function routeComposerPrompt({ text, sidepanel = false,
+  browserView = false, driverConnected = false,
   explicitMode = null } = {}) {
   const raw = String(text || "").trim();
   const chatPrefix = raw.match(/^(?:chat|just chat)\s*:\s*/i);
@@ -316,6 +331,12 @@ export function routeComposerPrompt({ text, sidepanel = false,
   const browserPrefix = raw.match(/^browser task\s*:\s*/i);
   if (browserPrefix) return { route: "browser",
     goal: raw.slice(browserPrefix[0].length), reason: "explicit-browser-prefix" };
+  // Browser intent in the side panel / browser stage always dispatches
+  // to the connected Driver, even if the mode pill was cleared earlier.
+  // Only an explicit "chat:" prefix keeps it in plain chat.
+  if ((sidepanel || browserView || driverConnected) && hasBrowserIntent(raw))
+    return { route: "browser", goal: raw,
+      reason: sidepanel ? "sidepanel-browser-intent" : "browser-view-intent" };
   if (explicitMode === "chat") return { route: "chat", goal: raw,
     reason: "explicit-chat" };
   if (explicitMode === "browser") return { route: "browser", goal: raw,

@@ -175,6 +175,8 @@ export function fallbackBrowserSynthesis(goal, trace = [], outcome = "done") {
   if (page?.tabs?.length)
     return "I read " + page.tabs.length + " tab" + (page.tabs.length === 1 ? "" : "s") + ": " +
       page.tabs.map(t => t.title || t.url || "untitled tab").join("; ") + ".";
+  if (/\btitle\b/i.test(goal) && page?.title)
+    return "Page title: " + page.title + (page.url ? "\n" + page.url : "");
   if (page?.title || page?.text) {
     const snippet = cleanText(page.text, 500).replace(/\s+/g, " ").trim();
     return "I opened/read " + (page.title || "the page") +
@@ -241,8 +243,15 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
         }
         throw e;
       }
-      trace.push({ action: checked.action, payload: checked.payload,
-        observation: compactObservation(checked.action, result) });
+      const observation = compactObservation(checked.action, result);
+      trace.push({ action: checked.action, payload: checked.payload, observation });
+      // Mount Cinema overlay on the tab we just leased/opened (navigate
+      // returns tabId) so the stage + HUD activate during the task.
+      if (["navigate", "read_tab", "click_ref", "type_ref", "select_ref",
+          "scroll_ref"].includes(checked.action) &&
+          (observation.tabId ?? checked.payload.tabId) != null)
+        await overlay?.("working", stageLabelFor(checked.action),
+          observation.tabId ?? checked.payload.tabId).catch(() => {});
       emit(checked.action, "done");
       if (shouldStop?.()) { outcome = "stopped"; break; }
     }

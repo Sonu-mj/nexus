@@ -329,6 +329,47 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
     .sort((a, b) => (a.weakBlocked - b.weakBlocked) || (b.keyConfigured - a.keyConfigured) || (a.cooldown - b.cooldown) || (b.score - a.score));
 }
 
+// Failover candidates: at most ONE attempt per provider per turn.
+// Ranked lists contain several models per provider; without this a
+// slow provider burned the whole budget model-by-model
+// (gemini -> gemini -> gemini -> gemini -> gemini, 6.6s observed).
+export function dedupeFailoverCandidates(ranked = []) {
+  const seenProvider = new Set(), seenPair = new Set(), out = [];
+  for (const e of ranked) {
+    const pair = e.provider + ":" + e.model;
+    if (seenPair.has(pair) || seenProvider.has(e.provider)) continue;
+    seenPair.add(pair); seenProvider.add(e.provider); out.push(e);
+  }
+  return out;
+}
+export function groqPayload(entry, messages, { stream = false } = {}) {
+  // Groq Chat Completions: max_completion_tokens (max_tokens is the
+  // deprecated alias), reasoning_effort only for gpt-oss models, no
+  // unsupported params that 400 into a needless fallback.
+  return { model: entry.model, messages, ...(stream ? { stream: true } : {}),
+    ...(entry.maxOutputTokens ? { max_completion_tokens: entry.maxOutputTokens } : {}),
+    ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+    ...(/gpt-oss/.test(entry.model)
+      ? { reasoning_effort: entry.reasoningEffort ||
+          (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
+    ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) };
+}
+export function browserContextPrompt(body) {
+  const c = body?.browserContext;
+  if (!c || (!c.sidepanel && !c.browserView && !c.driverConnected)) return "";
+  const tab = c.activeTab || {};
+  const blocked = /\[blocked/.test(String(tab.title || "") + String(tab.url || ""));
+  return "Chrome Driver v1 is CONNECTED (side panel/browser stage). " +
+    "You can open/read/click/scroll web pages through the browser agent; " +
+    "never say you cannot open external apps or websites. Browser-intent " +
+    "prompts are dispatched to the driver automatically. " +
+    (blocked ? "Active tab: [blocked - human takeover]."
+      : tab.title || tab.url
+        ? "Active tab right now: \"" + String(tab.title || "").slice(0, 160) +
+          "\" (" + String(tab.url || "").slice(0, 400) + "). " +
+          "Answer page/title questions from this live tab, never from older threads."
+        : "Active tab metadata is not loaded yet; browser tasks list tabs first.");
+}
 export function assertFree(provider, model) {
   if (providerRemoved(provider)) throw new Error("provider removed: " + provider + " - " + providerRemoved(provider).reason);
   if (!isVerifiedFree(provider, model))
@@ -478,13 +519,12 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch(providerEndpoint(entry, env), {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env), ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-        body: JSON.stringify({ model: entry.model,
+        body: JSON.stringify(entry.provider === "groq" && !entry.image
+          ? groqPayload(entry, messages)
+          : { model: entry.model,
           ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
           messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
-          ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
-            ? { reasoning_effort: entry.reasoningEffort ||
-                (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
           ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
@@ -597,12 +637,11 @@ async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}) };
       } else if (p.kind === "openai") {
         url = providerEndpoint(entry, env);
-        payload = { model: entry.model, messages, stream: true,
+        payload = entry.provider === "groq"
+          ? groqPayload(entry, messages, { stream: true })
+          : { model: entry.model, messages, stream: true,
           ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
-          ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
-            ? { reasoning_effort: entry.reasoningEffort ||
-                (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
           ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) };
       } else {
         throw Object.assign(new Error("provider does not stream"), { unsupportedStream: true });
@@ -1644,6 +1683,7 @@ export async function modelChat(env, messages, opts = {}) {
     const rotated = ranked.filter(e => !(e.provider === ex.provider && e.model === ex.model));
     if (rotated.length) ranked = [...rotated, ...ranked.filter(e => e.provider === ex.provider && e.model === ex.model)];
   }
+  if (!opts.noFallback) ranked = dedupeFailoverCandidates(ranked);
   const simulate429 = new Set(opts.simulate?.rateLimitProviders || []);
   const attempts = []; const startedAll = Date.now();
   for (const entry of ranked) {
@@ -3252,6 +3292,9 @@ export class NexusBrain extends DurableObjectBase {
       const tag = request.headers.get("x-nexus-ws-tag") === "device"
         ? "device" : "owner";
       this.ctx.acceptWebSocket(server, [tag]); // hibernation API
+      if (tag === "device") { try { server.send(JSON.stringify({
+        type: "preview-viewers",
+        count: this.ctx.getWebSockets("owner").length })); } catch {} }
       try { server.serializeAttachment?.({ connectedAt: Date.now() }); } catch {}
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -4169,7 +4212,7 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
         : "";
       const sysParts = [PERSONA_PROMPT,
         body?.voiceMode ? voicePrompt(body.voiceLanguage || "auto") : "",
-        approvedAddon, skillsNote, grounding.note, lp.prompt, personal.prompt]
+        approvedAddon, skillsNote, grounding.note, browserContextPrompt(body), lp.prompt, personal.prompt]
         .filter(Boolean).join("\n");
       const sendMessages = compressMessages(
         [{ role: "system", content: sysParts }, ...messages]).messages;
@@ -4203,6 +4246,7 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
         ranked = [...ranked.filter(m => m.provider === body.provider),
                   ...ranked.filter(m => m.provider !== body.provider)];
       }
+      ranked = dedupeFailoverCandidates(ranked);
       const ttftDeadline = ttftDeadlineMs({ mode: body?.mode, deep: body?.deep,
         complexity: cx.complexity, taskType, promptText: lastUser });
       const budget = outputBudget({ mode: body?.mode, deep: body?.deep,
@@ -7465,7 +7509,7 @@ export default {
         : (installedSkills.length ? "Skill catalog:\n" +
             compactCatalog(installedSkills).slice(0, 2000) : "");
       const sysParts = [PERSONA_PROMPT, body?.voiceMode ? voicePrompt(body.voiceLanguage || "auto") : "",
-        approvedAddon, skillsNote, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
+        approvedAddon, skillsNote, groundingNote, bridgeNote, browserContextPrompt(body), lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
         attachedCtx.systemNote,
         pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
       ].filter(Boolean).join("\n");
@@ -7502,6 +7546,7 @@ export default {
         ranked = [...ranked.filter((m) => m.provider === body.provider),
                   ...ranked.filter((m) => m.provider !== body.provider)];
       }
+      ranked = dedupeFailoverCandidates(ranked);
       if (pdfFile && (body?.provider || body?.model)) {
         const chosen = ranked[0];
         if (chosen && !PDF_CAPABLE_KINDS.has(PROVIDERS[chosen.provider].kind))

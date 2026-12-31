@@ -253,7 +253,15 @@ async function execute(job) {
   if (job && job.action === "set_overlay_state") {
     const p0 = validateCommand(job);
     const tab = await resolveTab(p0.tabId);
+    if (p0.state === "working") {
+      // Cloud browser-agent jobs never sent task-control start, so
+      // capturePreview/streamer stayed fenced off. Overlay working is
+      // the start signal; off/approval/takeover update it below.
+      await setTaskState({ state: "running" });
+      ensureWs(); updateStreamer();
+    }
     if (p0.state === "off") {
+      await setTaskState({ state: "idle" }); updateStreamer();
       await visualCall(tab.id, "unmount");
       try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: nexusOverlayPage, args: [false] }); } catch (e) {}
       const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
@@ -290,7 +298,9 @@ async function execute(job) {
       snap = result;
     } catch (e) { /* no host permission for this origin: title/url still reported */ }
     const isGmail = u.hostname === "mail.google.com";
-    return JSON.stringify({ title: (snap && snap.title) || loaded.title || "",
+    await mountVisual(created.id, "working", "Opening page").catch(() => {});
+    capturePreview(loaded, telemetryFor("navigate", null, "Opening page")).catch(() => {});
+    return JSON.stringify({ tabId: created.id, title: (snap && snap.title) || loaded.title || "",
       url: (snap && snap.url) || loaded.url || u.href,
       // Private email content never leaves the tab: Gmail = title/url only.
       headings: !isGmail && snap ? snap.headings.slice(0, 10) : [],
@@ -1082,6 +1092,8 @@ async function executeV21(job, p) {
       // Data URL stays in session storage only, never logged, never in the
       // job detail (server caps detail at 4000 chars). Side panel can read it.
       await sessionSet({ nexusScreenshot: { tabId: tab.id, at: new Date().toISOString(), dataUrl } });
+      // Relay a throttled JPEG frame to Live Browser Stage via BRAIN.
+      capturePreview(tab, telemetryFor("navigate", null, "Captured preview")).catch(() => {});
       const bytes = Math.round((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
       await logStep("screenshot_tab " + tab.id + " (" + bytes + " bytes, session only)");
       return JSON.stringify({ tabId: tab.id, screenshotBytes: bytes,

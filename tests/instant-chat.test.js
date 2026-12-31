@@ -219,7 +219,8 @@ test('output budget + low reasoning + no tools on normal chat', async () => {
     const done = JSON.parse(text.split('event: done\ndata: ')[1]);
     assert.equal(done.provider, 'groq'); // fast lane despite long history
     assert.ok(done.timing.ttftMs != null);
-    assert.ok(payload.max_tokens <= 1024, 'max_tokens capped: ' + payload.max_tokens);
+    assert.ok(payload.max_completion_tokens <= 1024, 'max_completion_tokens capped: ' + payload.max_completion_tokens);
+    assert.equal(payload.max_tokens, undefined);
     assert.equal(payload.reasoning_effort, 'low');
     assert.equal(payload.tools, undefined); // no tool intent, no schemas
   } finally { globalThis.fetch = real; }

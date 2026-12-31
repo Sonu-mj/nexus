@@ -160,6 +160,7 @@ export async function chatStream(prompt, opts = {}) {
       editSignal: opts.editSignal || undefined,
       voiceMode: opts.voiceMode || undefined,
       voiceLanguage: opts.voiceLanguage || undefined,
+      browserContext: opts.browserContext || undefined,
       messages: opts.messages || undefined })
   });
   if (res.status === 401) clearRamSession();
@@ -303,6 +304,7 @@ export const live = {
       editSignal: opts.editSignal || undefined,
       voiceMode: opts.voiceMode || undefined,
       voiceLanguage: opts.voiceLanguage || undefined,
+      browserContext: opts.browserContext || undefined,
       messages: opts.messages || undefined }) }),
   uploadFile: payload => api("/api/files/upload", { method: "POST",
     body: JSON.stringify(payload) }),

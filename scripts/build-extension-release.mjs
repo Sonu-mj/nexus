@@ -14,7 +14,7 @@ const zip = fs.readFileSync("chrome-extension/nexus-companion.zip");
 const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
 const release = { name: "NEXUS Companion", version: manifest.version,
   downloadUrl: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  notes: "v2.3.0: frozen thin-shell Driver v1, cloud-live side panel, JSON policy updates without reload. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  notes: "v2.3.1: browser stage frames/overlay fix, navigate tabId, cloud-live side panel. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "workers-dev",
   protocolVersion: 2, actionLibraryVersion: "2.2.1",
   files: EXPECTED_RELEASE_FILES, permissions: manifest.permissions || [],

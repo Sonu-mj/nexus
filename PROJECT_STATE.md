@@ -974,3 +974,21 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   latency chip historyTurnsSent/fastPathHit/fallbackReason.
 - Evidence: mocked tests/robotic-reset.test.js 7. Live owner retry
   unverified until deploy check.
+
+## Split-view / side-panel browser live fix (2027-01-01)
+- Evidence: mocked tests/split-browser-live.test.js (5) + full suite;
+  live owner retry pending after deploy.
+- Root causes: browser-view normal chat was not routed to the browser
+  agent (only sidepanel/explicit mode was) and a cleared mode pill made
+  side-panel browser intent plain chat; navigate results omitted tabId
+  so overlay/capture had no target; screenshot frames stayed in
+  extension session storage and capturePreview was fenced by a task
+  state cloud jobs never set; active-tab metadata was never injected
+  into chat; provider failover retried several models of the same
+  provider; Groq used deprecated max_tokens.
+- Fixes: browser-intent routing in sidepanel/browser view, active-tab
+  browserContext prompt (blocked redacted), navigate tabId + overlay
+  mount, overlay-working sets extension task running + BRAIN viewer
+  count on device connect + screenshot frame relay, overflow-wrap
+  anywhere, one failover attempt per provider, Groq
+  max_completion_tokens + gpt-oss-only reasoning_effort.

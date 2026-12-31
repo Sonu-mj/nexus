@@ -23,7 +23,7 @@ import { api, live, login, logout, hasSession, connectBrain, enablePush, disable
 import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
-  quotaResetIn, isSidepanelSearch, routeComposerPrompt,
+  quotaResetIn, isSidepanelSearch, routeComposerPrompt, browserChatContext,
   browserSnapshotAnswer, tabLeaseChip } from "./companion-core.js";
 import { icon } from "./icons.js";
 import { runBrowserAgentLoop, parsePlannerReply, browserSynthesisPrompt,
@@ -420,6 +420,10 @@ async function send(text, attachment = null, opts = {}) {
       messages: [...thread.messages.filter(m => m.text && m.status !== "working")
         .slice(-29).map(m => ({ role: m.role, content: m.text })),
         ...(clean ? [{ role: "user", content: clean }] : [])],
+      browserContext: browserChatContext({ sidepanel,
+        browserView: state.view === "browser",
+        driverConnected: sidepanel || Boolean(state.activeTab),
+        activeTab: state.activeTab }),
       voiceMode: opts.voiceMode || undefined,
       voiceLanguage: opts.voiceLanguage || undefined,
       signal: ctrl.signal });
@@ -605,7 +609,7 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
         if (!slot.browserSteps.some(x => x.label === label && x.status === status))
           slot.browserSteps.push({ label, status });
         dispatchEvent(new CustomEvent("nexus-browser-stage",
-          { detail: { action, label, status } }));
+          { detail: { action, label, status, goal } }));
         renderMessages(true);
       },
       execute: async plan => {
@@ -786,6 +790,8 @@ composer.addEventListener("submit", async e => {
   renderAttachChips();
   noteEl.textContent = ""; autoGrow(); syncComposerTop(); updateActionButton();
   const route = routeComposerPrompt({ text, sidepanel,
+    browserView: state.view === "browser",
+    driverConnected: sidepanel || Boolean(state.activeTab),
     explicitMode: state.explicitChat ? "chat" : state.composerMode });
   if (route.route === "browser" && !ready.length) {
     ctx.open("browser");

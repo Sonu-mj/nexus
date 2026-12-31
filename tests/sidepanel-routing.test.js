@@ -24,7 +24,7 @@ test("sidepanel defaults to browser, page intent or not", () => {
   const title = routeComposerPrompt(
     { text: "show the title of the page", sidepanel: true });
   assert.equal(title.route, "browser");
-  assert.equal(title.reason, "sidepanel-page-intent");
+  assert.equal(title.reason, "sidepanel-browser-intent");
   assert.equal(routeComposerPrompt(
     { text: "hello there", sidepanel: true }).route, "browser");
   assert.equal(routeComposerPrompt(
@@ -32,7 +32,11 @@ test("sidepanel defaults to browser, page intent or not", () => {
 });
 
 test("explicit chat choice inside sidepanel is preserved", () => {
+  // Browser intent dispatches to Driver even after pill cleared;
+  // only chat: prefix / non-browser prompts stay plain chat.
   assert.equal(routeComposerPrompt({ text: "show the title of the page",
+    sidepanel: true, explicitMode: "chat" }).route, "browser");
+  assert.equal(routeComposerPrompt({ text: "write a poem",
     sidepanel: true, explicitMode: "chat" }).route, "chat");
   const prefixed = routeComposerPrompt(
     { text: "chat: show the title of the page", sidepanel: true });
