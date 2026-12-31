@@ -6,6 +6,12 @@ workers_dev = true
 NVIDIA_PROTOTYPING_OK = "1"
 GOOGLE_DRIVE_OAUTH_BLOCKED = "0"
 JAMAI_PROJECT_ID = "proj_c64ec6a00c7f99148fa6f9a4"
+# AI Gateway optional, OFF by default. Unified Billing must stay OFF
+# (paid credits + fee); gateway only with own provider keys (Rs 0).
+AI_GATEWAY_ENABLED = "0"
+AI_GATEWAY_BASE_URL = ""
+AI_GATEWAY_REQUIRE_PROVIDER_CREDENTIALS = "1"
+AI_GATEWAY_UNIFIED_BILLING = "0"
 # Free plan only. Do NOT enable Workers Paid.
 # Secrets (set via dashboard/wrangler secret, never commit):
 # GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY
@@ -25,3 +31,22 @@ database_id = "a4e0838a-7738-46d7-9309-f5854c585880"
 # Deterministic, no model inference calls, zero quota / Rs 0 (free Cron Triggers).
 [triggers]
 crons = ["30 3 * * *"]
+
+
+# Phase 3: durable agent Workflow (Workers Free: 3,000 steps/day,
+# 10ms CPU/step; one task <= 13 workflow steps, IDs-only payloads).
+[[workflows]]
+name = "nexus-agent"
+binding = "NEXUS_AGENT_WORKFLOW"
+class_name = "NexusAgentWorkflow"
+
+# Phase 3: single personal SQLite-backed Durable Object (Free plan:
+# 100k requests/day, hibernating WebSockets, alarms). One owner object.
+[durable_objects]
+bindings = [
+  { name = "NEXUS_BRAIN", class_name = "NexusBrain" }
+]
+
+[[migrations]]
+tag = "v1-phase3-brain"
+new_sqlite_classes = ["NexusBrain"]

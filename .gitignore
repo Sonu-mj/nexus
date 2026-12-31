@@ -3,3 +3,5 @@ data.json
 node_modules/
 .wrangler/
 node_modules/
+
+dist-pages/

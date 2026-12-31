@@ -62,11 +62,22 @@ export function cookieOf(request, name = SESSION_COOKIE) {
   }
   return "";
 }
-export function sessionCookie(token, ttlDays) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ttlDays * 86400}; HttpOnly; Secure; SameSite=None`;
+// Same-origin (Pages single-origin) sessions are SameSite=Strict. The legacy
+// cross-origin GitHub Pages rollback surface cannot receive Strict cookies,
+// so only a cross-origin Origin gets SameSite=None; CSRF header still applies
+// to every cookie-authenticated mutation either way.
+export function cookieSameSite(request) {
+  try {
+    const origin = request?.headers?.get?.("Origin") || "";
+    if (!origin) return "Strict";
+    return new URL(origin).host === new URL(request.url).host ? "Strict" : "None";
+  } catch { return "Strict"; }
 }
-export const clearSessionCookie = () =>
-  `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`;
+export function sessionCookie(token, ttlDays, request) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ttlDays * 86400}; HttpOnly; Secure; SameSite=${cookieSameSite(request)}`;
+}
+export const clearSessionCookie = (request) =>
+  `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=${cookieSameSite(request)}`;
 
 export const publicSession = (s, currentId = null) => ({
   id: s.id, label: s.label || null, createdAt: s.created_at, expiresAt: s.expires_at,

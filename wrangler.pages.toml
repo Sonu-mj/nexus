@@ -1,0 +1,13 @@
+# Cloudflare Pages single-origin config (separate from Worker wrangler.toml).
+# Build command in dashboard: node scripts/build-pages.mjs
+# Output dir: dist-pages. Functions in ./functions proxy /api/*, /chat,
+# /health, /models to the nexus-api Worker via service binding, so the
+# browser only ever talks to the Pages origin (SameSite=Strict cookies).
+# GitHub Pages deployment is untouched and remains the rollback surface.
+name = "nexus"
+pages_build_output_dir = "./dist-pages"
+compatibility_date = "2026-12-30"
+
+[[services]]
+binding = "API_WORKER"
+service = "nexus-api"

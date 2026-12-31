@@ -1,10 +1,15 @@
-// Live backend connector.
-// Reuses the production dashboard's storage keys so an existing revocable
-// session on the same origin carries over. Admin token is exchanged once
-// for a session and never stored. Rs 0: existing Worker free tier only.
+// Live backend connector. Phase 3: session lives in an HttpOnly cookie
+// (SameSite=Strict on single-origin Pages); localStorage holds only a
+// non-secret "signed in" flag. A legacy localStorage session token from the
+// GitHub Pages rollback surface is still honoured until it expires/revokes.
+// Admin token is exchanged once and never stored. Rs 0.
 const DEFAULT_API = "https://nexus-api.crazzyjadu.workers.dev";
-export const apiBase = () => localStorage.getItem("nexus_api") || DEFAULT_API;
-export const hasSession = () => Boolean(localStorage.getItem("nexus_session"));
+export const apiBase = () => localStorage.getItem("nexus_api")
+  || (location.hostname.endsWith(".pages.dev") ? "" : DEFAULT_API);
+export const hasSession = () => Boolean(
+  localStorage.getItem("nexus_session_present") || localStorage.getItem("nexus_session"));
+const clearSessionFlag = () => { localStorage.removeItem("nexus_session");
+  localStorage.removeItem("nexus_session_present"); };
 export async function api(path, opt = {}) {
   const token = localStorage.getItem("nexus_session");
   const res = await fetch(apiBase() + path, {
@@ -12,7 +17,7 @@ export async function api(path, opt = {}) {
     headers: { "content-type": "application/json", "x-nexus-request": "1",
       ...(token ? { authorization: "Bearer " + token } : {}), ...(opt.headers || {}) }
   });
-  if (res.status === 401) localStorage.removeItem("nexus_session");
+  if (res.status === 401) clearSessionFlag();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
     { status: res.status, data });
@@ -21,18 +26,19 @@ export async function api(path, opt = {}) {
 export async function login(adminToken) {
   const res = await fetch(apiBase() + "/api/auth/login", {
     method: "POST", credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ adminToken, label: "companion-prototype" })
+    headers: { "content-type": "application/json", "x-nexus-cookie-only": "1" },
+    body: JSON.stringify({ adminToken, label: "companion" })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  localStorage.setItem("nexus_session", data.sessionToken);
+  localStorage.setItem("nexus_session_present", "1");
+  localStorage.removeItem("nexus_session"); // token stays in HttpOnly cookie
   localStorage.removeItem("nexus_token");
   return data;
 }
 export async function logout() {
   try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch {}
-  localStorage.removeItem("nexus_session");
+  clearSessionFlag();
 }
 // SSE chat: real provider deltas relayed by the Worker. Status events
 // surface routing/failover (e.g. 429 -> switching provider) live.
@@ -47,7 +53,7 @@ export async function chatStream(prompt, opts = {}) {
       provider: opts.provider || undefined, conversationId: opts.conversationId || undefined,
       messages: opts.messages || undefined })
   });
-  if (res.status === 401) localStorage.removeItem("nexus_session");
+  if (res.status === 401) clearSessionFlag();
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
@@ -81,6 +87,18 @@ export async function chatStream(prompt, opts = {}) {
   return final;
 }
 
+// Live task/approval/device events via NEXUS_BRAIN WebSocket (hibernating).
+// Receive-only; any failure silently falls back to existing HTTP polling.
+export function connectBrain(onEvent) {
+  if (!hasSession() || typeof WebSocket === "undefined") return null;
+  try {
+    const base = apiBase() || location.origin;
+    const ws = new WebSocket(base.replace(/^http/, "ws") + "/api/brain/ws");
+    ws.onmessage = e => { try { onEvent?.(JSON.parse(e.data)); } catch {} };
+    ws.onerror = () => { try { ws.close(); } catch {} };
+    return ws;
+  } catch { return null; }
+}
 export const live = {
   health: () => api("/health?compact=1"),
   chat: (prompt, opts = {}) => api("/chat", { method: "POST",

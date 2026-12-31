@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-31 - v2 Phase 3 orchestration (branch, not deployed)
+- Cloudflare Workflow agent loop with signed approval wait/resume, single
+  NEXUS_BRAIN SQLite Durable Object (hibernating WebSockets + alarms),
+  Pages single-origin proxy, HttpOnly Strict cookie sessions, optional
+  AI Gateway (Unified Billing OFF). Rs 0, polling/inline fallbacks kept.
+
 ## 2026-12-31 - Minimal frontend rebuild
 - Ultra-clean design system: #F8F9FA + sky ambient glow, dark #131314/#1E1F20,
   Plus Jakarta/Inter + JetBrains Mono, one 1.75px SVG icon set, no emoji/glyphs.

@@ -1,6 +1,6 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
-import { api, live, login, logout, hasSession } from "./api.js";
+import { api, live, login, logout, hasSession, connectBrain } from "./api.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn } from "./companion-core.js";
@@ -833,3 +833,4 @@ renderRailHistory();
 loadModelOptions();
 loadHealth();
 loadLiveHistory();
+connectBrain(() => { if (["activity","engine"].includes(state.view)) render(); });

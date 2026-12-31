@@ -374,3 +374,18 @@ execution; deterministic Critic + schema-validated actions; max 2 repairs;
 honest partial/blocked with unmet criteria; 12-step/emergency/checkpoint
 preserved. Tests 260/260 (248 preserved + 12 phase2). Live unverified:
 D1 FTS5/embedding on production, My Space click-through after deploy.
+
+## 2026-12-31 v2 Phase 3 (feature/phase-1-v2, not deployed)
+Plan+grill first (PHASE3.md): Workflows Free 3,000 steps/day + 10ms CPU/step,
+SQLite DO Free 100k req/day; no paid add-ons/billing; rollback additive.
+Grill fixes: <=13 workflow steps/task, IDs-only payloads, signed action-bound
+approval events, schedule claim-before-run (alarm/cron race), Strict cookie
+same-origin with None only for cross-origin legacy, AI Gateway refused unless
+Unified Billing OFF + provider credentials required.
+Implemented (mocked evidence): NexusAgentWorkflow waitForEvent approvals +
+pause/resume/cancel/emergency-stop, NexusBrain DO hibernating WebSockets +
+exact-minute alarms + polling fallback, Pages single-origin config/functions
+proxy/build allowlist (legacy.html preserved), cookie-only frontend session
+(no token in localStorage), optional AI Gateway vars off by default.
+Live unverified: real Workflow/DO/Pages behaviour until owner deploys
+(one-time commands in PHASE3.md). Tests: see commit report.

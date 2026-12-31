@@ -18,6 +18,15 @@ import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
 import { roleRouting, isComplexTask, acceptanceCriteria, criticCheck, repairPrompt, validateAgentAction, MAX_REPAIRS } from "./src/perfection.js";
+import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
+// Cloudflare runtime base classes. Dynamic import keeps Node unit tests
+// working (mocked evidence) while Wrangler/Workers resolve the real module.
+let WorkflowEntrypointBase = class { constructor(ctx, env) { this.ctx = ctx; this.env = env; } };
+let DurableObjectBase = class { constructor(ctx, env) { this.ctx = ctx; this.env = env; } };
+try { const cf = await import("cloudflare:workers");
+  if (cf.WorkflowEntrypoint) WorkflowEntrypointBase = cf.WorkflowEntrypoint;
+  if (cf.DurableObject) DurableObjectBase = cf.DurableObject;
+} catch { /* Node tests: plain base classes, workflow/DO logic still exercised */ }
 export { EMBED_MODEL };
 export { FREE_EVIDENCE, DISABLED_UNVERIFIED, CATALOG, PENDING_LIVE_TESTS, TOOLS, injectionFlags };
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
@@ -247,7 +256,7 @@ export function assertFree(provider, model) {
 
 function corsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
-  const allowed = origin === "https://sonu-mj.github.io" || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
+  const allowed = origin === "https://sonu-mj.github.io" || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
@@ -271,6 +280,15 @@ async function recordD1(env, u) {
   } catch { /* D1 optional; in-memory usage still reported */ }
 }
 
+function providerEndpoint(entry, env) {
+  const p = PROVIDERS[entry.provider];
+  return gatewayEndpoint(entry.provider, p.endpoint, env || {});
+}
+function gatewayHeaders(entry, env) {
+  const cfg = aiGatewayConfig(env || {});
+  return cfg.enabled && env?.AI_GATEWAY_TOKEN && providerEndpoint(entry, env) !== PROVIDERS[entry.provider].endpoint
+    ? { "cf-aig-authorization": "Bearer " + cleanKey(env.AI_GATEWAY_TOKEN) } : {};
+}
 async function callModel(entry, key0, messages, env) { const key = cleanKey(key0);
   assertFree(entry.provider, entry.model);
   const p = PROVIDERS[entry.provider];
@@ -341,9 +359,9 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         body: JSON.stringify({ model: entry.model, input, max_output_tokens: 8192, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     } else {
-      res = await fetch(p.endpoint, {
+      res = await fetch(providerEndpoint(entry, env), {
         method: "POST", signal: ctrl.signal,
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env), ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
         body: JSON.stringify({ model: entry.model,
           messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
           ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
@@ -400,8 +418,8 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   const started = Date.now();
   try {
-    const res = await fetch(p.endpoint, { method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key,
+    const res = await fetch(providerEndpoint(entry, env), { method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env),
         ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
       body: JSON.stringify({ model: entry.model, messages, stream: true }) });
     if (res.status === 429) throw Object.assign(new Error("rate limited"),
@@ -592,6 +610,9 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS memory_proposals(id TEXT PRIMARY KEY,text TEXT,source TEXT,confidence REAL,hash TEXT UNIQUE,status TEXT,created_at TEXT,decided_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_proposals_status ON memory_proposals(status,created_at)",
     "CREATE TABLE IF NOT EXISTS ai_usage(day TEXT PRIMARY KEY,neurons_est REAL,embedding_calls INTEGER,input_tokens_est INTEGER,updated_at TEXT)",
+    // Phase 3: action-bound approvals + durable emergency-stop state
+    "ALTER TABLE approvals ADD COLUMN detail_hash TEXT","ALTER TABLE approvals ADD COLUMN expires_at TEXT","ALTER TABLE approvals ADD COLUMN workflow_instance_id TEXT",
+    "CREATE TABLE IF NOT EXISTS orchestration_state(id INTEGER PRIMARY KEY,stopped INTEGER,updated_at TEXT)",
   ];
   // Grill fix: sequential schema DDL alone can exceed the Free-plan
   // 50 D1 queries/invocation. One batch counts as one invocation query;
@@ -1442,20 +1463,29 @@ async function browserCall(env, action, args) {
 }
 async function approvalGate(env, taskId, action, detail, approvalId) {
   const rows = await dbAll(env, "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 200");
-  const all = rows ? rows.map((r) => ({ id: r.id, task_id: r.task_id, action: r.action, detail: r.detail, status: r.status, at: r.created_at })) : memStore.approvals;
-  // NX-45: approval binds exact action + exact detail (payload/destination), one-time use.
+  const all = rows ? rows.map((r) => ({ id: r.id, task_id: r.task_id, action: r.action, detail: r.detail, status: r.status, at: r.created_at, detail_hash: r.detail_hash, expires_at: r.expires_at, workflow_instance_id: r.workflow_instance_id })) : memStore.approvals;
+  // NX-45: approval binds exact action + exact detail hash, one-time, expiry.
   const wantDetail = String(detail).slice(0, 500);
-  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved" && a.detail === wantDetail);
+  const wantHash = await approvalDetailHash(taskId, action, wantDetail);
+  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved" && a.detail === wantDetail
+    && (!a.detail_hash || a.detail_hash === wantHash)
+    && (!a.expires_at || Date.parse(a.expires_at) > Date.now()));
   if (hit) {
     hit.status = "consumed";
     const mem = memStore.approvals.find((a) => a.id === hit.id); if (mem) mem.status = "consumed";
     await dbRun(env, "UPDATE approvals SET status='consumed' WHERE id=?", [hit.id]);
     return { approved: true, approval: hit };
   }
-  const row = { id: uid("appr"), task_id: taskId || null, action, detail: String(detail).slice(0, 500), status: "pending", at: nowIso() };
+  const taskRow = taskId ? await getTask(env, taskId).catch(() => null) : null;
+  const row = { id: uid("appr"), task_id: taskId || null, action, detail: wantDetail, status: "pending", at: nowIso(),
+    detail_hash: wantHash, expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    workflow_instance_id: taskRow?.checkpoint?.workflowInstanceId || null };
   memStore.approvals.unshift(row);
-  await dbRun(env, "INSERT INTO approvals(id,task_id,action,detail,status,created_at) VALUES(?,?,?,?,?,?)",
+  const savedAppr = await dbRun(env, "INSERT INTO approvals(id,task_id,action,detail,status,created_at,detail_hash,expires_at,workflow_instance_id) VALUES(?,?,?,?,?,?,?,?,?)",
+    [row.id, row.task_id, action, row.detail, "pending", row.at, row.detail_hash, row.expires_at, row.workflow_instance_id]);
+  if (!savedAppr) await dbRun(env, "INSERT INTO approvals(id,task_id,action,detail,status,created_at) VALUES(?,?,?,?,?,?)",
     [row.id, row.task_id, action, row.detail, "pending", row.at]);
+  await brainNotify(env, { type: "approval", id: row.id, status: "pending", label: action });
   return { approved: false, approval: row };
 }
 export async function runTool(env, name, args = {}, ctx = {}) {
@@ -1704,6 +1734,176 @@ export async function runAgent(env, task, opts = {}) {
   await record("checkpoint", "step limit reached");
   return task;
 }
+
+// ---- Phase 3: Workflows + NEXUS_BRAIN orchestration ----
+// Free-plan guardrails in src/orchestration.js. Every path falls back to the
+// existing inline agent + HTTP polling when bindings are absent or quota is
+// exhausted; D1 task/checkpoint state is always the source of truth.
+async function orchestrationStopped(env) {
+  if (memStore.stopped) return true;
+  const rows = await dbAll(env, "SELECT stopped FROM orchestration_state WHERE id=1");
+  return Boolean(rows?.[0]?.stopped);
+}
+async function setOrchestrationStopped(env, stopped) {
+  memStore.stopped = Boolean(stopped);
+  await dbRun(env, "INSERT INTO orchestration_state(id,stopped,updated_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET stopped=excluded.stopped,updated_at=excluded.updated_at",
+    [stopped ? 1 : 0, nowIso()]);
+}
+function brainStub(env) {
+  try {
+    if (!env?.NEXUS_BRAIN) return null;
+    const id = env.NEXUS_BRAIN.idFromName ? env.NEXUS_BRAIN.idFromName("owner")
+      : null;
+    return id ? env.NEXUS_BRAIN.get(id) : env.NEXUS_BRAIN.getByName?.("owner");
+  } catch { return null; }
+}
+async function brainNotify(env, event) {
+  const stub = brainStub(env); if (!stub) return false;
+  try {
+    await stub.fetch("https://brain.internal/notify", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(sanitizeBrainEvent(event)) });
+    return true;
+  } catch { return false; } // polling fallback remains authoritative
+}
+async function brainSyncAlarm(env) {
+  const stub = brainStub(env); if (!stub) return false;
+  try {
+    const at = nextAlarmAt(await listSchedules(env));
+    await stub.fetch("https://brain.internal/alarm-sync", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ nextAlarmAt: at }) });
+    return true;
+  } catch { return false; }
+}
+function taskSnapshot(task) {
+  if (!task) return null;
+  return { id: task.id, status: task.status,
+    approval: task.result?.approval ? { id: task.result.approval.id,
+      detail_hash: task.result.approval.detail_hash || null,
+      expires_at: task.result.approval.expires_at || null,
+      task_id: task.id } : null,
+    continueWorkflow: task.status === "checkpoint"
+      && /step limit/.test(String(task.result?.error || "")) };
+}
+async function runWorkflowSegment(env, taskId, { approvalId } = {}) {
+  const task = await getTask(env, taskId);
+  if (!task) return null;
+  if (["completed", "partial", "blocked", "cancelled"].includes(task.status))
+    return taskSnapshot(task);
+  if (await orchestrationStopped(env)) {
+    task.status = "checkpoint";
+    task.result = { error: "emergency stop active; resume explicitly after resume-all" };
+    await saveTask(env, task); return taskSnapshot(task);
+  }
+  if (task.status === "paused") return taskSnapshot(task);
+  const doneSteps = task.checkpoint?.step || 0;
+  const total = Math.min(task.maxSteps || 8, 12);
+  const segmentLimit = Math.min(total, doneSteps + 1); // 1 agent step / workflow step
+  task.status = "running";
+  const done = await runAgent(env, task, { resume: true, maxSteps: segmentLimit,
+    approvalId: approvalId || undefined,
+    perfection: task.checkpoint?.perfection, schema: task.checkpoint?.schema,
+    complexity: task.checkpoint?.complexity });
+  await brainNotify(env, { type: "task", id: done.id, status: done.status, label: "task" });
+  return taskSnapshot(done);
+}
+async function finishWorkflowTask(env, taskId, status, result) {
+  const task = await getTask(env, taskId); if (!task) return null;
+  task.status = status; task.result = result; await saveTask(env, task);
+  await brainNotify(env, { type: "task", id: task.id, status, label: "task" });
+  return taskSnapshot(task);
+}
+export async function startAgentWorkflow(env, task, opts = {}) {
+  if (!env?.NEXUS_AGENT_WORKFLOW?.create) return { started: false, reason: "workflow binding absent; inline fallback" };
+  const resumeCount = task.checkpoint?.workflowResumeCount || 0;
+  const instanceId = resumeCount ? task.id + "-r" + resumeCount : task.id;
+  try {
+    const instance = await env.NEXUS_AGENT_WORKFLOW.create(
+      { id: instanceId, params: { taskId: task.id } });
+    task.checkpoint = { ...task.checkpoint, workflowInstanceId: instanceId,
+      perfection: opts.perfection, schema: opts.schema, complexity: opts.complexity };
+    task.status = "queued"; await saveTask(env, task);
+    await brainNotify(env, { type: "task", id: task.id, status: "queued", label: "task" });
+    return { started: true, instanceId, instance };
+  } catch (e) {
+    // Quota/binding failure must never lose the task: caller runs inline.
+    return { started: false, reason: "workflow create failed (" +
+      String(e?.message || e).slice(0, 120) + "); inline fallback" };
+  }
+}
+async function workflowInstance(env, task) {
+  const id = task?.checkpoint?.workflowInstanceId;
+  if (!id || !env?.NEXUS_AGENT_WORKFLOW?.get) return null;
+  try { return await env.NEXUS_AGENT_WORKFLOW.get(id); } catch { return null; }
+}
+export class NexusAgentWorkflow extends WorkflowEntrypointBase {
+  async run(event, step) {
+    const env = this.env;
+    await ensureSchema(env);
+    return runAgentWorkflow(event, step, {
+      runSegment: (taskId, o) => runWorkflowSegment(env, taskId, o),
+      verifyApproval: (payload, approval) => verifyApprovalEvent(env, payload, approval),
+      finish: (taskId, status, result) => finishWorkflowTask(env, taskId, status, result),
+    });
+  }
+}
+export class NexusBrain extends DurableObjectBase {
+  constructor(ctx, env) {
+    super(ctx, env); this.ctx = ctx; this.env = env;
+    // Auto-response ping/pong without waking the object (hibernation).
+    try { ctx.setWebSocketAutoResponse?.(
+      new WebSocketRequestResponsePair("ping", "pong")); } catch {}
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/ws") {
+      if (request.headers.get("Upgrade") !== "websocket")
+        return new Response("websocket upgrade required", { status: 426 });
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, ["owner"]); // hibernation API
+      try { server.serializeAttachment?.({ connectedAt: Date.now() }); } catch {}
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (url.pathname === "/notify" && request.method === "POST") {
+      const event = sanitizeBrainEvent(await request.json().catch(() => ({})));
+      let delivered = 0;
+      for (const ws of this.ctx.getWebSockets("owner")) {
+        try { ws.send(JSON.stringify(event)); delivered++; } catch {}
+      }
+      return Response.json({ ok: true, delivered });
+    }
+    if (url.pathname === "/alarm-sync" && request.method === "POST") {
+      const { nextAlarmAt: at } = await request.json().catch(() => ({}));
+      const current = await this.ctx.storage.getAlarm();
+      // Each setAlarm is a billed row write: only touch it when changed.
+      if (at && Math.abs((current || 0) - at) > 1000)
+        await this.ctx.storage.setAlarm(at);
+      if (!at && current) await this.ctx.storage.deleteAlarm();
+      return Response.json({ ok: true, alarmAt: at || null });
+    }
+    if (url.pathname === "/status")
+      return Response.json({ ok: true, sockets: this.ctx.getWebSockets("owner").length,
+        alarmAt: await this.ctx.storage.getAlarm() });
+    return new Response("not found", { status: 404 });
+  }
+  async webSocketMessage(ws, message) {
+    const v = validateBrainClientMessage(message);
+    if (v.reply) { try { ws.send(JSON.stringify(v.reply)); } catch {} }
+  }
+  async webSocketClose(ws) { try { ws.close(); } catch {} }
+  async webSocketError(ws) { try { ws.close(); } catch {} }
+  async alarm() {
+    // Exact-minute schedules. Idempotent claim in processDueSchedules +
+    // daily cron fallback; re-arm for the next due schedule afterwards.
+    await ensureSchema(this.env);
+    const out = await processDueSchedules(this.env).catch(e => ({ error: e.message }));
+    await logEvent(this.env, "brain_alarm", JSON.stringify(out).slice(0, 300));
+    const at = nextAlarmAt(await listSchedules(this.env));
+    if (at) await this.ctx.storage.setAlarm(at);
+  }
+}
 function safeJson(s) { try { const m = String(s).match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : null; } catch { return null; } }
 function truncate(v, n) { const s = JSON.stringify(v); return s.length > n ? JSON.parse(JSON.stringify({ truncated: s.slice(0, n) })) : v; }
 
@@ -1874,9 +2074,16 @@ async function saveSchedule(env,x){const saved=await dbRun(env,"INSERT INTO sche
 async function processDueSchedules(env){let ran=0;const out=[];
  for(const sc of (await listSchedules(env)).filter(x=>isDue(x)).slice(0,3)){ran++;
   const task={id:uid("task"),goal:sc.goal,status:"queued",layer:"scheduled",steps:[],checkpoint:{scheduleId:sc.id},result:null,maxSteps:sc.maxSteps,createdAt:nowIso()};
-  await saveTask(env,task); const done=await runAgent(env,task,{maxSteps:sc.maxSteps});
-  sc.lastRunAt=nowIso(); sc.lastTaskId=done.id; sc.nextRunAt=sc.kind==="once"?null:nextRunAt(sc); if(sc.kind==="once")sc.enabled=false;
-  await saveSchedule(env,sc); out.push({scheduleId:sc.id,taskId:done.id,status:done.status,nextRunAt:sc.nextRunAt});}
+  // Claim before running: DO alarm + daily cron can race; advancing the
+  // schedule first makes duplicate consequential execution impossible.
+  sc.lastRunAt=nowIso(); sc.lastTaskId=task.id;
+  sc.nextRunAt=sc.kind==="once"?null:nextRunAt(sc); if(sc.kind==="once")sc.enabled=false;
+  await saveSchedule(env,sc); await saveTask(env,task);
+  const wf=await startAgentWorkflow(env,task,{});
+  const done=wf.started?task:await runAgent(env,task,{maxSteps:sc.maxSteps});
+  await brainNotify(env,{type:"schedule",id:sc.id,status:done.status,label:"scheduled task"});
+  out.push({scheduleId:sc.id,taskId:done.id,status:done.status,nextRunAt:sc.nextRunAt,workflow:wf.started});}
+ await brainSyncAlarm(env);
  return {ran,results:out};}
 async function recoverStaleTasks(env){let recovered=0;
  for(const t of await listTasks(env)){const r=staleRecovery(t); if(r){t.status=r.status;t.result={error:r.reason};await saveTask(env,t);recovered++;await logEvent(env,"task_recovered",t.id);}}
@@ -1967,7 +2174,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "router-test-v1", features: { routerTest: true }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "router-test-v1", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2012,10 +2219,13 @@ export default {
         loginRateClear(ipKey);
         const { token, row, ttlDays, persistence: sessPersistence } = await createSession(env, request, body);
         await logEvent(env, "admin_login", row.id + " " + row.label); // id only, never token
-        return json(request, { ok:true, sessionToken: token, session: publicSession(row, row.id),
+        const cookieOnly = request.headers.get("X-Nexus-Cookie-Only") === "1";
+        return json(request, { ok:true, ...(cookieOnly ? {} : { sessionToken: token }),
+          session: publicSession(row, row.id),
           expiresAt: row.expires_at, persistence: sessPersistence,
-          note: "store session token only; admin token is not stored by the dashboard" },
-          200, { "Set-Cookie": sessionCookie(token, ttlDays) });
+          note: cookieOnly ? "session in HttpOnly cookie only; nothing stored in localStorage"
+            : "store session token only; admin token is not stored by the dashboard" },
+          200, { "Set-Cookie": sessionCookie(token, ttlDays, request) });
       }
       // Device heartbeat/snapshot: device token only (hashed at rest), never admin.
       if (seg[1] === "devices" && ["heartbeat","snapshot"].includes(seg[2]) && request.method === "POST") {
@@ -2036,6 +2246,7 @@ export default {
           await dbRun(env,"INSERT INTO device_snapshots(id,device_id,url,title,snapshot,created_at) VALUES(?,?,?,?,?,?)",[snap.id,snap.deviceId,snap.url,snap.title,snap.snapshot,snap.at]);
           await logEvent(env,"device_snapshot",dev.name+" "+snap.url.slice(0,120));
           return json(request,{ok:true,snapshotId:snap.id,note:"snapshot stored capped 20KB; page content is untrusted data"}); }
+        await brainNotify(env,{type:"device",id:dev.id,status:"online",label:dev.name||"device"});
         return json(request,{ok:true,device:dev,online:true,serverTime:nowIso(),
           extension:{reported:extVer,protocolVersion:hb.protocolVersion,supportedActions:hb.supportedActions,
             pendingPermissions:hb.pendingPermissions,serverProtocol:PROTOCOL_VERSION,latest:LATEST_EXTENSION.version,
@@ -2092,7 +2303,7 @@ export default {
           if (auth.session) { await revokeSession(env, auth.session.id); await logEvent(env, "admin_logout", auth.session.id); }
           return json(request, { ok:true, loggedOut:true, via:auth.via,
             note: auth.session ? "session revoked" : "admin-token auth has no session to revoke" },
-            200, { "Set-Cookie": clearSessionCookie() });
+            200, { "Set-Cookie": clearSessionCookie(request) });
         }
         if (seg[2] === "sessions" && request.method === "GET" && !seg[3])
           return json(request, { ok:true, sessions:(await listSessions(env)).map(x => publicSession(x, curId)), persistence:persistence(env) });
@@ -2111,8 +2322,22 @@ export default {
       }
       if (seg[1] === "tools" && request.method === "GET")
         return json(request, { ok:true, tools: TOOLS, browserConfigured: Boolean(env.BROWSER_ENGINE_URL), persistence: persistence(env) });
-      if (seg[1] === "stop" && request.method === "POST") { memStore.stopped = true; await logEvent(env,"emergency_stop","dashboard"); return json(request,{ok:true,stopped:true}); }
-      if (seg[1] === "resume-all" && request.method === "POST") { memStore.stopped = false; return json(request,{ok:true,stopped:false}); }
+      if (seg[1] === "stop" && request.method === "POST") { await setOrchestrationStopped(env,true); await logEvent(env,"emergency_stop","dashboard"); await brainNotify(env,{type:"system",status:"stopped",label:"emergency stop"}); return json(request,{ok:true,stopped:true}); }
+      if (seg[1] === "resume-all" && request.method === "POST") { await setOrchestrationStopped(env,false); return json(request,{ok:true,stopped:false}); }
+      if (seg[1] === "brain" && seg[2] === "ws" && request.method === "GET") {
+        const stub = brainStub(env);
+        if (!stub) return json(request,{ok:false,error:"NEXUS_BRAIN not bound; use HTTP polling fallback",fallback:"polling"},503);
+        return stub.fetch(request); }
+      if (seg[1] === "brain" && seg[2] === "status" && request.method === "GET") {
+        const stub = brainStub(env);
+        if (!stub) return json(request,{ok:true,bound:false,fallback:"polling",freeLimits:DO_FREE});
+        const r = await stub.fetch("https://brain.internal/status");
+        return json(request,{ok:true,bound:true,...await r.json().catch(()=>({})),freeLimits:DO_FREE}); }
+      if (seg[1] === "orchestration" && request.method === "GET")
+        return json(request,{ok:true,workflowBound:Boolean(env.NEXUS_AGENT_WORKFLOW),
+          brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
+          workflowFree:WORKFLOW_FREE,doFree:DO_FREE,aiGateway:aiGatewayConfig(env),
+          fallback:"inline agent + HTTP polling + daily cron when bindings/quota unavailable"});
       if (seg[1] === "memory") {
         if (request.method === "GET" && !seg[2]) return json(request, await memorySearch(env, url.searchParams.get("q") || "", 100,
           { includeDisabled: url.searchParams.get("includeDisabled") === "1" }));
@@ -2248,11 +2473,30 @@ export default {
           note:"explicit goals/schedules/state only; inferred preferences never create proactive actions; external actions need approval"}); }
       if (seg[1] === "approvals") {
         if (request.method === "GET") { const rows = await dbAll(env,"SELECT * FROM approvals ORDER BY created_at DESC LIMIT 50");
-          return json(request, rows ? rows.map(r=>({id:r.id,task_id:r.task_id,action:r.action,detail:r.detail,status:r.status,at:r.created_at})) : memStore.approvals); }
+          return json(request, rows ? rows.map(r=>({id:r.id,task_id:r.task_id,action:r.action,detail:r.detail,status:r.status,at:r.created_at,detail_hash:r.detail_hash||null,expires_at:r.expires_at||null})) : memStore.approvals); }
         if (request.method === "POST" && seg[2] && seg[3] === "decide") {
           const status = body.decision === "approved" ? "approved" : "rejected";
-          const a = memStore.approvals.find(x=>x.id===seg[2]); if (a) a.status = status;
+          const rowsA = await dbAll(env,"SELECT * FROM approvals WHERE id=?",[seg[2]]);
+          const a = rowsA?.[0] || memStore.approvals.find(x=>x.id===seg[2]);
+          if (!a) return json(request,{ok:false,error:"approval not found"},404);
+          if (a.status !== "pending")
+            return json(request,{ok:false,error:"approval already "+a.status+"; one-time use"},409);
+          if (a.expires_at && Date.parse(a.expires_at) <= Date.now()) {
+            await dbRun(env,"UPDATE approvals SET status='expired',decided_at=? WHERE id=?",[nowIso(),seg[2]]);
+            return json(request,{ok:false,error:"approval expired; action not executed"},410); }
+          const memA = memStore.approvals.find(x=>x.id===seg[2]); if (memA) memA.status = status;
+          a.status = status;
           await dbRun(env,"UPDATE approvals SET status=?,decided_at=? WHERE id=?",[status,nowIso(),seg[2]]);
+          // Resume the exact waiting Workflow with a signed, bound event.
+          let workflowEvent = false;
+          const wfTask = a.task_id ? await getTask(env,a.task_id).catch(()=>null) : null;
+          const inst = await workflowInstance(env, wfTask);
+          if (inst?.sendEvent) {
+            try { await inst.sendEvent({ type: approvalEventType(a.id),
+              payload: await signApprovalEvent(env,{...a,decision:status}) });
+              workflowEvent = true; } catch {}
+          }
+          await brainNotify(env,{type:"approval",id:a.id,status,label:a.action});
           if (a && a.action==="improvement_proposal") { const pid=String(a.detail).split(" ")[0];
             const prop=(await listProposals(env)).find(x=>x.id===pid);
             if (prop) { prop.status = status==="approved" ? "approved" : "rejected"; await saveProposal(env,prop); } }
@@ -2263,7 +2507,7 @@ export default {
             learned:status+" (one-time, 24h, scope: "+act+"): "+String(a?.detail||"").slice(0,150),
             evidence:"user decision in dashboard"}, nowIso());
           if (an.entry) await saveLearning(env, an.entry);
-          return json(request,{ok:true,id:seg[2],status,approvalLearning:"one-time scoped, expires 24h, never permanent"}); }
+          return json(request,{ok:true,id:seg[2],status,workflowEvent,approvalLearning:"one-time scoped, expires 24h, never permanent"}); }
       }
       if (seg[1] === "logs" && request.method === "GET") { const rows = await dbAll(env,"SELECT * FROM logs ORDER BY created_at DESC LIMIT 50");
         return json(request, rows ? rows.map(r=>({id:r.id,event:r.event,detail:r.detail,at:r.created_at})) : memStore.logs); }
@@ -2280,30 +2524,53 @@ export default {
           return t ? json(request, await reconcileBrowserTask(env, t)) : json(request,{ok:false,error:"task not found"},404); }
         if (request.method === "POST" && !seg[2]) {
           if (!body.goal) return json(request,{ok:false,error:"goal required"},400);
-          memStore.stopped = false;
           const task = { id: uid("task"), goal: String(body.goal).slice(0,2000), status:"queued", layer:"agent",
             steps: [], checkpoint:{}, result:null, maxSteps: Math.min(body.maxSteps||8,12), createdAt: nowIso() };
           await saveTask(env, task); await logEvent(env,"task_created",task.goal.slice(0,100));
           if (body.autoRun === false) return json(request,{ok:true,task,persistence:persistence(env)});
+          if (!body.simulate && body.useWorkflow !== false) {
+            const wf = await startAgentWorkflow(env, task,
+              { perfection: body.perfection, schema: body.schema, complexity: body.complexity });
+            if (wf.started) return json(request,{ok:true,task,workflow:{instanceId:wf.instanceId,
+              note:"durable Workflow execution; poll task/Activity or subscribe to /api/brain/ws"},
+              persistence:persistence(env)},202);
+          }
           const done = await runAgent(env, task, { maxSteps: task.maxSteps, simulate: body.simulate, approvalId: body.approvalId, sensitive: body.sensitive, allowCrowdsourced: body.allowCrowdsourced, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs, perfection: body.perfection, schema: body.schema, complexity: body.complexity });
           await learnFromMessage(env, task.goal, {context:"task"});
           await recordOutcomeLearning(env,{ok:done.status==="completed",task:task.goal,strategy:done.layer,context:"task"});
           return json(request,{ok:true,task:done,persistence:persistence(env)}); }
         if (request.method === "POST" && seg[2] && ["pause","resume","cancel","run"].includes(seg[3])) {
           const task = await getTask(env, seg[2]); if (!task) return json(request,{ok:false,error:"task not found"},404);
-          if (seg[3] === "pause") { task.status="paused"; await saveTask(env,task); return json(request,{ok:true,task}); }
-          if (seg[3] === "cancel") { task.status="cancelled"; await saveTask(env,task); return json(request,{ok:true,task}); }
-          memStore.stopped = false; task.status="running";
+          const inst = await workflowInstance(env, task);
+          if (seg[3] === "pause") { task.status="paused"; await saveTask(env,task);
+            try { await inst?.pause?.(); } catch {}
+            return json(request,{ok:true,task}); }
+          if (seg[3] === "cancel") { task.status="cancelled"; await saveTask(env,task);
+            try { await inst?.terminate?.(); } catch {}
+            await brainNotify(env,{type:"task",id:task.id,status:"cancelled",label:"task"});
+            return json(request,{ok:true,task}); }
+          if (inst && task.status === "paused" && !body.simulate) {
+            task.status="running"; await saveTask(env,task);
+            try { await inst.resume?.(); return json(request,{ok:true,task,workflow:{resumed:true}},202); } catch {}
+          }
+          if (!body.simulate && body.useWorkflow !== false
+              && ["checkpoint","paused","queued"].includes(task.status)) {
+            task.checkpoint = { ...task.checkpoint,
+              workflowResumeCount: (task.checkpoint?.workflowResumeCount || 0) + 1 };
+            const wf = await startAgentWorkflow(env, task, {});
+            if (wf.started) return json(request,{ok:true,task,workflow:{instanceId:wf.instanceId}},202);
+          }
+          await setOrchestrationStopped(env,false); task.status="running";
           const done = await runAgent(env, task, { resume:true, maxSteps: body.maxSteps||task.maxSteps||8, simulate: body.simulate, approvalId: body.approvalId, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs });
           return json(request,{ok:true,task:done}); }
       }
 
 
       if (seg[1] === "schedules") {
-        if (request.method==="GET") return json(request,{ok:true,schedules:await listSchedules(env),cron:"daily 03:30 UTC processes due schedules (free Cron Trigger)",persistence:persistence(env)});
+        if (request.method==="GET") return json(request,{ok:true,schedules:await listSchedules(env),cron:"NEXUS_BRAIN alarm exact-minute when bound; daily 03:30 UTC cron fallback (free)",persistence:persistence(env)});
         if (request.method==="POST" && seg[2]==="process") return json(request,{ok:true,...await processDueSchedules(env),recovery:await recoverStaleTasks(env)});
-        if (request.method==="POST" && !seg[2]) { try{const v=validateSchedule(body);const sc={id:uid("sched"),...v,nextRunAt:nextRunAt(v),createdAt:nowIso()};await saveSchedule(env,sc);return json(request,{ok:true,schedule:sc,persistence:persistence(env)},201);}catch(e){return json(request,{ok:false,error:e.message},400);} }
-        if (request.method==="POST" && seg[2] && ["pause","resume"].includes(seg[3])) { const sc=(await listSchedules(env)).find(x=>x.id===seg[2]); if(!sc)return json(request,{ok:false,error:"schedule not found"},404); sc.enabled=seg[3]==="resume"; if(sc.enabled&&!sc.nextRunAt)sc.nextRunAt=nextRunAt(sc); await saveSchedule(env,sc); return json(request,{ok:true,schedule:sc}); }
+        if (request.method==="POST" && !seg[2]) { try{const v=validateSchedule(body);const sc={id:uid("sched"),...v,nextRunAt:nextRunAt(v),createdAt:nowIso()};await saveSchedule(env,sc);await brainSyncAlarm(env);return json(request,{ok:true,schedule:sc,persistence:persistence(env)},201);}catch(e){return json(request,{ok:false,error:e.message},400);} }
+        if (request.method==="POST" && seg[2] && ["pause","resume"].includes(seg[3])) { const sc=(await listSchedules(env)).find(x=>x.id===seg[2]); if(!sc)return json(request,{ok:false,error:"schedule not found"},404); sc.enabled=seg[3]==="resume"; if(sc.enabled&&!sc.nextRunAt)sc.nextRunAt=nextRunAt(sc); await saveSchedule(env,sc); await brainSyncAlarm(env); return json(request,{ok:true,schedule:sc}); }
       }
       if (seg[1]==="recover" && request.method==="POST") return json(request,{ok:true,...await recoverStaleTasks(env)});
       if (seg[1]==="devices") {
@@ -3314,6 +3581,7 @@ export default {
         await logEvent(env,"backup_cron","queued deferred: "+(q?.item?.id||"queue failed")+" "+e.message); }
       const compaction = await runMemoryCompaction(env).catch(e=>({error:e.message}));
       await logEvent(env,"memory_compaction",JSON.stringify(compaction).slice(0,300));
+      await brainSyncAlarm(env);
       const dq = await processDriveQueue(env).catch(e=>({deferred:true,reason:e.message}));
       await logEvent(env,"drive_queue_process",JSON.stringify(dq).slice(0,300));
     })());
