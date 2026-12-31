@@ -1039,6 +1039,7 @@ const ENGINE_GROUPS = [
   ]],
   ["Evolution", [
     ["improvement", "Continuous improvement", "Daily journal and recurring failures"],
+    ["usage", "Usage & Quotas", "Live token usage and free-quota telemetry"],
     ["learning", "Adaptive learning", "Preferences, corrections and approvals"]
   ]],
   ["Infrastructure", [
@@ -1349,6 +1350,39 @@ registerWorkspace({
           .then(r => { promptCandidates = r.candidates; renderImprovement(); })
           .catch(() => { promptCandidates = []; });
     };
+    let usageRange = "today", usageData = null;
+    const renderUsage = () => {
+      const d = usageData;
+      const cards = d ? [["Total Tokens", d.totalTokens],
+        ["Requests", d.requests],
+        ["Active Free Providers", d.activeProviders],
+        ["Neurons / 10000", Math.round(d.neurons.used) + " (" +
+          d.neurons.pct + "% est, resets 05:30 IST)"]]
+        .map(([k, v]) => `<div class="list-item"><strong>${escapeHtml(String(v))}</strong><small>${k}</small></div>`).join("") : "";
+      pane.innerHTML = `<h2>Usage & Quotas</h2>
+        <p class="lede">Exact provider usage where reported, estimated labelled. ${d?.neurons?.warn ? "<strong>Warning: neurons above 80%.</strong>" : ""}</p>
+        <div class="action-row">${["today", "7d", "30d"].map(r =>
+          `<button class="${r === usageRange ? "primary-btn" : "quiet-btn"}" data-usage-range="${r}">${r === "today" ? "Today" : r.toUpperCase()}</button>`).join("")}</div>
+        <div class="list">${cards || `<p class="fine">Loading usage...</p>`}</div>
+        <div class="list">${(d?.snapshots || []).map(x => {
+          const pct = x.limit_requests ? Math.round((1 -
+            (x.remaining_requests || 0) / x.limit_requests) * 100) : null;
+          return `<div class="list-item"><strong>${escapeHtml(x.provider)}/${escapeHtml(x.model)}</strong>
+            <small>Header remaining ${x.remaining_requests ?? "-"} requests, ${x.remaining_tokens ?? "-"} tokens, reset ${escapeHtml(x.reset_at || "-")}</small>
+            ${pct != null ? `<div class="quota-bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
+        }).join("")}</div>
+        <div class="list">${(d?.byModel || []).map(m =>
+          `<div class="list-item"><strong>${escapeHtml(m.provider)}/${escapeHtml(m.model)}</strong>
+           <small>${m.totalTokens} tokens - ${m.inputTokens} in - ${m.outputTokens} out - ${m.requests} req - ${m.exact ? "Exact" : "Estimated"}</small></div>`).join("")}</div>`;
+      pane.querySelectorAll("[data-usage-range]").forEach(b =>
+        b.onclick = () => { usageRange = b.dataset.usageRange;
+          usageData = null; renderUsage(); loadUsage(); });
+    };
+    const loadUsage = () => ctx.live.usageSummary(usageRange)
+      .then(r => { usageData = r; renderUsage(); })
+      .catch(() => { usageData = { totalTokens: 0, requests: 0,
+        activeProviders: 0, neurons: { used: 0, pct: 0 },
+        snapshots: [], byModel: [] }; renderUsage(); });
     const show = id => {
       if (!engineModule(id)) id = "overview";
       ctx.setEngineTab(id); // tab state survives conversation drawer
@@ -1364,6 +1398,7 @@ registerWorkspace({
       if (id === "history") return renderHistory();
       if (id === "quotas") return renderQuotas();
       if (id === "improvement") return renderImprovement();
+      if (id === "usage") { renderUsage(); loadUsage(); return; }
       const emergency = id === "emergency" ? `
         <div class="result-card emergency-card">
           <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>

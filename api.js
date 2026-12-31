@@ -302,6 +302,9 @@ export const live = {
   styleProfile: () => api("/api/style-profile"),
   saveStyleProfile: patch => api("/api/style-profile",
     { method: "PUT", body: JSON.stringify(patch) }),
+  usageSummary: range => api("/api/usage/summary?range=" +
+    encodeURIComponent(range || "today")),
+  usageThread: id => api("/api/usage/thread/" + encodeURIComponent(id)),
   golden: () => api("/api/golden"),
   saveGolden: payload => api("/api/golden", { method: "POST",
     body: JSON.stringify(payload) }),

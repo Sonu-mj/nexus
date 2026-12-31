@@ -711,3 +711,18 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: mocked tests/accuracy-engine.test.js 12; full suite 354/354;
   release-check exit 0. Unverified: live model Tests, live reranker
   quota, live Drive sync, owner phone click-through.
+
+## 2027-01-01 Live Token Usage & Free-Quota Telemetry (mocked)
+- D1 usage_logs + provider_quota_snapshots; exact usage Gemini
+  usageMetadata / OpenAI-compat prompt+completion / Workers AI,
+  char/4 estimated labelled; rate-limit headers snapshot via
+  waitUntil. Neuron estimate guard 80% warn / 95% hard-skip
+  Workers AI, reset 00:00 UTC = 05:30 IST.
+- Auth APIs GET /api/usage/summary?range=today|7d|30d and
+  /api/usage/thread/:id; chat usage {inputTokens,outputTokens,
+  totalTokens,accuracy}; message usage_json metadata.
+- UI message meta model+latency+in/out (~est), Engine Room
+  Usage & Quotas cards/bars/breakdown, zero localStorage.
+- Evidence: mocked tests/telemetry.test.js 6; full suite 360/360;
+  release-check exit 0. Unverified: live header snapshots, owner
+  phone click-through.

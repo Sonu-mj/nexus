@@ -137,7 +137,7 @@ const attribution = m => {
 };
 
 const mapBackendMessage = m => ({ id: m.id || null, role: m.role, text: m.content,
-  meta: m.role === "assistant" && m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
+  meta: m.role === "assistant" && m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [], usage: m.usage || null } : null, usage: m.usage || null });
 function renderMessages(stick = false) {
   if (hasSession()) {
     for (const t of threads.list())
@@ -154,7 +154,8 @@ function renderMessages(stick = false) {
       <button type="button" class="primary-btn" data-signin>Sign in</button></div></div>`;
     const body = m.role === "assistant"
       ? (m.text ? renderMarkdown(m.text) : `<span class="shimmer" aria-label="Working"></span>`) +
-        (m.statusText ? `<div class="msg-status"><span class="status-chip">${escapeHtml(m.statusText)}</span></div>` : "")
+        (m.statusText ? `<div class="msg-status"><span class="status-chip">${escapeHtml(m.statusText)}</span></div>` : "") +
+        ((m.meta?.usage || m.usage) ? `<div class="msg-usage fine">${escapeHtml(m.meta?.model || m.model || "")} ${m.meta?.latencyMs ? Math.round(m.meta.latencyMs) + "ms - " : ""}${(m.meta?.usage || m.usage).inputTokens} in - ${(m.meta?.usage || m.usage).outputTokens} out${(m.meta?.usage || m.usage).accuracy === "estimated" ? " ~est" : ""}</div>` : "")
       : escapeHtml(m.text).replace(/\n/g, "<br>");
     const actions = m.status === "working" ? "" : `<div class="msg-actions">
       <button type="button" data-msg-action="copy" data-i="${i}" aria-label="Copy message">${icon("copy", 15)} Copy</button>

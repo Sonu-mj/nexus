@@ -21,6 +21,8 @@ import { optimizePrompt, OPTIMIZER_MIN_GOLDEN_CRON } from "./src/improvement/pro
 import { classifyTier, tierAdjustment, bayesianAdjustment } from "./src/router/tiers.js";
 import { freshnessTrigger, groundingPrompt, parseSearchResults } from "./src/grounding.js";
 import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
+import { extractUsage, parseRateLimitHeaders, usageSummary } from "./src/telemetry/usage.js";
+import { estimateNeurons as estimateModelNeurons, neuronGuard, nextNeuronReset, NEURON_DAILY_LIMIT } from "./src/telemetry/neurons.js";
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
@@ -244,7 +246,9 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const w = WEIGHTS[taskType] || WEIGHTS.general;
   const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
-    .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && !providerDisabledByOwner(routerSettings, m.provider) && isVerifiedFree(m.provider, m.model))
+    .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && !providerDisabledByOwner(routerSettings, m.provider) && isVerifiedFree(m.provider, m.model) &&
+      !(m.provider === "cloudflare" && !opts.allowWorkersAI &&
+        neuronGuard(neuronsUsedToday()).skipWorkersAI))
     .filter((m) => opts.includePending || !m.pendingLiveTest) // pending_live_test: explicit Test only
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
     .map((m) => {
@@ -348,7 +352,11 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       ]);
       const text = typeof out === "string" ? out : (out?.choices?.[0]?.message?.content || out?.response || out?.result?.response || "");
       if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
-      return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel: entry.model, neuronsEst: Math.ceil(text.length / 40) };
+      const wu = extractUsage(entry.provider, out,
+        { inputText: messages.map(m => m.content).join(" "), outputText: text });
+      return { text, latencyMs: Date.now() - started, tokensEst: wu.totalTokens,
+        usage: wu, servedModel: entry.model,
+        neuronsEst: estimateModelNeurons(entry.model, wu.inputTokens, wu.outputTokens) };
     }
     if (entry.image && !VISION_KINDS.includes(p.kind))
       throw Object.assign(new Error("provider kind "+p.kind+" has no image support in router"), { status: 400, latencyMs: 0 });
@@ -441,8 +449,12 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     }
     else { text = data?.choices?.[0]?.message?.content || ""; if (!text && data?.choices?.[0]?.message?.tool_calls) text = JSON.stringify({ tool_calls: data.choices[0].message.tool_calls }); }
     if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs });
-    const tokensEst = data?.usage?.total_tokens || ((data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0)) || Math.ceil((messages.map((m) => m.content).join(" ").length + text.length) / 4);
-    return { text, latencyMs, tokensEst, servedModel: data?.model || entry.model, quotaHeaders: parseQuotaHeaders(res.headers && typeof res.headers.entries === "function" ? Object.fromEntries(res.headers) : {}) };
+    const usage = extractUsage(entry.provider, data,
+      { inputText: messages.map(m => m.content).join(" "), outputText: text });
+    return { text, latencyMs, tokensEst: usage.totalTokens, usage,
+      servedModel: data?.model || entry.model,
+      quotaHeaders: parseQuotaHeaders(res.headers && typeof res.headers.entries === "function" ? Object.fromEntries(res.headers) : {}),
+      rateLimit: parseRateLimitHeaders(res.headers && typeof res.headers.entries === "function" ? Object.fromEntries(res.headers) : {}) };
   } catch (err) {
     if (err.name === "AbortError") throw Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504, latencyMs: Date.now() - started });
     if (!err.latencyMs) err.latencyMs = Date.now() - started;
@@ -504,7 +516,10 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
       }
     }
     if (!text.trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
-    return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel, streamed: true };
+    const su = extractUsage(entry.provider, null,
+      { inputText: messages.map(m => m.content).join(" "), outputText: text });
+    return { text, latencyMs: Date.now() - started, tokensEst: su.totalTokens,
+      usage: su, servedModel, streamed: true };
   } catch (err) {
     if (err.name === "AbortError") throw Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504, latencyMs: Date.now() - started });
     if (!err.latencyMs) err.latencyMs = Date.now() - started;
@@ -601,7 +616,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], goldenRevision: 0, goldenDriveStatus: "pending" };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], goldenRevision: 0, goldenDriveStatus: "pending" };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -718,6 +733,11 @@ async function ensureSchemaOnce(env) {
     "ALTER TABLE ai_usage ADD COLUMN rerank_calls INTEGER",
     "ALTER TABLE memory ADD COLUMN superseded_by TEXT",
     "ALTER TABLE learning_entries ADD COLUMN superseded_by TEXT",
+    "CREATE TABLE IF NOT EXISTS usage_logs(id TEXT PRIMARY KEY,conversation_id TEXT,message_id TEXT,provider TEXT,model TEXT,task_type TEXT,input_tokens INTEGER,output_tokens INTEGER,total_tokens INTEGER,estimated_neurons REAL,latency_ms INTEGER,source_accuracy TEXT,status TEXT,created_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_logs_created ON usage_logs(created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_logs_conv ON usage_logs(conversation_id)",
+    "CREATE TABLE IF NOT EXISTS provider_quota_snapshots(provider TEXT,model TEXT,remaining_requests INTEGER,limit_requests INTEGER,remaining_tokens INTEGER,limit_tokens INTEGER,reset_at TEXT,updated_at TEXT,PRIMARY KEY(provider,model))",
+    "ALTER TABLE messages ADD COLUMN usage_json TEXT",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -1475,13 +1495,18 @@ export async function modelChat(env, messages, opts = {}) {
       await recordD1(env, u);
       await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+      await recordUsageLog(env, opts.ctx, { provider: entry.provider,
+        model: entry.model, taskType, usage: out.usage,
+        latencyMs: out.latencyMs, conversationId: opts.conversationId,
+        rateLimit: out.rateLimit });
       const structured = validateStructured(out.text, opts.schema);
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
       if (!opts.image && !opts.noFallback && !opts.hasFiles && !opts.pdfBase64 && !opts.skipCache && !opts.regenerate) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, explicit: Boolean(opts.noFallback), fallback: !opts.noFallback, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
         verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text, role: opts.role || "worker",
-        latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
+        latencyMs: out.latencyMs, usage: out.usage || null,
+        totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
         handoff: makeHandoff(compressed.messages, attempts) };
     } catch (err) {
       recordHealth(entry.provider, false, err.latencyMs || 0);
@@ -1783,6 +1808,52 @@ async function saveEntity(env, e, id) {
 // Hybrid retrieval: FTS5 candidates -> source rows -> cosine rerank.
 // Falls back to keyword rankMemory when FTS is empty/unavailable (memory
 // fallback, fresh DB before backfill). Never scans whole tables in JS.
+async function recordUsageLog(env, ctx, { provider, model, taskType,
+  usage, latencyMs, conversationId = null, messageId = null,
+  status = "ok", rateLimit = null }) {
+  const u = usage || { inputTokens: 0, outputTokens: 0, totalTokens: 0,
+    accuracy: "estimated" };
+  const neurons = provider === "cloudflare"
+    ? estimateModelNeurons(model, u.inputTokens, u.outputTokens) : 0;
+  const row = { id: uid("use"), conversation_id: conversationId,
+    message_id: messageId, provider, model, task_type: taskType || "general",
+    input_tokens: u.inputTokens, output_tokens: u.outputTokens,
+    total_tokens: u.totalTokens, estimated_neurons: neurons,
+    latency_ms: latencyMs || 0, source_accuracy: u.accuracy, status,
+    created_at: nowIso() };
+  memStore.usageLogs.unshift(row);
+  if (memStore.usageLogs.length > 500) memStore.usageLogs.length = 500;
+  const write = (async () => {
+    await dbRun(env, "INSERT INTO usage_logs(id,conversation_id,message_id,provider,model,task_type,input_tokens,output_tokens,total_tokens,estimated_neurons,latency_ms,source_accuracy,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [row.id, row.conversation_id, row.message_id, provider, model,
+       row.task_type, row.input_tokens, row.output_tokens, row.total_tokens,
+       neurons, row.latency_ms, row.source_accuracy, status, row.created_at]);
+    if (rateLimit?.hasData) {
+      const snap = { provider, model,
+        remaining_requests: rateLimit.remainingRequests,
+        limit_requests: rateLimit.limitRequests,
+        remaining_tokens: rateLimit.remainingTokens,
+        limit_tokens: rateLimit.limitTokens,
+        reset_at: rateLimit.resetAt, updated_at: nowIso() };
+      const i = memStore.quotaSnapshots.findIndex(x =>
+        x.provider === provider && x.model === model);
+      if (i >= 0) memStore.quotaSnapshots[i] = snap;
+      else memStore.quotaSnapshots.push(snap);
+      await dbRun(env, "INSERT INTO provider_quota_snapshots(provider,model,remaining_requests,limit_requests,remaining_tokens,limit_tokens,reset_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider,model) DO UPDATE SET remaining_requests=excluded.remaining_requests,limit_requests=excluded.limit_requests,remaining_tokens=excluded.remaining_tokens,limit_tokens=excluded.limit_tokens,reset_at=excluded.reset_at,updated_at=excluded.updated_at",
+        [provider, model, snap.remaining_requests, snap.limit_requests,
+         snap.remaining_tokens, snap.limit_tokens, snap.reset_at,
+         snap.updated_at]);
+    }
+  })().catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
+  return row;
+}
+function neuronsUsedToday() {
+  const day = nowIso().slice(0, 10);
+  return memStore.usageLogs.filter(r => r.created_at.startsWith(day))
+    .reduce((n, r) => n + (r.estimated_neurons || 0), 0) +
+    (memStore.aiUsage[day]?.neuronsEst || 0);
+}
 export async function retrieveMemory(env, query, opts = {}) {
   const q = ftsQuery(query);
   let candidates = [];
@@ -3022,10 +3093,12 @@ async function messagesForConv(env, id) {
     // ids would otherwise scramble user/assistant order.
     "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid", [id]);
   if (rows) return rows.map(r => ({ id:r.id, role:r.role, content:r.content,
-    provider:r.provider, model:r.model, at:r.created_at }));
+    provider:r.provider, model:r.model, at:r.created_at,
+    usage: r.usage_json ? JSON.parse(r.usage_json) : null }));
   return memStore.messages.filter(m => m.conversationId === id)
     .map(m => ({ id:m.id, role:m.role, content:m.content,
-      provider:m.provider, model:m.model, at:m.at }));
+      provider:m.provider, model:m.model, at:m.at,
+      usage: m.usage || null }));
 }
 async function deleteHotMessages(env, id) {
   memStore.messages = memStore.messages.filter(m => m.conversationId !== id);
@@ -3329,12 +3402,14 @@ async function persistChatTurn(env, ctx, conversationId, messages,
   rows.push({ role:"assistant", content:assistantText });
   for (const m of rows) {
     const msgRow = { id:uid("msg"), conversationId, role:m.role,
-      content:m.content, provider, model, at:nowIso() };
+      content:m.content, provider, model, at:nowIso(),
+      usage: m.role === "assistant" ? (opts.usage || null) : null };
     memStore.messages.push(msgRow);
     await dbRun(env,
-      "INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at,usage_json) VALUES(?,?,?,?,?,?,?,?)",
       [msgRow.id, conversationId, msgRow.role, msgRow.content,
-       provider, model, msgRow.at]);
+       provider, model, msgRow.at,
+       msgRow.usage ? JSON.stringify(msgRow.usage) : null]);
   }
   chatHotCache.invalidate("conv:");
   const sync = await bumpAndQueueChatSync(env, ctx, conversationId);
@@ -4154,6 +4229,43 @@ export default {
           brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
           workflowFree:WORKFLOW_FREE,doFree:DO_FREE,aiGateway:aiGatewayConfig(env),
           fallback:"inline agent + HTTP polling + daily cron when bindings/quota unavailable"});
+      if (seg[1] === "usage") {
+        if (seg[2] === "summary" && request.method === "GET") {
+          const range = url.searchParams.get("range") || "today";
+          const days = range === "30d" ? 30 : range === "7d" ? 7 : 1;
+          const since = new Date(Date.now() - days * 86400000).toISOString();
+          let rows = await dbAll(env,
+            "SELECT * FROM usage_logs WHERE created_at>=? ORDER BY created_at DESC LIMIT 2000",
+            [since]);
+          if (!rows) rows = memStore.usageLogs.filter(r => r.created_at >= since);
+          let snaps = await dbAll(env,
+            "SELECT * FROM provider_quota_snapshots ORDER BY provider,model");
+          if (!snaps) snaps = memStore.quotaSnapshots;
+          const summary = usageSummary(rows, snaps);
+          const guard = neuronGuard(neuronsUsedToday());
+          return json(request, { ok: true, range, ...summary,
+            neurons: { ...guard, ...nextNeuronReset(),
+              accuracy: "estimated" },
+            storage: { usageLogs: rows.length,
+              persistence: persistence(env) } });
+        }
+        if (seg[2] === "thread" && seg[3] && request.method === "GET") {
+          let rows = await dbAll(env,
+            "SELECT * FROM usage_logs WHERE conversation_id=?",
+            [seg[3]]);
+          if (!rows) rows = memStore.usageLogs.filter(r =>
+            r.conversation_id === seg[3]);
+          const total = rows.reduce((n, r) => n + (r.total_tokens || 0), 0);
+          const msgs = await messagesForConv(env, seg[3]);
+          const chars = msgs.reduce((n, m) => n + String(m.content).length, 0);
+          return json(request, { ok: true, conversationId: seg[3],
+            totalTokens: total, requests: rows.length,
+            contextFillPct: Math.min(100, Math.round(
+              (chars / 4) / 128000 * 1000) / 10),
+            contextBasis: "estimated chars/4 vs 128k" });
+        }
+        return json(request, { ok: false, error: "unknown usage route" }, 404);
+      }
       if (seg[1] === "memory") {
         if (request.method === "GET" && !seg[2]) return json(request, await memorySearch(env, url.searchParams.get("q") || "", 100,
           { includeDisabled: url.searchParams.get("includeDisabled") === "1" }));
@@ -5853,10 +5965,16 @@ export default {
           const structured = validateStructured(enforced.text, body?.schema);
           if (body?.schema && !structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
           let sync = null;
+          await recordUsageLog(env, ctx, { provider: entry.provider,
+            model: entry.model, taskType, usage: out.usage,
+            latencyMs: out.latencyMs,
+            conversationId: body?.conversationId || null,
+            rateLimit: out.rateLimit });
           if (body?.conversationId) {
             sync = await persistChatTurn(env, ctx, body.conversationId,
               messages, enforced.text, entry.provider, entry.model,
-              regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {});
+              { usage: out.usage || null,
+                ...(regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {}) });
             await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
           }
           if (!hasFiles && !body?.conversationId && !skipCache) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
@@ -5870,7 +5988,7 @@ export default {
             messageId: sync?.messageId || null, version: sync?.version || null,
             versions: sync?.versions || null,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
-            usage: providerStatus(env) });
+            usage: out.usage || null, providerUsage: providerStatus(env) });
         } catch (err) {
           recordHealth(entry.provider, false, err.latencyMs || 0);
           u.errors++; u.lastLatencyMs = err.latencyMs ?? null; u.lastError = String(err?.message || err).slice(0, 160);

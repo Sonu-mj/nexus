@@ -82,7 +82,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       slot.meta = { provider: r.provider || null, model: r.servedModel || r.model || null,
         latencyMs: r.latencyMs ?? r.totalLatencyMs ?? null,
         attempts: Array.isArray(r.attempts) ? r.attempts : [],
-        cached: Boolean(r.cached), sync: r.sync || null };
+        cached: Boolean(r.cached), sync: r.sync || null, usage: r.usage || null };
       if (r.messageId) slot.id = r.messageId;
       if (Array.isArray(r.versions) && r.versions.length) {
         slot.versions = r.versions;

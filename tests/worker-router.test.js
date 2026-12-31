@@ -56,7 +56,7 @@ test('simulated 429 fallback preserves context, no real request to simulated pro
     assert.ok(seen[0].body.messages.length >= 4);
     assert.match(seen[0].body.messages[0].content, /You are NEXUS/); assert.doesNotMatch(seen[0].body.messages[0].content, /not populated yet/);
     assert.ok(seen[0].body.messages.some(m => m.content === 'first'));
-    assert.ok(out.usage.find(p => p.id === 'zai').models.some(m => m.usage.success >= 1));
+    assert.ok(out.providerUsage.find(p => p.id === 'zai').models.some(m => m.usage.success >= 1));
   } finally { globalThis.fetch = realFetch; }
 });
 test('real 429 sets cooldown and falls back', async () => {
