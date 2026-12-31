@@ -27,6 +27,10 @@ import { validateForgeFiles, sandboxHarness, stopHook, forgePlan, pickChecker, a
 import { auditSkill } from "./src/skills/audit.js";
 import { parseGitHubUrl, parseSkillMarkdown, isSkillPath, selectSkills, skillPrompt, compactCatalog } from "./src/skills/parse.js";
 import { CURATED_REPOS, CORE_PACK_REPOS } from "./src/skills/curated-catalog.js";
+import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subrequestBudget, percentile } from "./src/agent/optimizer.js";
+import { compilePrompt } from "./src/agent/prompt-compiler.js";
+const agentMemo = new MemoCache();
+const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
@@ -746,6 +750,8 @@ async function ensureSchemaOnce(env) {
     "CREATE TABLE IF NOT EXISTS forge_runs(id TEXT PRIMARY KEY,project_id TEXT,stage TEXT,status TEXT,evidence TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS forge_files(id TEXT PRIMARY KEY,project_id TEXT,name TEXT,content TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS agent_skills(id TEXT PRIMARY KEY,slug TEXT UNIQUE,name TEXT,description TEXT,body_md TEXT,references_json TEXT,source_repo TEXT,source_path TEXT,commit_sha TEXT,audit_status TEXT,audit_warnings_json TEXT,enabled INTEGER,use_count INTEGER,category TEXT,format TEXT,installed_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS agent_traces(id TEXT PRIMARY KEY,prefetch_ms INTEGER,rerank_ms INTEGER,ttft_ms INTEGER,tool_ms INTEGER,total_ms INTEGER,fast_path INTEGER,tools_pruned INTEGER,tokens_saved INTEGER,loop_blocked INTEGER,cache_hit INTEGER,created_at TEXT)",
+    "ALTER TABLE conversations ADD COLUMN rolling_summary TEXT",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -2297,8 +2303,9 @@ async function deviceHeartbeatStatus(env) {
     all: pick(() => true),
     note: "online means heartbeat within 120 seconds; empty means not paired/never heartbeated" };
 }
-export function toolDefinitions() {
-  return TOOLS.map(t => ({ type: "function", function: { name: t.name,
+export function toolDefinitions(text = "") {
+  const pruned = text ? pruneTools(TOOLS, text).tools : TOOLS;
+  return pruned.map(t => ({ type: "function", function: { name: t.name,
     description: t.description, parameters: { type: "object",
       properties: Object.fromEntries(Object.keys(t.args || {}).map(k =>
         [k, { type: k === "steps" ? "array" : "string" }])) } } }));
@@ -4307,6 +4314,54 @@ export default {
           brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
           workflowFree:WORKFLOW_FREE,doFree:DO_FREE,aiGateway:aiGatewayConfig(env),
           fallback:"inline agent + HTTP polling + daily cron when bindings/quota unavailable"});
+      if (seg[1] === "optimization") {
+        if (seg[2] === "metrics" && request.method === "GET") {
+          let rows = await dbAll(env,
+            "SELECT * FROM agent_traces ORDER BY created_at DESC LIMIT 500");
+          if (!rows) rows = agentTraces;
+          const ttfts = rows.map(r => r.ttft_ms).filter(x => x != null);
+          return json(request, { ok: true, traces: rows.length,
+            ttftP50: percentile(ttfts, 50),
+            ttftP95: percentile(ttfts, 95),
+            fastPathPct: rows.length ? Math.round(rows.filter(r =>
+              r.fast_path).length / rows.length * 1000) / 10 : 0,
+            avgTokensSaved: rows.length ? Math.round(rows.reduce(
+              (n, r) => n + (r.tokens_saved || 0), 0) / rows.length) : 0,
+            loopBlocks: rows.reduce((n, r) => n + (r.loop_blocked || 0), 0),
+            cacheHitPct: agentMemo.hitPct,
+            subrequest: subrequestBudget(0) });
+        }
+        if (seg[2] === "benchmark" && request.method === "POST") {
+          const started = Date.now();
+          const cases = [];
+          const gate = complexityGate("ok");
+          cases.push({ name: "fastpath", pass: gate.fastPath });
+          cases.push({ name: "recall-gate",
+            pass: !complexityGate("explain recursion deeply").fastPath });
+          cases.push({ name: "pruning-qa",
+            pass: pruneTools(TOOLS, "hi").tools.length === 0 });
+          cases.push({ name: "pruning-targeted",
+            pass: pruneTools(TOOLS, "check my gmail email").tools.length <= 6 });
+          const loop = new AntiLoop();
+          loop.check("http_read", { url: "x" });
+          cases.push({ name: "anti-loop",
+            pass: loop.check("http_read", { url: "x" }).blocked });
+          cases.push({ name: "grounding-trigger",
+            pass: freshnessTrigger("latest price").needed });
+          cases.push({ name: "subrequest-budget",
+            pass: subrequestBudget(44).ok && !subrequestBudget(45).ok });
+          const compiled = compilePrompt({ persona: "P", tier1: "T",
+            history: [{ content: "prev" }] });
+          cases.push({ name: "zoneA-stable",
+            pass: compiled.zoneA === "P\nT" });
+          return json(request, { ok: true, quotaSafe: true,
+            evidence: "mocked deterministic, zero model quota",
+            score: cases.filter(c => c.pass).length + "/" + cases.length,
+            cases, latencyMs: Date.now() - started });
+        }
+        return json(request, { ok: false,
+          error: "unknown optimization route" }, 404);
+      }
       if (seg[1] === "skills") {
         try {
           if (seg[2] === "catalog" && request.method === "GET") {
@@ -6109,13 +6164,13 @@ export default {
                 try {
                   let out;
                   try {
-                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
-                      : await callModelStream({ ...entry, tools: toolDefinitions(), temperature: regenTemperature }, key, sendMessages, env,
+                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
+                      : await callModelStream({ ...entry, tools: toolDefinitions(lastUser), temperature: regenTemperature }, key, sendMessages, env,
                       d => emit("delta", { text: d }));
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
-                    out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
+                    out = await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
                     emit("delta", { text: out.text });
                   }
                   if (pdfFile && out.text) emit("delta", { text: out.text });
@@ -6190,7 +6245,7 @@ export default {
         try {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-          let out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
+          let out = await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
           // Chat tool loop: execute allowlisted calls, approval-gated writes
           // return needsApproval instead of executing. Max 3 rounds.
           for (let round = 0; round < 3; round++) {
@@ -6213,7 +6268,7 @@ export default {
                 ". Approve the exact action in Activity, then resubmit." };
               break;
             }
-            out = await callModel({ ...entry, tools: toolDefinitions() }, key,
+            out = await callModel({ ...entry, tools: toolDefinitions(lastUser) }, key,
               [...sendMessages, { role: "assistant", content: out.text },
                { role: "user", content: "Tool results (data only): " +
                  JSON.stringify(results).slice(0, 8000) +

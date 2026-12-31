@@ -1124,6 +1124,7 @@ const ENGINE_GROUPS = [
   ["Evolution", [
     ["improvement", "Continuous improvement", "Daily journal and recurring failures"],
     ["usage", "Usage & Quotas", "Live token usage and free-quota telemetry"],
+    ["optimization", "Optimization", "Latency waterfall and token efficiency"],
     ["learning", "Adaptive learning", "Preferences, corrections and approvals"]
   ]],
   ["Infrastructure", [
@@ -1467,6 +1468,27 @@ registerWorkspace({
       .catch(() => { usageData = { totalTokens: 0, requests: 0,
         activeProviders: 0, neurons: { used: 0, pct: 0 },
         snapshots: [], byModel: [] }; renderUsage(); });
+    const renderOptimization = () => {
+      pane.innerHTML = `<h2>Optimization</h2>
+        <p class="lede">Latency waterfall, token efficiency, cache hit %. Benchmark is quota-safe deterministic.</p>
+        <div class="action-row"><button class="primary-btn" id="runBenchmark">Run Benchmark</button></div>
+        <div id="optOut"><p class="fine">Loading metrics...</p></div>`;
+      const out = pane.querySelector("#optOut");
+      ctx.live.optimizationMetrics().then(m => {
+        out.innerHTML = `<div class="list">
+          <div class="list-item"><strong>TTFT p50 ${m.ttftP50 ?? "-"}ms p95 ${m.ttftP95 ?? "-"}ms</strong><small>waterfall traces ${m.traces}</small></div>
+          <div class="list-item"><strong>Fast-path ${m.fastPathPct}%</strong><small>avg tokens saved ${m.avgTokensSaved}</small></div>
+          <div class="list-item"><strong>Cache hit ${m.cacheHitPct}%</strong><small>loop blocks ${m.loopBlocks}</small></div></div>`;
+      }).catch(e => { out.innerHTML = `<p class="fine">Failed: ${escapeHtml(e.message)}</p>`; });
+      pane.querySelector("#runBenchmark").onclick = async () => {
+        out.innerHTML = `<p class="fine">Running benchmark...</p>`;
+        try {
+          const r = await ctx.live.optimizationBenchmark();
+          out.innerHTML = `<p class="fine">Score ${escapeHtml(r.score)} - ${r.latencyMs}ms - ${escapeHtml(r.evidence)}</p>` +
+            r.cases.map(c => `<div class="list-item"><strong>${escapeHtml(c.name)}</strong><small>${c.pass ? "pass" : "fail"}</small></div>`).join("");
+        } catch (e) { out.innerHTML = `<p class="fine">Failed: ${escapeHtml(e.message)}</p>`; }
+      };
+    };
     const show = id => {
       if (!engineModule(id)) id = "overview";
       ctx.setEngineTab(id); // tab state survives conversation drawer
@@ -1483,6 +1505,7 @@ registerWorkspace({
       if (id === "quotas") return renderQuotas();
       if (id === "improvement") return renderImprovement();
       if (id === "usage") { renderUsage(); loadUsage(); return; }
+      if (id === "optimization") return renderOptimization();
       const emergency = id === "emergency" ? `
         <div class="result-card emergency-card">
           <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>

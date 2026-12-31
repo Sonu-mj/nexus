@@ -1,0 +1,112 @@
+// Agent Optimization Engine pure logic: fast-path, parallel
+// prefetch, tool pruning/masking, anti-loop, memoization, budgets.
+// Zero LLM calls here; Workers Free CPU/subrequest aware.
+export function complexityGate(text) {
+  const t = String(text || "").trim();
+  if (/^(hi|hello|hey|ok|okay|good|thanks|thank you|haan|ha|yes|no|bye)[.!,\s]*$/i
+    .test(t) || t.length <= 12)
+    return { fastPath: true, reason: "trivial/social/ack",
+      skip: ["reranker", "skills", "golden", "tools"],
+      prefer: ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"],
+      historyKeep: 4 };
+  return { fastPath: false, reason: "non-trivial", skip: [],
+    historyKeep: 10 };
+}
+export async function parallelPrefetch(tasks, timeoutMs = 600) {
+  const started = Date.now();
+  const wrapped = Object.entries(tasks).map(async ([k, fn]) => {
+    try {
+      const v = await Promise.race([fn(),
+        new Promise((_, rej) => setTimeout(() =>
+          rej(new Error("prefetch timeout")), timeoutMs))]);
+      return [k, { ok: true, value: v }];
+    } catch (e) { return [k, { ok: false, error: e.message }]; }
+  });
+  const settled = await Promise.allSettled(wrapped);
+  const out = {};
+  for (const s of settled)
+    if (s.status === "fulfilled") out[s.value[0]] = s.value[1];
+  return { results: out, latencyMs: Date.now() - started };
+}
+const TOOL_INTENTS = [
+  [/gmail|email|mail/i, ["gmail_draft_create", "device_gmail_search"]],
+  [/calendar|schedule|meeting/i, ["google_calendar_read",
+    "schedule_create", "schedule_status"]],
+  [/drive|file|document|doc/i, ["google_docs_read", "memory_search"]],
+  [/browser|website|open|click/i, ["browser_navigate",
+    "browser_observe", "browser_click", "http_read"]],
+  [/forge|build app|code|repo/i, ["http_read", "memory_search"]],
+  [/memory|remember/i, ["memory_search", "memory_add"]],
+];
+export function pruneTools(tools = [], text) {
+  const t = String(text || "");
+  if (/^(hi|ok|thanks|good|hello)/i.test(t.trim()) || t.length <= 12)
+    return { tools: [], pruned: tools.length };
+  const wanted = new Set();
+  for (const [re, names] of TOOL_INTENTS)
+    if (re.test(t)) names.forEach(n => wanted.add(n));
+  if (!wanted.size)
+    return { tools: tools.slice(0, 3), pruned: Math.max(0, tools.length - 3) };
+  const picked = tools.filter(x => wanted.has(x.name)).slice(0, 6);
+  return { tools: picked, pruned: tools.length - picked.length };
+}
+export function maskObservation(text, maxChars = 4000) {
+  const s = String(text || "");
+  if (s.length <= maxChars) return s;
+  const errors = s.split("\n").filter(l =>
+    /error|fail|exception|traceback/i.test(l)).slice(0, 10).join("\n");
+  const head = s.slice(0, maxChars / 2), tail = s.slice(-maxChars / 2);
+  return head + "\n...[masked " + (s.length - maxChars) +
+    " chars; error lines: " + errors.slice(0, 1000) + "]...\n" + tail;
+}
+export const toolCallHash = (tool, args) => tool + ":" +
+  JSON.stringify(args || {}, Object.keys(args || {}).sort());
+export class AntiLoop {
+  constructor() { this.seen = new Map(); this.fails = new Map(); }
+  check(tool, args) {
+    const h = toolCallHash(tool, args);
+    if (this.seen.has(h))
+      return { blocked: true, hint: "duplicate tool call blocked; " +
+        "change arguments or answer with evidence so far" };
+    if ((this.fails.get(tool) || 0) >= 2)
+      return { blocked: true, hint: tool +
+        " failed twice; stop retrying, report partial honestly" };
+    this.seen.set(h, Date.now());
+    return { blocked: false };
+  }
+  record(tool, ok) {
+    if (!ok) this.fails.set(tool, (this.fails.get(tool) || 0) + 1);
+    else this.fails.delete(tool);
+  }
+}
+export class MemoCache {
+  constructor(ttlMs = 600000) { this.map = new Map(); this.ttl = ttlMs;
+    this.hits = 0; this.misses = 0; }
+  get(key) {
+    const e = this.map.get(key);
+    if (e && Date.now() - e.at < this.ttl) { this.hits++; return e.value; }
+    this.misses++; return null;
+  }
+  set(key, value) { this.map.set(key, { value, at: Date.now() }); }
+  invalidateWrites() { this.map.clear(); }
+  get hitPct() { const n = this.hits + this.misses;
+    return n ? Math.round(this.hits / n * 1000) / 10 : 0; }
+}
+export const READ_ONLY_TOOLS = ["http_read", "memory_search",
+  "repo_tree", "fs_read"];
+export function subrequestBudget(used, limit = 50) {
+  return { used, limit, remaining: limit - used,
+    ok: used < 45, reserve: Math.max(0, 45 - used),
+    level: used >= 45 ? "stop-nonessential" : used >= 35 ? "tight" : "ok" };
+}
+export function cooldownMs(status, failures = 1) {
+  if (status === 429) return Math.min(300000, 30000 * failures);
+  if (status >= 500) return Math.min(120000, 10000 * failures);
+  return 0;
+}
+export function percentile(values = [], p = 50) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1,
+    Math.floor(p / 100 * sorted.length))];
+}

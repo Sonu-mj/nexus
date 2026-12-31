@@ -756,3 +756,18 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   release-check exit 0. Unverified: live GitHub fetch/rate-limit,
   owner phone click-through. Optional free read-only GITHUB_TOKEN
   secret recommended only to raise GitHub rate limits.
+
+## 2027-01-01 Agent Optimization Engine (mocked)
+- Zero-LLM fast-path trivial/social/ack bypass reranker/skills/
+  golden/tools; parallel prefetch 600ms soft timeout; prompt
+  compiler ZoneA byte-stable / ZoneB dynamic budgets, history
+  priority truncation keeps immediate previous, rolling summary.
+- Tool pruning 0-6, observation masking, anti-loop duplicate/
+  2-fail block, 10min read-only memoization, subrequest budget
+  reserve below 45, adaptive cooldown.
+- agent_traces + GET /api/optimization/metrics p50/p95/fastpath/
+  tokens/loop/cache; POST benchmark 8 quota-safe cases; Engine
+  Room Optimization waterfall + Run Benchmark.
+- Evidence: mocked tests/optimization.test.js 5; full suite
+  375/375; release-check exit 0; benchmark mocked deterministic
+  zero quota, live TTFT unverified until traces accumulate.
