@@ -22,7 +22,7 @@ test('perf policy: fast lane, heavy gated, rerank conditional, caps', () => {
   const heavy = { provider: 'openrouter', model: 'z-ai/glm-5.3:free', scores: { speed: 2 } };
   assert.ok(speedAdjustment(groq, {}) > speedAdjustment(heavy, {}));
   assert.ok(speedAdjustment(heavy, { mode: 'apex' }) >= 0);
-  assert.equal(ttftDeadlineMs({}), 3500);
+  assert.equal(ttftDeadlineMs({}), 2000);
   assert.equal(ttftDeadlineMs({ mode: 'apex' }), 7000);
   assert.equal(rerankWanted({ candidates: 3 }), false);
   assert.equal(rerankWanted({ candidates: 7 }), true);
@@ -193,4 +193,52 @@ test('auth fail-closed + UI timing popover + zero localStorage chat', async () =
   assert.doesNotMatch(fast, /deepConsensus|crossModelCritic/);
   assert.match(fast, /TransformStream/);
   assert.match(fast, /ctx\.waitUntil\(postWrites\)/);
+});
+
+test('output budget + low reasoning + no tools on normal chat', async () => {
+  const { outputBudget, reasoningEffortFor } = await import('../src/perf.js');
+  assert.equal(outputBudget({ complexity: 'simple', promptText: 'hi' }), 512);
+  assert.equal(outputBudget({ complexity: 'standard', promptText: 'explain gravity' }), 1024);
+  assert.equal(outputBudget({ mode: 'apex', promptText: 'x' }), 4096);
+  assert.equal(reasoningEffortFor({}), 'low');
+  assert.equal(reasoningEffortFor({ mode: 'apex' }), 'medium');
+  const real = globalThis.fetch; let payload = null;
+  globalThis.fetch = async (url, opt) => {
+    if (String(url).includes('groq')) { payload = JSON.parse(opt.body);
+      return sse(['data: {"choices":[{"delta":{"content":"ok"}}]}\n', 'data: [DONE]\n']); }
+    throw new Error('unexpected ' + url);
+  };
+  try {
+    const res = await worker.fetch(req({ prompt: 'explain gravity simply',
+      stream: true, messages: [
+        { role: 'user', content: 'x'.repeat(3000) },
+        { role: 'assistant', content: 'y'.repeat(3000) },
+        { role: 'user', content: 'explain gravity simply' }] }),
+      { NEXUS_ADMIN_TOKEN: TOKEN, GROQ_API_KEY: 'k' }, {});
+    const text = await res.text();
+    const done = JSON.parse(text.split('event: done\ndata: ')[1]);
+    assert.equal(done.provider, 'groq'); // fast lane despite long history
+    assert.ok(done.timing.ttftMs != null);
+    assert.ok(payload.max_tokens <= 1024, 'max_tokens capped: ' + payload.max_tokens);
+    assert.equal(payload.reasoning_effort, 'low');
+    assert.equal(payload.tools, undefined); // no tool intent, no schemas
+  } finally { globalThis.fetch = real; }
+});
+
+test('reasoning deltas do not disarm visible-TTFT watchdog', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opt) => new Response(new ReadableStream({
+    start(c) { const e = new TextEncoder();
+      c.enqueue(e.encode('data: {"choices":[{"delta":{"reasoning":"thinking"}}]}\n'));
+      // then hang: headers + reasoning arrived, no visible token;
+      // real fetch abort errors the body stream, mirror that here
+      opt.signal.addEventListener('abort', () =>
+        c.error(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  try {
+    await assert.rejects(
+      callModelStream({ provider: 'groq', model: 'openai/gpt-oss-20b' },
+        'k', [{ role: 'user', content: 'hi' }], {}, () => {}, { ttftMs: 60 }),
+      (e) => e.ttftTimeout === true);
+  } finally { globalThis.fetch = real; }
 });

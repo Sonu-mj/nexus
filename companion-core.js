@@ -101,10 +101,19 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       } else if (opts.stream !== false && !opts.deep && chatStream) {
         // Real SSE deltas from the Worker; status events surface 429
         // failover ("Switching to groq...") instead of hiding it.
+        let lastRender = 0, renderTimer = null;
+        const renderSoon = () => { // coalesce token renders (full
+          // markdown re-render per token janks mobile streaming)
+          const now = Date.now();
+          if (now - lastRender >= 50) { lastRender = now; render(); return; }
+          if (!renderTimer) renderTimer = setTimeout(() => {
+            renderTimer = null; lastRender = Date.now(); render(); }, 50);
+        };
         const r = await chatStream(clean, { ...opts,
-          onDelta: d => { slot.text += d; slot.statusText = ""; render(); },
+          onDelta: d => { slot.text += d; slot.statusText = ""; renderSoon(); },
           onStatus: st => { slot.statusText = st; render(); },
           onStage: st => { if (!slot.text) slot.statusText = st; render(); } });
+        if (renderTimer) clearTimeout(renderTimer);
         finish(r);
       } else {
         finish(await chat(clean, opts));

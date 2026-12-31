@@ -20,7 +20,7 @@ import { modelFamily, pickCritic, rubricPrompt, parseRubric, deepPlan, deepSynth
 import { optimizePrompt, OPTIMIZER_MIN_GOLDEN_CRON } from "./src/improvement/prompt-optimizer.js";
 import { classifyTier, tierAdjustment, bayesianAdjustment } from "./src/router/tiers.js";
 import { freshnessTrigger, groundingPrompt, parseSearchResults } from "./src/grounding.js";
-import { speedAdjustment, ttftDeadlineMs, rerankWanted, withCap, timingSummary, SPEED_COOLDOWN_MS, ENRICHMENT_CAP_MS } from "./src/perf.js";
+import { speedAdjustment, ttftDeadlineMs, rerankWanted, withCap, timingSummary, outputBudget, reasoningEffortFor, SPEED_COOLDOWN_MS, ENRICHMENT_CAP_MS } from "./src/perf.js";
 import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
 import { extractUsage, parseRateLimitHeaders, usageSummary } from "./src/telemetry/usage.js";
 import { estimateNeurons as estimateModelNeurons, neuronGuard, nextNeuronReset, NEURON_DAILY_LIMIT } from "./src/telemetry/neurons.js";
@@ -382,7 +382,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     if (p.kind === "workersai") {
       if (!env?.AI) throw Object.assign(new Error("env.AI binding missing - add [ai] binding=AI in wrangler.toml"), { status: 503, latencyMs: 0 });
       const out = await Promise.race([
-        env.AI.run(entry.model, { messages, ...(entry.temperature != null ? { temperature: entry.temperature } : {}) }),
+        env.AI.run(entry.model, { messages, ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}), ...(entry.temperature != null ? { temperature: entry.temperature } : {}) }),
         new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504 })), TIMEOUT_MS)),
       ]);
       const text = typeof out === "string" ? out : (out?.choices?.[0]?.message?.content || out?.response || out?.result?.response || "");
@@ -439,7 +439,8 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         body: JSON.stringify(entry.pdfBase64 ? geminiPdfBody(text, entry.pdfBase64)
           : entry.image ? visionMessages("gemini", text, entry.image)
           : { contents: [{ parts: [{ text }] }],
-              ...(entry.temperature != null ? { generationConfig: { temperature: entry.temperature } } : {}) }),
+              generationConfig: { ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+                ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}) } }),
       });
     } else if (p.kind === "responses") {
       // OpenAI Responses format (aclide): no Chat Completions endpoint.
@@ -448,19 +449,20 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-        body: JSON.stringify({ model: entry.model, input, max_output_tokens: 8192, ...(entry.temperature != null ? { temperature: entry.temperature } : {}), ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
+        body: JSON.stringify({ model: entry.model, input, max_output_tokens: entry.maxOutputTokens || 8192, ...(entry.temperature != null ? { temperature: entry.temperature } : {}), ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     } else {
       res = await fetch(providerEndpoint(entry, env), {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env), ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
         body: JSON.stringify({ model: entry.model,
+          ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
           messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
           ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
             ? { reasoning_effort: entry.reasoningEffort ||
                 (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
-          ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
+          ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
     const latencyMs = Date.now() - started;
@@ -542,6 +544,7 @@ async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
     if (p.kind === "workersai") {
       if (!env?.AI) throw Object.assign(new Error("env.AI binding missing"), { status: 503, latencyMs: 0 });
       const out = await env.AI.run(entry.model, { messages, stream: true,
+        ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
         ...(entry.temperature != null ? { temperature: entry.temperature } : {}) });
       if (out && typeof out.getReader === "function") bodyStream = out;
       else { // binding returned a full object: honest single delta
@@ -560,24 +563,27 @@ async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
         url = "https://generativelanguage.googleapis.com/v1beta/models/" +
           entry.model + ":streamGenerateContent?alt=sse";
         payload = { contents: [{ parts: [{ text }] }],
-          ...(entry.temperature != null ? { generationConfig: { temperature: entry.temperature } } : {}) };
+          generationConfig: { ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+            ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}) } };
       } else if (p.kind === "cohere") {
         url = p.endpoint;
         payload = { model: entry.model, stream: true,
+          ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
           messages, ...(entry.temperature != null ? { temperature: entry.temperature } : {}) };
       } else if (p.kind === "responses") {
         url = p.endpoint;
-        payload = { model: entry.model, stream: true, max_output_tokens: 8192,
+        payload = { model: entry.model, stream: true, max_output_tokens: entry.maxOutputTokens || 8192,
           input: messages.map((m) => ({ role: m.role === "system" ? "developer" : m.role, content: String(m.content || "") })),
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}) };
       } else if (p.kind === "openai") {
         url = providerEndpoint(entry, env);
         payload = { model: entry.model, messages, stream: true,
+          ...(entry.maxOutputTokens ? { max_tokens: entry.maxOutputTokens } : {}),
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
           ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
             ? { reasoning_effort: entry.reasoningEffort ||
                 (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
-          ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) };
+          ...(entry.tools?.length ? { tools: entry.tools, tool_choice: "auto" } : {}) };
       } else {
         throw Object.assign(new Error("provider does not stream"), { unsupportedStream: true });
       }
@@ -610,6 +616,9 @@ async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
         return j.type === "response.output_text.delta" ? (j.delta || "") : "";
       if (p.kind === "workersai")
         return j.response || j.choices?.[0]?.delta?.content || "";
+      // Reasoning deltas (delta.reasoning) deliberately do NOT count
+      // as first visible token: headers/reasoning arriving while the
+      // owner still sees a spinner must not disarm the TTFT watchdog.
       return j.choices?.[0]?.delta?.content || "";
     };
     for (;;) {
@@ -4048,6 +4057,7 @@ function fastStreamEligible(body, lastUser) {
     !body?.fileIds?.length && !body?.schema && !body?.tools &&
     !casualAckReply(lastUser) && !parseTier1SaveCommand(lastUser) &&
     !isV2SelfCheck(lastUser) && !extractExplicitFacts(lastUser).length &&
+    !toolDefinitions(lastUser).length &&
     !/profile|memory|critic|schedule|workflow|brain|google|calendar|gmail|extension|bridge|subsystem/i.test(lastUser);
 }
 function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
@@ -4065,10 +4075,6 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
       await emit("stage", { type: "stage",
         label: fresh.needed ? "Searching web..." : "Thinking...",
         stageMs: Date.now() - chatT0 });
-      const lastUserFast = [...incoming].reverse()
-        .find(m => m.role === "user")?.content || prompt;
-      if (fastStreamEligible(body, lastUserFast))
-        return streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0);
       const prefetchT0 = Date.now();
       const prefetch = await chatPrefetchBatch(env,
         { conversationId: body?.conversationId || null }).catch(() => null);
@@ -4131,8 +4137,7 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
         [{ role: "system", content: sysParts }, ...messages]).messages;
       refreshRegistryBackground(env, ctx);
       if (!prefetch) await loadRouterSettings(env);
-      const cx = classifyComplexity(messages.map(m => m.content).join(" "),
-        body?.complexity);
+      const cx = classifyComplexity(lastUser, body?.complexity);
       let taskType = classifyTask(lastUser, body?.taskType || "auto");
       if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
       let ranked = rankModels(taskType, env, Date.now(),
@@ -4162,6 +4167,10 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
       }
       const ttftDeadline = ttftDeadlineMs({ mode: body?.mode, deep: body?.deep,
         complexity: cx.complexity, taskType, promptText: lastUser });
+      const budget = outputBudget({ mode: body?.mode, deep: body?.deep,
+        complexity: cx.complexity, taskType, promptText: lastUser });
+      const effort = reasoningEffortFor({ mode: body?.mode, deep: body?.deep,
+        complexity: cx.complexity, taskType, promptText: lastUser });
       for (const entry of ranked) {
         const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
         if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "no key configured" }); continue; }
@@ -4174,7 +4183,7 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
         let streamedText = "";
         try {
           const out = await callModelStream(
-            { ...entry, tools: toolDefinitions(lastUser) }, key, sendMessages, env,
+            { ...entry, maxOutputTokens: budget, reasoningEffort: effort, tools: toolDefinitions(lastUser) }, key, sendMessages, env,
             d => { streamedText += d; emit("delta", { text: d }); },
             { ttftMs: ttftDeadline,
               onFirstToken: () => { firstTokenAt = Date.now(); } });
@@ -6672,6 +6681,10 @@ export default {
         ? body.messages.filter((m) => m && typeof m.content === "string")
             .map((m) => ({ role: m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user", content: m.content.slice(0, MAX_PROMPT_CHARS) }))
         : [];
+      const lastIncoming = [...incoming].reverse()
+        .find(m => m.role === "user")?.content || prompt;
+      if (fastStreamEligible(body, lastIncoming))
+        return streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0);
       const prefetchT0 = Date.now();
       const prefetch = await chatPrefetchBatch(env,
         { conversationId: body?.conversationId || null }).catch(() => null);
@@ -6927,7 +6940,9 @@ export default {
       refreshRegistryBackground(env, ctx);
       if (!prefetch) await loadRouterSettings(env);
       const chatText = messages.map((m) => m.content).join(" ");
-      const cx = classifyComplexity(chatText, body?.complexity);
+      // Complexity from the latest turn only: a long history previously
+      // classified every follow-up complex, defeating speed routing.
+      const cx = classifyComplexity(lastUser, body?.complexity);
       let taskType = classifyTask(lastUser, body?.taskType || "auto");
       if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
       let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity,
@@ -6966,6 +6981,10 @@ export default {
         if (rotated.length) ranked = [...rotated, ...ranked.filter(isRejected)];
       }
       const regenTemperature = regenerate ? 0.9 : undefined;
+      const budget = outputBudget({ mode: body?.mode, deep: body?.deep,
+        complexity: cx.complexity, taskType, promptText: lastUser });
+      const effort = reasoningEffortFor({ mode: body?.mode, deep: body?.deep,
+        complexity: cx.complexity, taskType, promptText: lastUser });
       if ((body?.deep === true || body?.mode === "apex") && !pdfFile) {
         const deep = await deepConsensus(env, sendMessages,
           { ranked, taskType, hasFiles, sensitive: body?.sensitive,
@@ -7030,18 +7049,19 @@ export default {
                 try {
                   let out;
                   try {
-                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
-                      : await callModelStream({ ...entry, tools: toolDefinitions(lastUser), temperature: regenTemperature }, key, sendMessages, env,
+                    out = pdfFile ? await callModel({ ...entry, maxOutputTokens: budget, reasoningEffort: effort, tools: toolDefinitions(lastUser), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
+                      : await callModelStream({ ...entry, maxOutputTokens: budget, reasoningEffort: effort, tools: toolDefinitions(lastUser), temperature: regenTemperature }, key, sendMessages, env,
                       d => emit("delta", { text: d }),
                       { ttftMs: ttftDeadlineMs({ mode: body?.mode, deep: body?.deep, complexity: cx.complexity, taskType, promptText: lastUser }),
                         onFirstToken: () => { firstTokenAt = Date.now(); } });
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
-                    out = await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
+                    out = await callModel({ ...entry, maxOutputTokens: budget, reasoningEffort: effort, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
+                    if (!firstTokenAt) firstTokenAt = Date.now();
                     emit("delta", { text: out.text });
                   }
-                  if (pdfFile && out.text) emit("delta", { text: out.text });
+                  if (pdfFile && out.text) { if (!firstTokenAt) firstTokenAt = Date.now(); emit("delta", { text: out.text }); }
                   recordHealth(entry.provider, true, out.latencyMs);
                   u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
                   u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
@@ -7124,7 +7144,7 @@ export default {
         try {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-          let out = await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
+          let out = await callModel({ ...entry, maxOutputTokens: budget, reasoningEffort: effort, tools: toolDefinitions(lastUser), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
           // Chat tool loop: execute allowlisted calls, approval-gated writes
           // return needsApproval instead of executing. Max 3 rounds.
           for (let round = 0; round < 3; round++) {

@@ -178,7 +178,7 @@ const timingText = t => {
   const part = (label, v) => v == null ? null : `${label} ${Math.round(v)}ms`;
   return [part("Prep", t.prefetchMs),
     t.groundingMs ? part("Grounding", t.groundingMs) : null,
-    part("First token", t.ttftMs),
+    t.ttftMs == null ? "First token n/a" : part("First token", t.ttftMs),
     t.totalMs == null ? null : `Total ${t.totalMs >= 1000 ? (t.totalMs / 1000).toFixed(1) + "s" : Math.round(t.totalMs) + "ms"}`,
     t.fastFailoverCount ? `Failovers ${t.fastFailoverCount}` : null]
     .filter(Boolean).join(" · ");

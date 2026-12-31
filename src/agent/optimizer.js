@@ -50,7 +50,9 @@ export function pruneTools(tools = [], text) {
   for (const [re, names] of TOOL_INTENTS)
     if (re.test(t)) names.forEach(n => wanted.add(n));
   if (!wanted.size)
-    return { tools: tools.slice(0, 3), pruned: Math.max(0, tools.length - 3) };
+    // No tool intent: send zero tool schemas. Defaulting to 3 tools on
+    // every casual turn taxed TTFT and invited tool deliberation.
+    return { tools: [], pruned: tools.length };
   const picked = tools.filter(x => wanted.has(x.name)).slice(0, 10);
   return { tools: picked, pruned: tools.length - picked.length };
 }

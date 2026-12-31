@@ -1,5 +1,21 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Chat total-latency fix (Prep 286ms, Total 9.5s)
+Audit: prep was fine; generation dominated. Root causes: no max-token
+cap on any provider payload (reasoning models unbounded), complexity
+classified over full history (long thread = complex/heavy routing),
+3 default tool schemas on every turn, fast-stream path dead code with
+a recursive self-call never wired into /chat, TTFT watchdog 3.5s.
+Fix: output budget simple 512/standard 1024/complex 1536/coding-long
+2048/APEX 4096 across OpenAI/Gemini/Cohere/Responses/WorkersAI,
+reasoning_effort low normal, zero tools without tool intent,
+complexity from latest turn only, fast path wired (tool-intent turns
+excluded), normal TTFT watchdog 2s on first VISIBLE token (headers/
+reasoning deltas do not disarm it), timing chip always shows First
+token, frontend token renders coalesced 50ms. Evidence: mocked
+tests/instant-chat.test.js 12/12; live owner timing unverified until
+retry. Live /models ranked groq gpt-oss-20b first (live-verified).
+
 ## 1 Jan 2027 Instant chat performance (mocked; live owner check pending)
 Stage-first SSE (TransformStream) for normal chat, true delta streaming
 (OpenAI/Gemini/WorkersAI/Cohere/Responses), speed-first verified-free

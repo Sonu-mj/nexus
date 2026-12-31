@@ -6,7 +6,7 @@
 // first token (never duplicate a partial reply); timing is measured,
 // never invented.
 
-export const TTFT_NORMAL_MS = 3500;
+export const TTFT_NORMAL_MS = 2000;
 export const TTFT_HEAVY_MS = 7000;
 export const ENRICHMENT_CAP_MS = 450;
 export const SPEED_COOLDOWN_MS = 5 * 60 * 1000;
@@ -111,4 +111,22 @@ export function formatTiming(t = {}) {
     s.totalMs == null ? null
       : `Total ${s.totalMs >= 1000 ? (s.totalMs / 1000).toFixed(1) + "s" : s.totalMs + "ms"}`]
     .filter(Boolean).join(" · ");
+}
+
+// Normal chat output budget: the 9.5s live turn had Prep 286ms, so
+// generation itself dominated. No provider payload carried a max-token
+// cap, letting reasoning models think/generate unbounded. Cap by turn
+// kind; explicit long-form/code requests and APEX keep headroom.
+export function outputBudget({ mode, deep, forge, research, complexity,
+  taskType, promptText } = {}) {
+  const t = String(promptText || "");
+  if (isHeavyMode({ mode, deep, forge, research })) return 4096;
+  if (/\b(detailed|in[- ]depth|comprehensive|full|complete|long|essay|report|article|write (a|the) (code|program|script|function|app))\b/i.test(t) ||
+      taskType === "coding") return 2048;
+  if (complexity === "complex") return 1536;
+  if (complexity === "simple") return 512;
+  return 1024;
+}
+export function reasoningEffortFor(opts = {}) {
+  return isHeavyMode(opts) || heavyAllowed(opts) ? "medium" : "low";
 }
