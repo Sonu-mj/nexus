@@ -577,3 +577,28 @@ html,body{height:var(--app-height,100dvh)}
   .msg{max-width:100%}
   .msg.user .msg-body{max-width:88%}
 }
+
+/* ---- My Space Autopilot: fits 390px, zero horizontal overflow ---- */
+.autopilot-panel,.autopilot-panel *{box-sizing:border-box;max-width:100%}
+.autopilot-panel{min-width:0;overflow-wrap:anywhere}
+.autopilot-card{display:grid;gap:6px;min-width:0}
+.autopilot-card small{display:block}
+.autopilot-head{gap:10px;flex-wrap:wrap}
+.autopilot-head strong{min-width:0;overflow-wrap:anywhere}
+.autopilot-head .status{flex:none;text-align:right}
+.autopilot-url{word-break:break-all}
+.autopilot-push{min-width:0}
+.autopilot-push span{min-width:0}
+.autopilot-form label{display:grid;gap:6px;min-width:0}
+.autopilot-form input,.autopilot-form select{width:100%;min-width:0;
+  border:1px solid var(--line);border-radius:12px;padding:11px 14px;
+  background:var(--surface);color:var(--text);font:inherit}
+.autopilot-form input:focus,.autopilot-form select:focus{
+  outline:none;border-color:#4285F4}
+.autopilot-panel .task-actions{flex-wrap:wrap}
+.autopilot-panel .task-actions button{flex:0 1 auto;min-height:44px}
+@media(max-width:480px){
+  .space-pane{padding-left:2px}
+  .autopilot-panel .task-actions button{flex:1 1 auto}
+  .autopilot-form .primary-btn{width:100%}
+}

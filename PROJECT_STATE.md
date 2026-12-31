@@ -1,5 +1,12 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Proactive Autopilot (mocked; push/telegram live unverified)
+Cron */15, D1 autopilot_jobs/runs, briefing/watcher/followup,
+quiet 23-07 IST, watcher SHA unchanged zero LLM tokens, write
+approval gate, existing VAPID push reused, Telegram webhook double
+lock disabled unless secrets configured, My Space Autopilot UI.
+Evidence mocked tests/autopilot.test.js.
+
 ## 1 Jan 2027 Chrome Auto-Browse v2.1.0 (mocked; owner laptop reload unverified)
 Extension sidePanel + multi-tab selector + task controls, compact
 ref snapshot, epoch fencing BROWSER_PAGE_STALE, read/write firewall

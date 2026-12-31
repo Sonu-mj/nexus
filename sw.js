@@ -60,7 +60,7 @@ self.addEventListener("push", e => {
 });
 self.addEventListener("notificationclick", e => {
   e.notification.close();
-  const target = new URL(e.notification.data?.url || "./", self.location.href).href;
+  const target = new URL(e.notification.data?.url || "./", "https://nexus-api.crazzyjadu.workers.dev/").href;
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true })
     .then(list => {
       for (const c of list) if ("focus" in c) { c.navigate?.(target); return c.focus(); }

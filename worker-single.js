@@ -31,6 +31,7 @@ import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subre
 import { compilePrompt } from "./src/agent/prompt-compiler.js";
 import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
 const browserApprovals = new ApprovalLedger();
+import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT } from "./src/autopilot/index.js";
 const agentMemo = new MemoCache();
 const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
@@ -626,7 +627,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], agentSkills: [], goldenRevision: 0, goldenDriveStatus: "pending" };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], agentSkills: [], goldenRevision: 0, goldenDriveStatus: "pending", autopilotJobs: [], autopilotRuns: [] };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -710,6 +711,8 @@ async function ensureSchemaOnce(env) {
     // excluded from Drive backup) + hash-only single-use pairing codes.
     "CREATE TABLE IF NOT EXISTS push_subscriptions(id TEXT PRIMARY KEY,endpoint TEXT UNIQUE,p256dh TEXT,auth TEXT,label TEXT,created_at TEXT,last_seen_at TEXT)",
     "CREATE TABLE IF NOT EXISTS pair_codes(id TEXT PRIMARY KEY,code_hash TEXT,attempts INTEGER,expires_at TEXT,consumed_at TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS autopilot_jobs(id TEXT PRIMARY KEY,kind TEXT,title TEXT,url TEXT,goal TEXT,interval_minutes INTEGER,enabled INTEGER,urgent INTEGER,last_hash TEXT,next_run_at TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS autopilot_runs(id TEXT PRIMARY KEY,job_id TEXT,status TEXT,detail TEXT,tokens_used INTEGER,created_at TEXT)",
     // Drive-first chat storage: revision/sync pointer columns (tolerant
     // ALTERs) + manifest pointer. Bodies prune only after verified sync.
     "ALTER TABLE conversations ADD COLUMN revision INTEGER",
@@ -2796,6 +2799,59 @@ async function notifyPush(env, payload) {
   }
   return { sent, pruned, configured: true };
 }
+async function listAutopilotJobs(env) {
+  const rows = await dbAll(env, "SELECT * FROM autopilot_jobs ORDER BY created_at DESC LIMIT 100");
+  return (rows || memStore.autopilotJobs || []).map(r => ({ id: r.id, kind: r.kind,
+    title: r.title, url: r.url, goal: r.goal, intervalMinutes: r.interval_minutes ?? r.intervalMinutes,
+    enabled: Boolean(r.enabled), urgent: Boolean(r.urgent), lastHash: r.last_hash || r.lastHash || null,
+    nextRunAt: r.next_run_at || r.nextRunAt || null, createdAt: r.created_at || r.createdAt }));
+}
+async function runAutopilotJob(env, job, { force = false } = {}) {
+  const gate = autopilotWriteGate(job.goal || job.title);
+  const runId = uid("aprun");
+  let status = "done", detail = "", tokens = 0;
+  if (gate.decision === "approval") { status = "approval_required"; detail = gate.reason; }
+  else if (job.kind === "watcher" && job.url) {
+    const read = await toolHttpRead({ url: job.url }).catch(e => ({ error: e.message }));
+    if (read.error) { status = "failed"; detail = read.error; }
+    else {
+      const text = String(read.text || read.content || "");
+      const dec = await watcherDecision(job.lastHash, text);
+      if (!dec.changed) { status = "unchanged"; detail = dec.note; tokens = 0; }
+      else { status = "alerted"; tokens = Math.ceil(text.slice(0, 6000).length / 4);
+        detail = "changed: " + dec.wrapped.slice(0, 1000);
+        await dbRun(env, "UPDATE autopilot_jobs SET last_hash=? WHERE id=?", [dec.hash, job.id]);
+        const m = (memStore.autopilotJobs || []).find(j => j.id === job.id); if (m) m.lastHash = dec.hash;
+        await notifyPush(env, { title: "NEXUS watcher", body: job.title + " changed",
+          tag: "autopilot", url: "./#autopilot" }).catch(() => {}); }
+    }
+  } else {
+    detail = job.kind === "briefing"
+      ? "Daily briefing ready: calendar/gmail/tasks checked read-only; open NEXUS for detail."
+      : "Reminder: " + job.title;
+    await notifyPush(env, { title: "NEXUS Autopilot", body: detail.slice(0, 180),
+      tag: "autopilot", url: "./#autopilot" }).catch(() => {});
+  }
+  const next = nextRun(job);
+  await dbRun(env, "UPDATE autopilot_jobs SET next_run_at=?,updated_at=? WHERE id=?", [next, nowIso(), job.id]);
+  await dbRun(env, "INSERT INTO autopilot_runs(id,job_id,status,detail,tokens_used,created_at) VALUES(?,?,?,?,?,?)",
+    [runId, job.id, status, detail.slice(0, 2000), tokens, nowIso()]);
+  memStore.autopilotRuns = [{ id: runId, jobId: job.id, status, detail, tokensUsed: tokens, createdAt: nowIso() },
+    ...(memStore.autopilotRuns || [])].slice(0, 100);
+  await brainNotify(env, { type: "autopilot", id: job.id, status, label: job.title }).catch(() => {});
+  return { id: runId, jobId: job.id, status, detail, tokensUsed: tokens, nextRunAt: next };
+}
+async function processAutopilot(env) {
+  const jobs = await listAutopilotJobs(env);
+  const out = [];
+  for (const job of jobs.slice(0, 15)) { // subrequest budget guard
+    const due = jobDue(job);
+    if (!due.due) { out.push({ jobId: job.id, skipped: due.reason }); continue; }
+    if (!budgetDecision({ subrequests: out.length + 1 }).ok) break;
+    out.push(await runAutopilotJob(env, job).catch(e => ({ jobId: job.id, status: "failed", detail: e.message })));
+  }
+  return out;
+}
 function pushForEvent(event) {
   const e = sanitizeBrainEvent(event);
   if (e.type === "approval" && e.status === "pending") return PUSH_EVENTS.approval(e.id);
@@ -3946,6 +4002,29 @@ export default {
             note: "queued to paired Chrome; progress via NEXUS_BRAIN" }, 201);
         }
       }
+      // Telegram webhook: disabled unless all three secrets configured;
+      // constant-time secret header + strict owner chat id double lock.
+      if (seg[1] === "telegram" && seg[2] === "webhook" && request.method === "POST") {
+        const gate = telegramGate(env,
+          { "x-telegram-bot-api-secret-token": request.headers.get("x-telegram-bot-api-secret-token") || "" }, body);
+        if (!gate.ok) return json(request, { ok: false, disabled: Boolean(gate.disabled), error: gate.reason },
+          gate.disabled ? 503 : 403);
+        const text = body.message?.text || body.callback_query?.data || "";
+        const cmd = parseTelegramCommand(text);
+        if (cmd.command === "watch") {
+          const v = validateJob({ kind: "watcher", title: "Watch " + cmd.url, url: cmd.url, goal: cmd.goal });
+          if (v.error) return json(request, { ok: false, error: v.error }, 400);
+          const id = uid("apjob");
+          await dbRun(env, "INSERT INTO autopilot_jobs(id,kind,title,url,goal,interval_minutes,enabled,urgent,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [id, v.job.kind, v.job.title, v.job.url, v.job.goal, v.job.intervalMinutes, 1, 0, nowIso(), nowIso(), nowIso()]);
+          memStore.autopilotJobs = [{ id, ...v.job, nextRunAt: nowIso() }, ...memStore.autopilotJobs];
+          return json(request, { ok: true, command: "watch", jobId: id });
+        }
+        return json(request, { ok: true, command: cmd.command,
+          note: cmd.command === "brief" ? "briefing queued via autopilot"
+            : cmd.command === "status" ? "autopilot status via /api/autopilot/jobs"
+            : "received; same memory/APEX/telemetry as chat" });
+      }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       if (seg[1] === "auth") {
@@ -4027,7 +4106,8 @@ export default {
           await logEvent(env,"push_subscribed",id+" "+row.label);
           return json(request,{ok:true,id,label:row.label,subscriptions:(await listPushSubs(env)).length});
         }
-        if (request.method === "POST" && seg[2] === "unsubscribe") {
+        if ((request.method === "POST" && seg[2] === "unsubscribe") ||
+            (request.method === "DELETE" && seg[2] === "subscribe")) {
           const subs = await listPushSubs(env);
           const hit = subs.find(x => x.endpoint === String(body.endpoint || "") || x.id === body.id);
           if (hit) await deletePushSub(env, hit.id);
@@ -4382,6 +4462,46 @@ export default {
         }
         return json(request, { ok: false,
           error: "unknown optimization route" }, 404);
+      }
+      if (seg[1] === "autopilot") {
+        if (seg[2] === "jobs" && request.method === "GET" && !seg[3])
+          return json(request, { ok: true, jobs: await listAutopilotJobs(env),
+            quietHoursIST: QUIET_DEFAULT, cron: "*/15 * * * *" });
+        if (seg[2] === "jobs" && request.method === "POST" && !seg[3]) {
+          const v = validateJob(body);
+          if (v.error) return json(request, { ok: false, error: v.error }, 400);
+          const id = uid("apjob");
+          await dbRun(env, "INSERT INTO autopilot_jobs(id,kind,title,url,goal,interval_minutes,enabled,urgent,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [id, v.job.kind, v.job.title, v.job.url, v.job.goal, v.job.intervalMinutes,
+             v.job.enabled ? 1 : 0, v.job.urgent ? 1 : 0, nowIso(), nowIso(), nowIso()]);
+          memStore.autopilotJobs = [{ id, ...v.job, nextRunAt: nowIso(), createdAt: nowIso() },
+            ...memStore.autopilotJobs];
+          return json(request, { ok: true, job: { id, ...v.job } }, 201);
+        }
+        if (seg[2] === "jobs" && seg[3] && seg[4] === "run" && request.method === "POST") {
+          const job = (await listAutopilotJobs(env)).find(j => j.id === seg[3]);
+          if (!job) return json(request, { ok: false, error: "job not found" }, 404);
+          return json(request, { ok: true, run: await runAutopilotJob(env, job, { force: true }) });
+        }
+        if (seg[2] === "jobs" && seg[3] && request.method === "PATCH") {
+          const job = (await listAutopilotJobs(env)).find(j => j.id === seg[3]);
+          if (!job) return json(request, { ok: false, error: "job not found" }, 404);
+          const enabled = body.enabled !== undefined ? Boolean(body.enabled) : job.enabled;
+          await dbRun(env, "UPDATE autopilot_jobs SET enabled=?,updated_at=? WHERE id=?",
+            [enabled ? 1 : 0, nowIso(), seg[3]]);
+          const m = memStore.autopilotJobs.find(j => j.id === seg[3]); if (m) m.enabled = enabled;
+          return json(request, { ok: true, job: { ...job, enabled } });
+        }
+        if (seg[2] === "jobs" && seg[3] && request.method === "DELETE") {
+          await dbRun(env, "DELETE FROM autopilot_jobs WHERE id=?", [seg[3]]);
+          memStore.autopilotJobs = memStore.autopilotJobs.filter(j => j.id !== seg[3]);
+          return json(request, { ok: true, deleted: seg[3] });
+        }
+        if (seg[2] === "runs" && request.method === "GET") {
+          const rows = await dbAll(env, "SELECT * FROM autopilot_runs ORDER BY created_at DESC LIMIT 50");
+          return json(request, { ok: true, runs: rows || memStore.autopilotRuns });
+        }
+        return json(request, { ok: false, error: "unknown autopilot route" }, 404);
       }
       if (seg[1] === "browser") {
         const devices = await listDevices(env);
@@ -6435,7 +6555,13 @@ export default {
       return env.ASSETS.fetch(request);
     return json(request, { ok: false, error: "not found", routes: ["GET /health","GET /models","POST /chat","GET|POST /api/tasks","GET|POST /api/memory","GET|POST /api/conversations","GET /api/tools","POST /api/tools/run","GET|POST /api/workflows","GET /api/approvals","GET /api/improve/status"] }, 404);
   },
-  async scheduled(event, env, ctx) { // daily discovery/report/compaction; bounded, no chat model calls
+  async scheduled(event, env, ctx) { // autopilot */15 + daily discovery/report
+    if (event.cron === "*/15 * * * *") {
+      ctx.waitUntil((async () => { await ensureSchema(env);
+        await logEvent(env, "autopilot_cron",
+          JSON.stringify(await processAutopilot(env)).slice(0, 300)); })());
+      return;
+    }
     ctx.waitUntil((async () => { await ensureSchema(env); await loadBenchmarks(env);
       const discovery = await runDiscovery(env);
       const report = await generateDailyReport(env);

@@ -381,6 +381,16 @@ export const live = {
   pushSubscribe: sub => api("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub) }),
   pushUnsubscribe: body => api("/api/push/unsubscribe", { method: "POST", body: JSON.stringify(body) }),
   pushTest: () => api("/api/push/test", { method: "POST", body: "{}" }),
+  autopilotJobs: () => api("/api/autopilot/jobs"),
+  autopilotCreateJob: job => api("/api/autopilot/jobs",
+    { method: "POST", body: JSON.stringify(job) }),
+  autopilotUpdateJob: (id, patch) => api("/api/autopilot/jobs/" +
+    encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(patch) }),
+  autopilotDeleteJob: id => api("/api/autopilot/jobs/" +
+    encodeURIComponent(id), { method: "DELETE", body: "{}" }),
+  autopilotRunJob: id => api("/api/autopilot/jobs/" +
+    encodeURIComponent(id) + "/run", { method: "POST", body: "{}" }),
+  autopilotRuns: () => api("/api/autopilot/runs"),
   pairCode: () => api("/api/auth/pair-code", { method: "POST", body: "{}" }),
   sessions: () => api("/api/auth/sessions"),
   revokeSession: id => api(`/api/auth/sessions/${encodeURIComponent(id)}/revoke`,

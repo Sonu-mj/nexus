@@ -46,7 +46,7 @@ database_id = "a4e0838a-7738-46d7-9309-f5854c585880"
 # Continuous Improvement Engine: daily provider discovery + report.
 # Deterministic, no model inference calls, zero quota / Rs 0 (free Cron Triggers).
 [triggers]
-crons = ["30 3 * * *"]
+crons = ["30 3 * * *", "*/15 * * * *"]
 
 
 # Phase 3: durable agent Workflow (Workers Free: 3,000 steps/day,

@@ -560,6 +560,9 @@ registerWorkspace({
     let golden = [], goldenDrive = "pending";
     let pushState = null, pairState = null, sessionRows = [];
     let chatStorage = null, flushResult = null;
+    // Autopilot state is RAM-only, zero-local: null = not loaded yet.
+    let autopilotJobs = null, autopilotRuns = null;
+    let autopilotError = "", autopilotBusy = "";
     const rows = [
       ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
       ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
@@ -573,6 +576,7 @@ registerWorkspace({
       ["skills", "Skills", "Installed, Catalog, Discover Git skills"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
+      ["autopilot", "Autopilot", "Briefings and watchers, quiet 23:00-07:00 IST"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
       ["privacy", "Privacy", "Private by default, secrets never stored in memory"],
       ["security", "Security", "Revocable session, approval first"]
@@ -651,6 +655,155 @@ registerWorkspace({
           ${on ? `<button class="quiet-btn" id="pushTest">Send test notification</button>` : ""}
           ${pushState?.subscriptions?.length ? `<p class="fine">Subscribed devices: ${
             pushState.subscriptions.map(x => escapeHtml(x.label || "device")).join(", ")}</p>` : ""}`;
+      }
+      if (id === "autopilot") {
+        // Read + draft + notify only. Unchanged watchers skip the model
+        // entirely (0 tokens, no alert); only real changes alert you.
+        const quiet = `<p class="fine">Quiet hours <strong>23:00-07:00 IST</strong>:
+          non-urgent runs wait until morning. Autopilot only reads, drafts and
+          notifies - anything that sends or changes things still needs your approval.</p>`;
+        if (!ctx.hasSession())
+          return quiet + `<p class="fine">Sign in to set up briefings and watchers.
+            Nothing sample is shown or saved.</p>`;
+        const supported = ctx.pushSupported ? ctx.pushSupported() : false;
+        const pushOn = Boolean(pushState?.thisDevice);
+        const whenIST = v => {
+          if (!v) return "";
+          const d = new Date(v);
+          if (Number.isNaN(d.getTime())) return String(v);
+          try {
+            return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata",
+              day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+              .format(d) + " IST";
+          } catch { return d.toISOString(); }
+        };
+        const every = mins => {
+          const m = Number(mins);
+          if (!m) return "";
+          if (m === 1440) return "Daily";
+          if (m % 1440 === 0) return `Every ${m / 1440} days`;
+          if (m % 60 === 0) return `Every ${m / 60}h`;
+          return `Every ${m} min`;
+        };
+        const busy = autopilotBusy !== "";
+        const jobCard = j => {
+          const enabled = j.enabled !== false && j.status !== "paused";
+          const next = j.nextRunAt || j.next_run_at;
+          const last = j.lastRunAt || j.last_run_at;
+          return `<div class="list-item autopilot-card">
+            <div class="row between autopilot-head">
+              <strong>${escapeHtml(j.title || "Autopilot job")}</strong>
+              <span class="status">${enabled ? "Active" : "Paused"}</span>
+            </div>
+            <small>${escapeHtml([j.kind, every(j.intervalMinutes || j.interval_minutes),
+              next ? `next ${whenIST(next)}` : "", last ? `last ${whenIST(last)}` : ""]
+              .filter(Boolean).join(" - "))}</small>
+            ${j.url ? `<small class="autopilot-url">${escapeHtml(j.url)}</small>` : ""}
+            ${j.goal ? `<small>${escapeHtml(j.goal)}</small>` : ""}
+            <div class="task-actions">
+              <button class="quiet-btn" data-autopilot-action="${enabled ? "pause" : "resume"}"
+                data-id="${escapeHtml(j.id)}" ${busy ? "disabled" : ""}>${enabled ? "Pause" : "Resume"}</button>
+              <button class="quiet-btn" data-autopilot-action="run"
+                data-id="${escapeHtml(j.id)}" ${busy ? "disabled" : ""}>Run now</button>
+              <button class="quiet-btn" data-autopilot-action="delete"
+                data-id="${escapeHtml(j.id)}" ${busy ? "disabled" : ""}>Delete</button>
+            </div>
+          </div>`;
+        };
+        const runCard = r => {
+          const tokens = r.tokensUsed ?? r.tokens_used ?? r.tokens;
+          const alerted = r.alerted === true || r.notified === true || r.pushed === true
+            || /alert|notif|changed/i.test(String(r.status || r.outcome || ""));
+          const unchanged = !alerted && (r.changed === false
+            || /unchanged|no.?change|skipped/i.test(
+              String(r.status || r.outcome || r.note || "")));
+          const label = unchanged ? "Unchanged - 0 tokens, no alert"
+            : alerted ? `Alerted${tokens != null ? ` - ${tokens} tokens` : ""}`
+            : `${r.status || r.outcome || "Ran"}${tokens != null ? ` - ${tokens} tokens` : ""}`;
+          const detail = r.summary || r.message || r.note || r.detail || "";
+          const at = r.finishedAt || r.startedAt || r.createdAt || r.at;
+          return `<div class="list-item autopilot-card">
+            <div class="row between autopilot-head">
+              <strong>${escapeHtml(r.jobTitle || r.title || "Autopilot run")}</strong>
+              <span class="status">${escapeHtml(label)}</span>
+            </div>
+            ${at ? `<small>${escapeHtml(whenIST(at))}</small>` : ""}
+            ${detail ? `<small>${escapeHtml(String(detail).slice(0, 240))}</small>` : ""}
+          </div>`;
+        };
+        const intervalOptions = sel => [[60, "Every hour"], [360, "Every 6 hours"],
+          [720, "Every 12 hours"], [1440, "Daily"]]
+          .map(([v, l]) => `<option value="${v}"${v === sel ? " selected" : ""}>${l}</option>`).join("");
+        return `<div class="autopilot-panel">
+          ${quiet}
+          <div class="list-item switch-row autopilot-push">
+            <span><strong>Push on this device</strong>
+            <small>${!supported
+              ? "Unsupported here. iOS needs 16.4+ and Add to Home Screen install."
+              : pushState && !pushState.configured
+                ? "Server push not configured yet (VAPID keys pending)."
+                : pushOn ? "On - autopilot alerts can reach this device."
+                : "Off - enable it so alerts can reach this device."}</small></span>
+          </div>
+          <div class="task-actions">
+            <button class="primary-btn" id="autopilotEnablePush"
+              ${!supported || busy ? "disabled" : ""}>Enable Push</button>
+            <button class="quiet-btn" id="autopilotTestPush"
+              ${busy ? "disabled" : ""}>Test push</button>
+            <button class="quiet-btn" id="autopilotRefresh"
+              ${busy ? "disabled" : ""}>Refresh</button>
+          </div>
+          ${autopilotError ? `<p class="fine">${escapeHtml(autopilotError)}</p>` : ""}
+          <h3 class="section-title">Add a job</h3>
+          <div class="list">
+            <div class="list-item autopilot-card">
+              <strong>Daily 8 AM briefing</strong>
+              <small>One short morning brief at 8:00 AM IST. Quiet hours end at 07:00 IST, so it never wakes you early.</small>
+              <div class="task-actions">
+                <button class="primary-btn" id="autopilotPresetBriefing"
+                  ${busy ? "disabled" : ""}>Add daily briefing</button>
+              </div>
+            </div>
+            <form id="autopilotWatchForm" class="list-item autopilot-card autopilot-form">
+              <strong>Watch URL</strong>
+              <small>Checks the page on a schedule. Unchanged pages cost 0 tokens and send no alert.</small>
+              <label class="fine">Page URL (https)
+                <input name="url" type="url" required maxlength="500"
+                  placeholder="https://example.com/notice"></label>
+              <label class="fine">Alert me when
+                <input name="goal" maxlength="300"
+                  placeholder="e.g. a new notice or result appears"></label>
+              <label class="fine">Check
+                <select name="intervalMinutes">${intervalOptions(360)}</select></label>
+              <button class="primary-btn" type="submit" ${busy ? "disabled" : ""}>Watch this URL</button>
+            </form>
+            <form id="autopilotCustomForm" class="list-item autopilot-card autopilot-form">
+              <strong>Custom</strong>
+              <small>Describe a read-only check or draft. Sending anything still needs your approval.</small>
+              <label class="fine">Title
+                <input name="title" required maxlength="120"
+                  placeholder="e.g. Internship reply watch"></label>
+              <label class="fine">What should NEXUS check or draft?
+                <input name="goal" maxlength="500"
+                  placeholder="e.g. summarise new data internship posts"></label>
+              <label class="fine">Run
+                <select name="intervalMinutes">${intervalOptions(1440)}</select></label>
+              <button class="primary-btn" type="submit" ${busy ? "disabled" : ""}>Add custom job</button>
+            </form>
+          </div>
+          <h3 class="section-title">Your jobs</h3>
+          ${autopilotJobs === null
+            ? `<p class="fine">Loading autopilot jobs...</p>`
+            : autopilotJobs.length
+              ? `<div class="list">${autopilotJobs.map(jobCard).join("")}</div>`
+              : `<p class="fine">No autopilot jobs yet. Add a briefing or watcher above.</p>`}
+          <h3 class="section-title">Run history</h3>
+          ${autopilotRuns === null
+            ? `<p class="fine">Loading run history...</p>`
+            : autopilotRuns.length
+              ? `<div class="list">${autopilotRuns.slice(0, 20).map(runCard).join("")}</div>`
+              : `<p class="fine">No runs yet. Unchanged checks will show here as 0 tokens with no alert.</p>`}
+        </div>`;
       }
       if (id === "storage") {
         if (!ctx.hasSession())
@@ -868,6 +1021,117 @@ registerWorkspace({
       });
     };
     renderRows();
+    // Autopilot: live jobs/runs only, RAM state, zero-local.
+    const asRows = (data, key) => Array.isArray(data) ? data
+      : Array.isArray(data?.[key]) ? data[key] : [];
+    const loadAutopilot = async () => {
+      if (!ctx.hasSession()) return;
+      const [jobs, runs] = await Promise.allSettled([
+        ctx.live.autopilotJobs(), ctx.live.autopilotRuns()]);
+      if (jobs.status === "fulfilled") autopilotJobs = asRows(jobs.value, "jobs");
+      if (runs.status === "fulfilled") autopilotRuns = asRows(runs.value, "runs");
+      autopilotError = jobs.status === "rejected" || runs.status === "rejected"
+        ? "Autopilot could not load fully: " +
+          (jobs.reason?.message || runs.reason?.message || "backend unavailable")
+        : "";
+      renderRows();
+    };
+    const autopilotCreate = async (payload, label) => {
+      autopilotBusy = "create"; renderRows();
+      try {
+        await ctx.live.autopilotCreateJob(payload);
+        note.text = `Autopilot job added: ${label}. Quiet hours 23:00-07:00 IST.`;
+        autopilotBusy = "";
+        await loadAutopilot();
+      } catch (err) {
+        autopilotBusy = "";
+        note.text = `Could not add autopilot job: ${err.message}`;
+        renderRows();
+      }
+    };
+    el.addEventListener("click", async e => {
+      if (e.target.id === "autopilotEnablePush") {
+        autopilotBusy = "push"; renderRows();
+        try {
+          await ctx.enablePush();
+          note.text = "Push on for this device. Autopilot alerts can reach you.";
+          await loadPushState();
+        } catch (err) { note.text = `Enable Push failed: ${err.message}`; }
+        autopilotBusy = ""; renderRows(); return;
+      }
+      if (e.target.id === "autopilotTestPush") {
+        autopilotBusy = "test"; renderRows();
+        try {
+          const r = await ctx.live.pushTest();
+          note.text = r.sent ? "Test push sent to your device."
+            : "No device accepted the test push yet. Enable Push first.";
+        } catch (err) { note.text = `Test push failed: ${err.message}`; }
+        autopilotBusy = ""; renderRows(); return;
+      }
+      if (e.target.id === "autopilotRefresh") { await loadAutopilot(); return; }
+      if (e.target.id === "autopilotPresetBriefing") {
+        await autopilotCreate({ kind: "briefing", title: "Daily 8 AM briefing",
+          goal: "Short morning briefing: today's priorities, anything waiting " +
+            "for approval, and only real changes since yesterday.",
+          intervalMinutes: 1440, scheduleTimeIST: "08:00",
+          timezone: "Asia/Kolkata", enabled: true }, "Daily 8 AM briefing");
+        return;
+      }
+      const actBtn = e.target.closest?.("[data-autopilot-action]");
+      if (!actBtn) return;
+      const { autopilotAction: action, id } = actBtn.dataset;
+      const job = (autopilotJobs || []).find(j => String(j.id) === String(id));
+      if (action === "delete" && typeof confirm === "function"
+        && !confirm(`Delete autopilot job "${job?.title || id}"? Run history stays.`))
+        return;
+      autopilotBusy = action; renderRows();
+      try {
+        if (action === "pause" || action === "resume") {
+          await ctx.live.autopilotUpdateJob(id, { enabled: action === "resume" });
+          note.text = `${action === "resume" ? "Resumed" : "Paused"}: ${job?.title || "job"}.`;
+        } else if (action === "run") {
+          const r = await ctx.live.autopilotRunJob(id);
+          const run = r.run || r;
+          note.text = run.changed === false
+            ? `Ran now: unchanged, 0 tokens, no alert sent.`
+            : run.alerted || run.notified
+              ? "Ran now: change found, alert sent."
+              : "Ran now. See run history below.";
+        } else if (action === "delete") {
+          await ctx.live.autopilotDeleteJob(id);
+          note.text = `Deleted autopilot job: ${job?.title || id}.`;
+        }
+        autopilotBusy = "";
+        await loadAutopilot();
+      } catch (err) {
+        autopilotBusy = "";
+        note.text = `Autopilot ${action} failed: ${err.message}`;
+        renderRows();
+      }
+    });
+    el.addEventListener("submit", async e => {
+      if (e.target.id === "autopilotWatchForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        let host = "page";
+        try { host = new URL(data.url).hostname; } catch { /* server validates */ }
+        await autopilotCreate({ kind: "watcher", title: `Watch ${host}`,
+          url: String(data.url || "").trim(),
+          goal: String(data.goal || "").trim(),
+          intervalMinutes: Number(data.intervalMinutes) || 360, enabled: true },
+          `Watch ${host}`);
+        return;
+      }
+      if (e.target.id === "autopilotCustomForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        await autopilotCreate({ kind: "custom",
+          title: String(data.title || "").trim(),
+          goal: String(data.goal || "").trim(),
+          intervalMinutes: Number(data.intervalMinutes) || 1440, enabled: true },
+          String(data.title || "Custom job").trim());
+      }
+    });
     el.addEventListener("click", async e => {
       const del = e.target.closest?.("[data-golden-del]");
       if (!del) return;
@@ -1067,6 +1331,7 @@ registerWorkspace({
     const loadLiveMemory = () => {
       if (!ctx.hasSession()) return;
       loadPushState();
+      loadAutopilot();
       ctx.live.chatStorageStatus().then(st => { chatStorage = st; renderRows(); })
         .catch(() => {});
       Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities(),
