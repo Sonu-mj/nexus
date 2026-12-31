@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS Adaptive Companion - Prototype</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="banner" role="note">PROTOTYPE - wireframe only - sample data - no backend connected - production dashboard unchanged</div>
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">N</span><div><strong>NEXUS Companion</strong><small>Adaptive workspace prototype</small></div></div>
+  <div class="mode-switch" role="group" aria-label="Presentation mode">
+    <button data-mode="inline">Inline</button>
+    <button data-mode="split">Split-screen</button>
+    <button data-mode="full">Full-screen</button>
+  </div>
+  <button id="conversationToggle" class="ghost" aria-expanded="true">Conversation</button>
+</header>
+<nav id="viewNav" class="view-nav" aria-label="Companion views"></nav>
+<main id="shell" class="shell mode-inline">
+  <section id="conversationSlot" class="conversation-slot" aria-label="Persistent conversation"></section>
+  <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
+</main>
+<template id="conversationTemplate">
+  <div class="conversation card">
+    <div class="card-head"><div><h2>Conversation</h2><small>Persistent across every workspace</small></div><span class="tag">Prototype data</span></div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <div class="chips">
+      <button data-prompt="Research free browser options">Research</button>
+      <button data-prompt="Open my inbox and search NEXUS">Browser task</button>
+      <button data-prompt="Build a small expense tracker">Build app</button>
+    </div>
+    <form id="composer" class="composer">
+      <label class="sr" for="composerInput">Message NEXUS</label>
+      <textarea id="composerInput" rows="2" placeholder="Ask anything..."></textarea>
+      <button type="submit">Send</button>
+    </form>
+    <p class="fine">Prototype interaction only. Messages stay in this page and are not sent to a backend.</p>
+  </div>
+</template>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
