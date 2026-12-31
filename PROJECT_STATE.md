@@ -1,5 +1,10 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Hands-Free Live Voice (mocked; device mic unverified)
+Groq whisper transcribe 5MB magic gate, RAM-only audio, browser
+fallback honest, voiceMode spoken prompt, overlay orb/barge-in.
+Evidence mocked tests/voice.test.js.
+
 ## 1 Jan 2027 Proactive Autopilot (mocked; push/telegram live unverified)
 Cron */15, D1 autopilot_jobs/runs, briefing/watcher/followup,
 quiet 23-07 IST, watcher SHA unchanged zero LLM tokens, write

@@ -157,6 +157,8 @@ export async function chatStream(prompt, opts = {}) {
       previousProvider: opts.previousProvider || undefined,
       previousModel: opts.previousModel || undefined,
       editSignal: opts.editSignal || undefined,
+      voiceMode: opts.voiceMode || undefined,
+      voiceLanguage: opts.voiceLanguage || undefined,
       messages: opts.messages || undefined })
   });
   if (res.status === 401) clearRamSession();
@@ -192,6 +194,27 @@ export async function chatStream(prompt, opts = {}) {
   }
   if (!final) throw new Error("stream ended without a result");
   return final;
+}
+
+// Live Voice transcription: raw audio blob (RAM only on this device,
+// never written to web storage) to the Worker endpoint. A failure or a
+// `fallback` field means the caller must use browser SpeechRecognition
+// and label it as such.
+export async function transcribeVoice(blob, opts = {}) {
+  const lang = encodeURIComponent(opts.language || "auto");
+  const res = await fetch(apiBase() + "/api/voice/transcribe?language=" + lang, {
+    method: "POST", credentials: "include", cache: "no-store",
+    signal: opts.signal,
+    headers: { "content-type": blob?.type || "audio/webm", ...authHeaders() },
+    body: blob
+  });
+  if (res.status === 401) clearRamSession();
+  else if (res.ok) setAuthState("authenticated");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.fallback || data.ok === false)
+    throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
+      { status: res.status, data, fallback: data.fallback || "browser-speech-recognition" });
+  return data;
 }
 
 // Live task/approval/device events via NEXUS_BRAIN WebSocket (hibernating).
@@ -275,6 +298,8 @@ export const live = {
       previousProvider: opts.previousProvider || undefined,
       previousModel: opts.previousModel || undefined,
       editSignal: opts.editSignal || undefined,
+      voiceMode: opts.voiceMode || undefined,
+      voiceLanguage: opts.voiceLanguage || undefined,
       messages: opts.messages || undefined }) }),
   uploadFile: payload => api("/api/files/upload", { method: "POST",
     body: JSON.stringify(payload) }),
@@ -286,6 +311,7 @@ export const live = {
   deleteFile: (id, approvalId) => api("/api/files/" + encodeURIComponent(id),
     { method: "DELETE", body: JSON.stringify({ approvalId }) }),
   chatStream,
+  transcribeVoice,
   vision: ({ imageDataUrl, prompt, forceVision }) => api("/api/vision",
     { method: "POST", body: JSON.stringify({ imageDataUrl, prompt, forceVision }) }),
   tasks: () => api("/api/tasks"),

@@ -32,6 +32,7 @@ import { compilePrompt } from "./src/agent/prompt-compiler.js";
 import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT } from "./src/autopilot/index.js";
+import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
 const agentMemo = new MemoCache();
 const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
@@ -3841,7 +3842,8 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       await ensureSchema(env);
       const mutating = request.method !== "GET";
-      let body = {}; if (mutating) { try { body = await request.json(); } catch { body = {}; } }
+      const rawClone = url.pathname === "/api/voice/transcribe" ? request.clone() : null;
+      let body = {}; if (mutating && !rawClone) { try { body = await request.json(); } catch { body = {}; } }
       const seg = url.pathname.split("/").filter(Boolean); // api, resource, id?, action?
       if (seg[1] === "auth" && seg[2] === "login" && request.method === "POST") {
         const ipKey = (await sessionHash(request.headers.get("CF-Connecting-IP") || "unknown")).slice(0, 16);
@@ -4462,6 +4464,21 @@ export default {
         }
         return json(request, { ok: false,
           error: "unknown optimization route" }, 404);
+      }
+      if (seg[1] === "voice" && seg[2] === "transcribe" && request.method === "POST") {
+        const bytes = new Uint8Array(await rawClone.arrayBuffer());
+        const magic = audioMagic(bytes);
+        if (!magic.ok) return json(request, { ok: false, error: magic.error }, 400);
+        const out = await transcribeGroq(env, bytes, magic.mime);
+        // usage log non-blocking; audio RAM only, discarded after this.
+        const logUsage = dbRun(env, "INSERT INTO usage_logs(id,conversation_id,message_id,provider,model,task_type,input_tokens,output_tokens,total_tokens,estimated_neurons,latency_ms,source_accuracy,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          [uid("usage"), null, null, "groq", "whisper-large-v3-turbo", "voice", 0,
+           Math.ceil((out.text || "").length / 4), Math.ceil((out.text || "").length / 4),
+           0, 0, "estimated", out.ok ? "done" : "fallback", nowIso()]).catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(logUsage); else await logUsage;
+        return json(request, { ...out, format: magic.format,
+          note: "audio processed in RAM and discarded; never stored" },
+          out.ok ? 200 : (out.status || 502));
       }
       if (seg[1] === "autopilot") {
         if (seg[2] === "jobs" && request.method === "GET" && !seg[3])
@@ -6277,7 +6294,8 @@ export default {
         ? skillPrompt(pickedSkills)
         : (installedSkills.length ? "Skill catalog:\n" +
             compactCatalog(installedSkills).slice(0, 2000) : "");
-      const sysParts = [PERSONA_PROMPT, approvedAddon, skillsNote, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
+      const sysParts = [PERSONA_PROMPT, body?.voiceMode ? voicePrompt(body.voiceLanguage || "auto") : "",
+        approvedAddon, skillsNote, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
         attachedCtx.systemNote,
         pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
       ].filter(Boolean).join("\n");

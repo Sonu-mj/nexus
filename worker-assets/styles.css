@@ -602,3 +602,78 @@ html,body{height:var(--app-height,100dvh)}
   .autopilot-panel .task-actions button{flex:1 1 auto}
   .autopilot-form .primary-btn{width:100%}
 }
+
+/* ---- Live Voice overlay: orb states, visualizer, panels, controls.
+   Uses theme vars only, so light/dark both work. Sized for 390px
+   with zero horizontal overflow (wrap + min-width:0 everywhere). ---- */
+.voice-overlay{overflow:hidden;max-width:100vw;box-sizing:border-box;
+  padding-top:max(18px,env(safe-area-inset-top));
+  padding-bottom:max(14px,env(safe-area-inset-bottom))}
+.voice-top{gap:10px;min-width:0}
+.voice-top strong{flex:none}
+.voice-source{flex:1;min-width:0;text-align:center;color:var(--muted);
+  font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.voice-center{min-height:0;min-width:0;gap:16px;padding:10px 0}
+.voice-orb{flex:none;background:none;padding:0;border-radius:50%}
+.voice-orb .core{transition:transform .08s linear}
+.voice-orb[data-state="thinking"] .ring{animation:ring-pulse 1.6s ease-in-out infinite;
+  border-color:rgba(224,122,0,.45)}
+.voice-orb[data-state="speaking"] .ring{animation:ring-pulse 1.1s ease-in-out infinite;
+  border-color:rgba(30,142,62,.5)}
+.voice-orb[data-state="speaking"] .core{
+  background:radial-gradient(circle at 35% 32%,#7FD79B,#1E7A46 72%)}
+.voice-orb[data-state="paused"],.voice-orb[data-state="idle"]{opacity:.55;filter:grayscale(.7)}
+.voice-orb[data-state="interrupted"] .ring{border-color:rgba(179,38,30,.65)}
+.voice-wave{height:36px;flex:none}
+.voice-wave i{height:32px;transform:scaleY(.18);transform-origin:center;
+  transition:transform .07s linear;animation:none}
+.voice-transcript{max-width:min(52ch,100%);max-height:22dvh;overflow-y:auto;
+  overflow-wrap:anywhere;scrollbar-width:thin;padding-inline:4px}
+.voice-note{max-width:min(52ch,100%);margin:0;overflow-wrap:anywhere}
+.voice-panel{width:min(560px,100%);margin:0 auto 12px;max-height:36dvh;
+  overflow-y:auto;scrollbar-width:thin;background:var(--surface);
+  border:1px solid var(--line);border-radius:20px;padding:16px 18px;
+  box-shadow:var(--shadow);box-sizing:border-box;min-width:0}
+.voice-panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.voice-turns{min-width:0}
+.voice-turn{margin:10px 0;line-height:1.55;overflow-wrap:anywhere}
+.voice-turn.user{color:var(--muted)}
+.voice-settings select,.voice-settings input[type="range"]{
+  width:100%;min-width:0;box-sizing:border-box;margin:6px 0 12px}
+.voice-settings select{border:1px solid var(--line);border-radius:12px;
+  padding:11px 12px;background:var(--surface);color:var(--text);font:inherit}
+.voice-setting-label{display:block;font-size:13px;font-weight:650;
+  color:var(--muted);margin:12px 0 4px}
+.voice-lang{margin:4px 0 6px;flex-wrap:wrap}
+.voice-lang button{padding:8px 18px;background:var(--surface-2)}
+.voice-lang button[aria-selected="true"]{background:var(--accent);color:var(--accent-text)}
+.voice-check{display:flex;gap:10px;align-items:flex-start;margin-top:8px;
+  line-height:1.45;overflow-wrap:anywhere}
+.voice-check input{width:20px;height:20px;flex:none;margin-top:2px}
+.voice-check small{color:var(--muted)}
+.voice-controls{flex-wrap:wrap;gap:10px;max-width:100%;box-sizing:border-box}
+.voice-pill{min-height:46px;padding:10px 18px;border-radius:999px;
+  background:var(--surface-2);color:var(--text);font-weight:600;flex:none}
+.voice-pill:hover{background:var(--surface-3)}
+.voice-pill:disabled{opacity:.45;cursor:not-allowed}
+.voice-pill[aria-pressed="true"]{background:var(--red);color:#fff}
+.voice-end{background:var(--accent);color:var(--accent-text)}
+.voice-round{width:52px;height:52px;flex:none}
+.voice-mic{flex:none}
+.dictate-btn.is-recording{background:var(--red);color:#fff;animation:pulse 1.4s infinite}
+.dictate-btn.is-recording .icon{color:#fff}
+@media(max-width:480px){
+  .voice-overlay{padding-inline:14px}
+  .voice-orb{width:168px;height:168px}
+  .voice-orb .core{width:90px;height:90px}
+  .voice-center{gap:12px}
+  .voice-center h2{font-size:26px}
+  .voice-transcript{font-size:17px;max-height:18dvh}
+  .voice-controls{gap:8px}
+  .voice-pill{padding:10px 14px;min-height:44px}
+  .voice-round{width:48px;height:48px}
+  .voice-mic{width:68px;height:68px}
+  .voice-panel{max-height:32dvh;padding:14px}
+  .model-btn{padding-inline:6px}
+  .dictate-btn{width:38px;height:42px}
+}

@@ -118,22 +118,51 @@
   <p class="fine" id="historyNote" aria-live="polite"></p>
   <div id="historyList"></div>
 </aside>
-<section id="voiceOverlay" class="voice-overlay" aria-label="Voice interface" hidden>
-  <div class="voice-top"><strong>NEXUS</strong>
-    <button type="button" class="icon-btn" id="voiceClose" aria-label="Close voice"></button></div>
+<section id="voiceOverlay" class="voice-overlay" aria-label="Live Voice" data-state="idle" hidden>
+  <div class="voice-top"><strong>Live Voice</strong>
+    <span class="voice-source" id="voiceSource" role="status"></span>
+    <button type="button" class="icon-btn" id="voiceClose" aria-label="End Live Voice"></button></div>
   <div class="voice-center">
-    <div class="voice-orb" id="voiceOrb" data-state="idle" aria-hidden="true">
+    <button type="button" class="voice-orb" id="voiceOrb" data-state="idle"
+      aria-label="Voice orb: tap to interrupt or resume">
       <span class="ring r1"></span><span class="ring r2"></span><span class="core"><i></i></span>
-    </div>
-    <h2 id="voiceState">I'm listening.</h2>
+    </button>
+    <h2 id="voiceState" aria-live="polite">Tap the mic to talk.</h2>
     <div class="waveform voice-wave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <p class="voice-transcript" id="voiceTranscript" aria-live="polite"></p>
-    <p class="fine" id="voiceNote"></p>
+    <p class="fine voice-note" id="voiceNote"></p>
+  </div>
+  <div class="voice-panel" id="voiceDrawer" aria-label="Voice transcript" hidden>
+    <div class="voice-panel-head"><strong>Transcript</strong>
+      <button type="button" class="quiet-btn" id="voiceDrawerClose">Close</button></div>
+    <div class="voice-turns" id="voiceTurns"></div>
+  </div>
+  <div class="voice-panel voice-settings" id="voiceSettings" aria-label="Voice settings" hidden>
+    <div class="voice-panel-head"><strong>Settings</strong>
+      <button type="button" class="quiet-btn" id="voiceSettingsClose">Close</button></div>
+    <p class="voice-setting-label" id="voiceLangLabel">Language</p>
+    <div class="segmented voice-lang" role="tablist" aria-labelledby="voiceLangLabel">
+      <button type="button" role="tab" data-voice-lang="auto" aria-selected="true">Auto</button>
+      <button type="button" role="tab" data-voice-lang="hinglish" aria-selected="false">Hinglish</button>
+      <button type="button" role="tab" data-voice-lang="english" aria-selected="false">English</button>
+    </div>
+    <label class="voice-setting-label" for="voicePicker">Voice</label>
+    <select id="voicePicker"><option value="">Auto voice (en-IN / hi-IN)</option></select>
+    <label class="voice-setting-label" for="voiceRate">Speed <span id="voiceRateValue">1.00x</span></label>
+    <input type="range" id="voiceRate" min="0.7" max="1.5" step="0.05" value="1">
+    <label class="voice-check">
+      <input type="checkbox" id="voiceWorkersTts">
+      <span>Workers AI TTS <small>(optional; endpoint may not be available yet, so the browser voice still speaks)</small></span>
+    </label>
   </div>
   <div class="voice-controls">
+    <button type="button" class="voice-pill" id="voiceMute" aria-pressed="false">Mute</button>
+    <button type="button" class="voice-pill" id="voiceInterrupt" disabled>Interrupt</button>
     <button type="button" class="voice-round" id="voiceKeyboard" aria-label="Type instead"></button>
-    <button type="button" class="voice-mic" id="voiceMic" aria-label="Start or stop listening"></button>
-    <button type="button" class="voice-round" id="voiceStop" aria-label="Stop"></button>
+    <button type="button" class="voice-mic" id="voiceMic" aria-label="Start, pause, or interrupt by voice"></button>
+    <button type="button" class="voice-pill" id="voiceTranscriptBtn" aria-expanded="false">Transcript</button>
+    <button type="button" class="voice-pill" id="voiceSettingsBtn" aria-expanded="false">Settings</button>
+    <button type="button" class="voice-pill voice-end" id="voiceEnd">End</button>
   </div>
 </section>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -162,7 +191,10 @@
         <button type="button" class="model-btn" data-model-btn aria-haspopup="listbox" aria-expanded="false" aria-label="Model routing"></button>
         <div class="model-menu" data-model-menu role="listbox" aria-label="Model routing" hidden></div>
       </div>
-      <button type="button" class="action-btn" data-action aria-label="Voice input"></button>
+      <button type="button" class="action-btn dictate-btn" data-dictate aria-pressed="false"
+        aria-label="Dictate into composer, nothing sent or spoken"
+        title="Dictate into composer (no reply spoken)"></button>
+      <button type="button" class="action-btn" data-action aria-label="Live Voice"></button>
     </div>
     <p class="composer-note" data-note aria-live="polite"></p>
     <input type="file" class="sr" data-file-image accept="image/png,image/jpeg,image/webp" multiple aria-label="Choose images to attach">
