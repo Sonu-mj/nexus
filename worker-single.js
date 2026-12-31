@@ -1607,13 +1607,27 @@ async function updateDriveQueueItem(env, item) {
     [item.status,item.attempts,item.lastError,item.nextRetryAt,item.updatedAt,item.id]);
   if (!saved) { const i=memStore.driveQueue.findIndex(q=>q.id===item.id); if(i>=0) memStore.driveQueue[i]=item; }
 }
-async function processDriveQueue(env) {
+async function clearStaleQueuedBackups(env) {
+  // A successful direct backup satisfies today's queued backup items:
+  // mark them done and clear stale errors/backoff instead of leaving
+  // dedupe traps that block the next manual run.
+  let cleared=0;
+  for (const item of await listDriveQueue(env)) {
+    if (item.op==="backup" && ["queued","needs_payload"].includes(item.status)) {
+      item.status="done"; item.lastError=null; item.nextRetryAt=null;
+      await updateDriveQueueItem(env,item); cleared++;
+    }
+  }
+  return cleared;
+}
+async function processDriveQueue(env, opts = {}) {
+  const force = opts.force === true; // auth-only manual override: bypass backoff, never bypass OAuth/config gates
   const cfg = driveConfig(env);
   if (env.DRIVE_DEFERRED === "1" || env.GOOGLE_DRIVE_OAUTH_BLOCKED === "1" || !cfg.configured)
     return { deferred:true, reason: env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1" ? OAUTH_BLOCKED_NOTE : env.DRIVE_DEFERRED==="1" ? "DRIVE_DEFERRED=1 (user-deferred OAuth)" : "drive not configured: missing "+cfg.missing.join(","),
       processed:0, note:"items stay queued safely; no attempts burned while deferred" };
   const now = Date.now(); let processed=0; const results=[];
-  for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,5)) {
+  for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (force || !q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,5)) {
     processed++;
     try {
       let out;
@@ -1629,7 +1643,7 @@ async function processDriveQueue(env) {
     }
     await updateDriveQueueItem(env,item);
   }
-  return { deferred:false, processed, results };
+  return { deferred:false, forced:force, processed, results };
 }
 
 const oauthBlocked=env=>env.GOOGLE_DRIVE_OAUTH_BLOCKED==="1"||env.DRIVE_DEFERRED==="1";
@@ -2521,7 +2535,7 @@ export default {
             counts:items.reduce((a,q)=>(a[q.status]=(a[q.status]||0)+1,a),{}),items,persistence:persistence(env),
             note:"OAuth deferred: items persist safely, deduped, backoff on failure, dead-letter kept not deleted"}); }
         if (seg[2] === "queue" && seg[3] === "process" && request.method === "POST")
-          return json(request,{ok:true,...await processDriveQueue(env)});
+          return json(request,{ok:true,...await processDriveQueue(env,{force:body.force===true})});
         if (seg[2] === "queue" && request.method === "POST") {
           try { const out = await enqueueDrive(env, body.op, body, body.reason || "explicitly queued while Drive OAuth deferred");
             return json(request,{ok:true,...out},202); }
@@ -2567,8 +2581,10 @@ export default {
             backupRecords:(rows||[]).length,canaryOk})}); }
         if (seg[2] === "run" && request.method === "POST") {
           if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"manual backup run"},OAUTH_BLOCKED_NOTE); return json(request,{ok:false,queued:true,queueItem:q.item,oauthBlocked:true,error:OAUTH_BLOCKED_NOTE,note:"queued in D1, no credential retry"},202); }
-          try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
+          try { const out = await runBackup(env); const clearedStaleQueue = await clearStaleQueuedBackups(env);
+            return json(request,{ok:true,...out,clearedStaleQueue}); }
           catch(e){ const q = await enqueueDrive(env,"backup",{note:"manual backup run"},"backup failed/deferred: "+e.message).catch(()=>null);
+            if (q?.deduped && q.item) { q.item.lastError=("backup failed/deferred: "+e.message).slice(0,200); q.item.nextRetryAt=null; await updateDriveQueueItem(env,q.item); }
             return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,driveError:e.driveError||null,driveHttpStatus:e.driveHttpStatus||null,drive:driveConfig(env),
               note:"backup queued safely (one per day dedupe); D1/checkpoints untouched"},202); } }
         if (seg[2] === "restore-test" && request.method === "POST") {

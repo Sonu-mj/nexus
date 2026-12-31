@@ -13,3 +13,5 @@ MVP: dashboard, agent, router, policy, memory, workflows, approvals, tests, docs
 - 2026-12-31: explicit provider test POST /api/router/test (auth-only, one provider+model, no fallback/cache, provider/model/latency/error reported) + dashboard Provider Management test UI with DreamPrompting/Aclide presets; tests 202/202.
 
 - 2026-12-31: Drive backup stack fix: chunked b64() (spreading whole ciphertext into fromCharCode threw Maximum call stack size exceeded on real D1 backup); Drive errors now surface Google subcode (invalid_grant/invalid_client/errors[].reason) in upload/backup/queue responses and dashboard upload test; tests 202/202.
+
+- 2026-12-31 Drive backup queue fix: GOOGLE_DRIVE_OAUTH_BLOCKED=0 in wrangler.toml (git deploys no longer overwrite dashboard 0); POST /api/drive/queue/process {force:true} auth-only bypasses backoff (never OAuth/config gates); dashboard Force Process Queue sends force; successful direct /api/backup/run clears stale queued backup items; deduped manual failure resets backoff. Tests 203/203.

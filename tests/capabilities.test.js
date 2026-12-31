@@ -114,3 +114,33 @@ test('drive queue: sanitize, dedupe, backoff, secret refusal, deferred process',
   const runBody = await run.json();
   assert.equal(runBody.queued, true); assert.equal(runBody.deferred, true);
 });
+
+test('drive queue force process bypasses backoff and clears stale error', async () => {
+  const driveEnv = { ...env, GOOGLE_DRIVE_CLIENT_ID:'cid', GOOGLE_DRIVE_CLIENT_SECRET:'sec',
+    GOOGLE_DRIVE_REFRESH_TOKEN:'rt', NEXUS_BACKUP_KEY:'backup-secret-123456' };
+  const realFetch = globalThis.fetch;
+  // First force attempt fails at token refresh -> backoff set
+  globalThis.fetch = async () => ({ ok:false, status:400, headers:{get:()=>null},
+    json: async () => ({ error:'invalid_grant' }), text: async () => '{"error":"invalid_grant"}' });
+  try {
+    const f1 = await (await worker.fetch(req('/api/drive/queue/process', { force:true }), driveEnv)).json();
+    assert.ok(f1.processed >= 1, JSON.stringify(f1));
+    const normal = await (await worker.fetch(req('/api/drive/queue/process', {}), driveEnv)).json();
+    assert.equal(normal.processed, 0); // backoff respected without force
+    // Now Google succeeds: token + dedupe search (none) + upload
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('oauth2.googleapis.com')) return { ok:true, status:200, headers:{get:()=>null},
+        json: async () => ({ access_token:'at', expires_in:3600 }) };
+      if (u.includes('/upload/')) return { ok:true, status:200, headers:{get:()=>null},
+        json: async () => ({ id:'file123', name:'nexus-backup.json.enc', size:'10' }) };
+      return { ok:true, status:200, headers:{get:()=>null}, json: async () => ({ files: [] }) };
+    };
+    const f2 = await (await worker.fetch(req('/api/drive/queue/process', { force:true }), driveEnv)).json();
+    assert.equal(f2.forced, true); assert.ok(f2.processed >= 1, JSON.stringify(f2));
+    assert.ok(f2.results.some(r => r.op === 'backup' && r.status === 'done'), JSON.stringify(f2));
+    const list = await (await worker.fetch(req('/api/drive/queue'), driveEnv)).json();
+    const done = list.items.find(i => i.op === 'backup' && i.status === 'done');
+    assert.ok(done && done.lastError === null && done.nextRetryAt === null, JSON.stringify(list.items));
+  } finally { globalThis.fetch = realFetch; }
+});

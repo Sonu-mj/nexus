@@ -75,7 +75,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button class="ghost" onclick="backupStatusUI()">Backup Status</button>
 <button onclick="backupRunUI()">Run Encrypted Backup Now</button>
 <button class="ghost" onclick="backupRestoreUI()">Restore-Test Latest Backup</button>
-<button class="ghost" onclick="driveQueueUI()">Deferred Queue</button><button class="ghost" onclick="driveQueueProcessUI()">Process Queue</button>
+<button class="ghost" onclick="driveQueueUI()">Deferred Queue</button><button class="ghost" onclick="driveQueueProcessUI()">Force Process Queue</button>
 <pre id="driveout">Not checked yet.</pre></section>
 <section class="card"><h2>Settings</h2><label><small>Backend API URL (blank = same site / demo local)</small></label>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev (default)">
@@ -145,7 +145,7 @@ async function driveTestUI(){try{driveOut('Uploading test file to Drive...');
  driveOut({uploaded:up.file,deduped:!!up.deduped,verify:ver,downloadSha256:dl.sha256,downloadSizeBytes:dl.sizeBytes,contentMatches:atob(dl.contentBase64)===text,tokenRefresh:'proven: upload/download minted access token from refresh token'});
  }catch(e){driveOut('Drive test failed: '+e.message)}}
 async function driveQueueUI(){try{driveOut(await api('/api/drive/queue'))}catch(e){driveOut('Queue failed (login first?): '+e.message)}}
-async function driveQueueProcessUI(){try{driveOut(await api('/api/drive/queue/process',{method:'POST',body:'{}'}))}catch(e){driveOut('Queue process failed: '+e.message)}}
+async function driveQueueProcessUI(){try{driveOut(await api('/api/drive/queue/process',{method:'POST',body:JSON.stringify({force:true})}))}catch(e){driveOut('Queue process failed: '+e.message)}}
 async function backupStatusUI(){try{driveOut(await api('/api/backup/status'))}catch(e){driveOut('Backup status failed (login first?): '+e.message)}}
 async function backupRunUI(){try{driveOut('Running encrypted D1 backup to Drive...');driveOut(await api('/api/backup/run',{method:'POST',body:'{}'}))}catch(e){driveOut('Backup failed: '+e.message)}}
 async function backupRestoreUI(){try{const s=await api('/api/backup/status');const rec=(s.records||[])[0];
