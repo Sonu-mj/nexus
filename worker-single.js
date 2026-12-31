@@ -33,6 +33,8 @@ import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding,
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT } from "./src/autopilot/index.js";
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
+import { decompose, dedupeSources, createSourceRegistry, validateCitations, planSubrequestBudget, buildSynthesisPrompt, detectGaps } from "./src/research/deep-research.js";
+import { generateArtifact, sanitizeHtml } from "./src/artifacts/index.js";
 const agentMemo = new MemoCache();
 const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
@@ -628,7 +630,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], agentSkills: [], goldenRevision: 0, goldenDriveStatus: "pending", autopilotJobs: [], autopilotRuns: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], agentSkills: [], goldenRevision: 0, goldenDriveStatus: "pending", autopilotJobs: [], autopilotRuns: [], researchRuns: [], artifacts: [] };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -714,6 +716,8 @@ async function ensureSchemaOnce(env) {
     "CREATE TABLE IF NOT EXISTS pair_codes(id TEXT PRIMARY KEY,code_hash TEXT,attempts INTEGER,expires_at TEXT,consumed_at TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS autopilot_jobs(id TEXT PRIMARY KEY,kind TEXT,title TEXT,url TEXT,goal TEXT,interval_minutes INTEGER,enabled INTEGER,urgent INTEGER,last_hash TEXT,next_run_at TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS autopilot_runs(id TEXT PRIMARY KEY,job_id TEXT,status TEXT,detail TEXT,tokens_used INTEGER,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS research_runs(id TEXT PRIMARY KEY,query TEXT,status TEXT,plan TEXT,sources TEXT,report TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,title TEXT,format TEXT,content TEXT,drive_status TEXT,created_at TEXT)",
     // Drive-first chat storage: revision/sync pointer columns (tolerant
     // ALTERs) + manifest pointer. Bodies prune only after verified sync.
     "ALTER TABLE conversations ADD COLUMN revision INTEGER",
@@ -4479,6 +4483,93 @@ export default {
         return json(request, { ...out, format: magic.format,
           note: "audio processed in RAM and discarded; never stored" },
           out.ok ? 200 : (out.status || 502));
+      }
+      if (seg[1] === "research") {
+        if (seg[2] === "start" && request.method === "POST") {
+          const query = String(body.query || body.goal || "").replace(/^research:\s*/i, "").slice(0, 1000);
+          if (!query) return json(request, { ok: false, error: "query required" }, 400);
+          const plan = decompose(query);
+          const budget = planSubrequestBudget({ angles: plan.angles?.length || 4, sources: 12 });
+          const urls = [...new Set((query.match(/https?:\/\/[^\s)]+/g) || []))].slice(0, 12);
+          const fetched = [];
+          for (const u of urls.slice(0, 8)) {
+            const read = await toolHttpRead({ url: u }).catch(e => ({ error: e.message }));
+            if (!read.error) fetched.push({ url: u, title: read.title || u,
+              text: String(read.text || read.content || "").slice(0, 4000) });
+          }
+          const sources = dedupeSources(fetched);
+          const registry = createSourceRegistry(sources);
+          const gaps = detectGaps({ plan, sources });
+          const draft = sources.length
+            ? sources.map((s, i) => `Source [${i + 1}] ${s.title || s.url}`).join("\n")
+            : "No fetched sources yet. Unverified: run web search angles before claiming facts.";
+          const checked = validateCitations(draft, registry);
+          const report = checked.text || checked.cleaned || draft;
+          const id = uid("research");
+          const row = { id, query, status: sources.length ? "done" : "needs_sources",
+            plan, sources, report, gaps, budget, createdAt: nowIso() };
+          memStore.researchRuns = [row, ...memStore.researchRuns].slice(0, 50);
+          await dbRun(env, "INSERT INTO research_runs(id,query,status,plan,sources,report,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            [id, query, row.status, JSON.stringify(plan).slice(0, 8000),
+             JSON.stringify(sources).slice(0, 12000), report.slice(0, 12000), nowIso(), nowIso()]);
+          await brainNotify(env, { type: "research", id, status: row.status, label: query.slice(0, 80) }).catch(() => {});
+          return json(request, { ok: true, run: row,
+            synthesisPrompt: buildSynthesisPrompt({ query, plan, sources }).slice(0, 2000),
+            models: ["nvidia/nemotron-3-ultra-550b-a55b:free", "gemini-4-hydrogen", "openai/gpt-oss-120b"],
+            note: "models pending_live_test where marked; citations validated against fetched registry" }, 201);
+        }
+        if (seg[2] && request.method === "GET") {
+          const row = memStore.researchRuns.find(r => r.id === seg[2]);
+          if (row) return json(request, { ok: true, run: row });
+          const rows = await dbAll(env, "SELECT * FROM research_runs WHERE id=?", [seg[2]]);
+          if (rows?.[0]) return json(request, { ok: true, run: rows[0] });
+          return json(request, { ok: false, error: "research run not found" }, 404);
+        }
+        return json(request, { ok: false, error: "unknown research route" }, 404);
+      }
+      if (seg[1] === "artifacts") {
+        if (request.method === "GET" && !seg[2]) {
+          const rows = await dbAll(env, "SELECT id,title,format,drive_status,created_at FROM artifacts ORDER BY created_at DESC LIMIT 50");
+          return json(request, { ok: true, artifacts: rows || memStore.artifacts });
+        }
+        if (seg[2] === "generate" && request.method === "POST") {
+          const format = String(body.format || "md").toLowerCase();
+          const input = body.input || { title: body.title || "NEXUS Report",
+            sections: body.sections || [{ heading: "Report", body: body.content || "" }],
+            sources: body.sources || [] };
+          let art;
+          try { art = generateArtifact(format, input); }
+          catch (e) { return json(request, { ok: false, error: e.message }, 400); }
+          const bytes = art.data || art.bytes || art.content || art;
+          const isText = typeof bytes === "string";
+          const content = isText ? (format === "html" || format === "slides" ? sanitizeHtml(bytes) : bytes)
+            : btoa(String.fromCharCode(...new Uint8Array(bytes).slice(0, 200000)));
+          const id = uid("artifact");
+          const row = { id, title: input.title || "NEXUS Report", format,
+            content: String(content).slice(0, 200000), driveStatus: "pending", createdAt: nowIso() };
+          memStore.artifacts = [row, ...memStore.artifacts].slice(0, 50);
+          await dbRun(env, "INSERT INTO artifacts(id,title,format,content,drive_status,created_at) VALUES(?,?,?,?,?,?)",
+            [id, row.title, format, row.content, "pending", nowIso()]);
+          return json(request, { ok: true, artifact: { ...row, content: undefined },
+            download: { format, encoding: isText ? "text" : "base64", content: row.content } }, 201);
+        }
+        if (seg[2] && seg[3] === "save-drive" && request.method === "POST") {
+          const row = memStore.artifacts.find(a => a.id === seg[2]);
+          if (!row) return json(request, { ok: false, error: "artifact not found" }, 404);
+          // Honest: encrypted Drive queue, never claim saved before confirm.
+          const q = await enqueueDrive(env, "artifact", { artifactId: row.id, title: row.title },
+            "artifact drive sync queued").catch(e => ({ error: e.message }));
+          row.driveStatus = q.error ? "failed" : "queued";
+          await dbRun(env, "UPDATE artifacts SET drive_status=? WHERE id=?", [row.driveStatus, row.id]);
+          return json(request, { ok: !q.error, driveStatus: row.driveStatus,
+            error: q.error || null, note: "queued encrypted; saved only after Drive confirms" });
+        }
+        if (seg[2] && request.method === "DELETE") {
+          memStore.artifacts = memStore.artifacts.filter(a => a.id !== seg[2]);
+          await dbRun(env, "DELETE FROM artifacts WHERE id=?", [seg[2]]);
+          return json(request, { ok: true, deleted: seg[2] });
+        }
+        return json(request, { ok: false, error: "unknown artifacts route" }, 404);
       }
       if (seg[1] === "autopilot") {
         if (seg[2] === "jobs" && request.method === "GET" && !seg[3])

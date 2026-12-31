@@ -563,12 +563,80 @@ registerWorkspace({
     // Autopilot state is RAM-only, zero-local: null = not loaded yet.
     let autopilotJobs = null, autopilotRuns = null;
     let autopilotError = "", autopilotBusy = "";
+    // Artifacts state is RAM-only, zero-local: null = not loaded yet.
+    let artifacts = null, artifactsError = "", artifactsBusy = "";
+    let artifactPreviewId = "";
+    const artifactFormat = a => String(a?.format || "md").toLowerCase();
+    const artifactIsText = a => ["html", "slides", "md", "markdown",
+      "csv", "txt", "text"].includes(artifactFormat(a));
+    const artifactWhen = v => {
+      if (!v) return "";
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) return String(v);
+      try {
+        return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata",
+          day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+          .format(d) + " IST";
+      } catch { return d.toISOString(); }
+    };
+    // Plain text of an artifact for re-export/print. HTML is parsed in an
+    // inert DOMParser document (scripts never run) and reduced to text.
+    const artifactText = a => {
+      const content = typeof a?.content === "string" ? a.content : "";
+      if (!content) return "";
+      if (["html", "slides"].includes(artifactFormat(a))) {
+        try {
+          return new DOMParser().parseFromString(content, "text/html")
+            .body?.textContent?.trim() || "";
+        } catch { return ""; }
+      }
+      return artifactIsText(a) ? content : "";
+    };
+    const artifactPreviewDoc = a => {
+      const content = String(a?.content || "");
+      if (["html", "slides"].includes(artifactFormat(a))) return content;
+      return `<!doctype html><meta charset="utf-8">` +
+        `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+        `<style>body{font:15px/1.55 system-ui,sans-serif;margin:16px;` +
+        `color:#111;background:#fff}pre{white-space:pre-wrap;` +
+        `overflow-wrap:anywhere;font:inherit;margin:0}</style>` +
+        `<pre>${escapeHtml(content)}</pre>`;
+    };
+    const downloadArtifact = (title, format, download) => {
+      if (!download || typeof download.content !== "string"
+        || !download.content) return false;
+      const ext = { slides: "html", markdown: "md" }[format] || format;
+      const mime = {
+        docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        slides: "text/html;charset=utf-8", html: "text/html;charset=utf-8",
+        md: "text/markdown;charset=utf-8", csv: "text/csv;charset=utf-8"
+      }[format] || "application/octet-stream";
+      let blob;
+      if (download.encoding === "base64") {
+        const bin = atob(download.content);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: mime });
+      } else blob = new Blob([download.content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${String(title || "artifact")
+        .replace(/[^\w\- ]+/g, "").trim().slice(0, 80) || "artifact"}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      return true;
+    };
     const rows = [
       ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
       ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
       ["entities", "Entities", "Projects, people and goals NEXUS tracks"],
       ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
       ["files", "Files", "Drive backup verified, restore tested"],
+      ["artifacts", "Artifacts", "Reports and exports - preview, re-export, Drive"],
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
       ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
       ["teach", "Memory / Teach", "Golden examples you taught, inspect edit delete"],
@@ -635,6 +703,60 @@ registerWorkspace({
       if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
       if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
         ["Personal files", "Never opened without you"]]);
+      if (id === "artifacts") {
+        if (!ctx.hasSession())
+          return `<p class="fine">Sign in to see your artifacts. Nothing sample is shown or saved.</p>`;
+        if (artifacts === null && !artifactsBusy)
+          queueMicrotask(() => loadArtifacts());
+        const busy = artifactsBusy !== "";
+        const card = a => {
+          const format = artifactFormat(a);
+          const drive = a.driveStatus || a.drive_status || "pending";
+          const when = artifactWhen(a.createdAt || a.created_at);
+          const previewing = artifactPreviewId === String(a.id);
+          const btn = (action, label) => `<button class="quiet-btn"
+            data-artifact-action="${action}" data-id="${escapeHtml(a.id)}"
+            ${busy ? "disabled" : ""}>${label}</button>`;
+          return `<div class="list-item artifact-card">
+            <div class="row between artifact-head">
+              <strong>${escapeHtml(a.title || "Untitled artifact")}</strong>
+              <span class="status">${escapeHtml(format.toUpperCase())}</span>
+            </div>
+            <small>${escapeHtml([when, `Drive: ${drive}`]
+              .filter(Boolean).join(" - "))}</small>
+            <div class="task-actions">
+              ${artifactIsText(a) ? btn("preview", previewing ? "Hide preview" : "Preview") : ""}
+              ${btn("docx", "DOCX")}${btn("xlsx", "XLSX")}${btn("slides", "Slides")}
+              ${btn("pdf", "PDF (print)")}${btn("drive", "Save to Drive")}
+              ${btn("delete", "Delete")}
+            </div>
+            ${previewing ? (typeof a.content === "string" && a.content
+              ? `<iframe class="artifact-preview" sandbox="allow-scripts"
+                  referrerpolicy="no-referrer"
+                  title="Preview of ${escapeHtml(a.title || "artifact")}"
+                  srcdoc="${escapeHtml(artifactPreviewDoc(a))}"></iframe>
+                 <p class="fine">Sandboxed preview: scripts only, no same-origin,
+                  top-navigation, popups or forms.</p>`
+              : `<p class="fine">Preview text is not available for this artifact yet.
+                  Re-export it below to download a fresh copy.</p>`) : ""}
+          </div>`;
+        };
+        return `<div class="artifacts-panel">
+          <p class="fine">Generated reports and exports. Re-export makes a new
+            artifact in that format and downloads it; Drive shows saved only
+            after Drive confirms.</p>
+          <div class="task-actions">
+            <button class="quiet-btn" data-artifact-action="refresh"
+              ${busy ? "disabled" : ""}>Refresh</button>
+          </div>
+          ${artifactsError ? `<p class="fine">${escapeHtml(artifactsError)}</p>` : ""}
+          ${artifacts === null
+            ? `<p class="fine">Loading artifacts...</p>`
+            : artifacts.length
+              ? `<div class="list">${artifacts.map(card).join("")}</div>`
+              : `<p class="fine">No artifacts yet. Ask NEXUS for a report, sheet or slides and it will appear here.</p>`}
+        </div>`;
+      }
       if (id === "devices") {
         const supported = ctx.pushSupported ? ctx.pushSupported() : false;
         const on = Boolean(pushState?.thisDevice);
@@ -1049,6 +1171,128 @@ registerWorkspace({
         renderRows();
       }
     };
+    // Artifacts: live list only, RAM state, zero-local.
+    const loadArtifacts = async () => {
+      if (!ctx.hasSession() || artifactsBusy === "load") return;
+      artifactsBusy = "load"; renderRows();
+      try {
+        const r = await ctx.live.artifacts();
+        const rows = asRows(r, "artifacts");
+        // Keep any preview text already fetched this session.
+        const known = new Map((artifacts || [])
+          .filter(a => typeof a.content === "string")
+          .map(a => [String(a.id), a.content]));
+        artifacts = rows.map(a => known.has(String(a.id))
+          && typeof a.content !== "string"
+          ? { ...a, content: known.get(String(a.id)) } : a);
+        artifactsError = "";
+      } catch (err) {
+        if (artifacts === null) artifacts = [];
+        artifactsError = `Artifacts could not load: ${err.message}`;
+      }
+      artifactsBusy = ""; renderRows();
+    };
+    el.addEventListener("click", async e => {
+      const btn = e.target.closest?.("[data-artifact-action]");
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.artifactAction, id = btn.dataset.id;
+      if (action === "refresh") { await loadArtifacts(); return; }
+      const item = (artifacts || []).find(a => String(a.id) === String(id));
+      if (!item) return;
+      const title = item.title || "Untitled artifact";
+      if (action === "preview") {
+        if (artifactPreviewId === String(id)) {
+          artifactPreviewId = ""; renderRows(); return;
+        }
+        artifactPreviewId = String(id);
+        if (typeof item.content !== "string" || !item.content) {
+          // List rows carry no body; try the detail route, fail honestly.
+          artifactsBusy = "preview"; renderRows();
+          try {
+            const r = await ctx.live.artifact(id);
+            const detail = r.artifact || r;
+            if (typeof detail?.content === "string" && detail.content)
+              item.content = detail.content;
+          } catch { /* preview pane explains text is unavailable */ }
+          artifactsBusy = "";
+        }
+        renderRows(); return;
+      }
+      if (action === "delete" && typeof confirm === "function"
+        && !confirm(`Delete artifact "${title}"? This cannot be undone.`))
+        return;
+      artifactsBusy = action; renderRows();
+      try {
+        if (["docx", "xlsx", "slides"].includes(action)) {
+          const text = artifactText(item);
+          const input = action === "xlsx"
+            ? { title, sheets: [{ name: "Sheet1", rows: text
+                ? text.split("\n").filter(Boolean)
+                    .map(line => line.split(/\t|,/))
+                : [[title]] }] }
+            : { title, sections: [{ heading: title, body: text || title }] };
+          const r = await ctx.live.generateArtifact({ format: action,
+            artifactId: id, sourceArtifactId: id, title, content: text, input });
+          const made = r.artifact || {};
+          artifacts = [{ ...made, id: made.id || `local-${Date.now()}`,
+            title: made.title || title, format: made.format || action,
+            driveStatus: made.driveStatus || made.drive_status || "pending",
+            createdAt: made.createdAt || made.created_at || new Date().toISOString(),
+            ...(r.download?.encoding === "text"
+              ? { content: r.download.content } : {}) },
+            ...(artifacts || [])];
+          note.text = downloadArtifact(title, action, r.download)
+            ? `Re-exported as ${action.toUpperCase()} and downloaded: ${title}`
+            : `Re-exported as ${action.toUpperCase()}: ${title}. ` +
+              "No download was returned, so nothing was saved to this device.";
+        } else if (action === "pdf") {
+          // Print a text-only copy: artifact HTML never runs same-origin.
+          let text = artifactText(item);
+          if (!text && typeof item.content !== "string") {
+            const r = await ctx.live.artifact(id).catch(() => null);
+            const detail = r?.artifact || r;
+            if (typeof detail?.content === "string") {
+              item.content = detail.content;
+              text = artifactText(item);
+            }
+          }
+          const doc = `<!doctype html><meta charset="utf-8">` +
+            `<title>${escapeHtml(title)}</title>` +
+            `<style>body{font:15px/1.6 system-ui,sans-serif;margin:32px;color:#111}` +
+            `pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}</style>` +
+            `<h1>${escapeHtml(title)}</h1><pre>${escapeHtml(text || title)}</pre>`;
+          const url = URL.createObjectURL(
+            new Blob([doc], { type: "text/html;charset=utf-8" }));
+          // No noopener here: it makes window.open return null, and the
+          // print doc is our own escaped text with no scripts.
+          const win = window.open(url, "_blank");
+          if (win) {
+            try { win.opener = null; } catch { /* print still works */ }
+            win.addEventListener("load", () => win.print());
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            note.text = `Print view opened for ${title} - choose Save as PDF there.`;
+          } else {
+            URL.revokeObjectURL(url);
+            note.text = "Print view was blocked by the browser. Allow popups for NEXUS, then tap PDF (print) again.";
+          }
+        } else if (action === "drive") {
+          const r = await ctx.live.saveArtifactDrive(id);
+          item.driveStatus = r.driveStatus || (r.ok === false ? "failed" : "queued");
+          delete item.drive_status;
+          note.text = r.ok === false || r.error
+            ? `Drive save failed for ${title}: ${r.error || "not queued"}`
+            : `Drive save queued for ${title}. It counts as saved only after Drive confirms.`;
+        } else if (action === "delete") {
+          await ctx.live.deleteArtifact(id);
+          artifacts = (artifacts || []).filter(a => String(a.id) !== String(id));
+          if (artifactPreviewId === String(id)) artifactPreviewId = "";
+          note.text = `Deleted artifact: ${title}`;
+        }
+      } catch (err) {
+        note.text = `Artifact ${action} failed, nothing changed: ${err.message}`;
+      }
+      artifactsBusy = ""; renderRows();
+    });
     el.addEventListener("click", async e => {
       if (e.target.id === "autopilotEnablePush") {
         autopilotBusy = "push"; renderRows();

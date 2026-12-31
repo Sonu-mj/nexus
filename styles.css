@@ -603,6 +603,23 @@ html,body{height:var(--app-height,100dvh)}
   .autopilot-form .primary-btn{width:100%}
 }
 
+/* ---- My Space Artifacts: fits 390px, zero horizontal overflow ---- */
+.artifacts-panel,.artifacts-panel *{box-sizing:border-box;max-width:100%}
+.artifacts-panel{min-width:0;overflow-wrap:anywhere}
+.artifact-card{display:grid;gap:6px;min-width:0}
+.artifact-card small{display:block}
+.artifact-head{gap:10px;flex-wrap:wrap}
+.artifact-head strong{min-width:0;overflow-wrap:anywhere}
+.artifact-head .status{flex:none;text-align:right}
+.artifacts-panel .task-actions{flex-wrap:wrap}
+.artifacts-panel .task-actions button{flex:0 1 auto;min-height:44px}
+.artifact-preview{display:block;width:100%;height:320px;min-width:0;
+  border:1px solid var(--line);border-radius:12px;background:#fff}
+@media(max-width:480px){
+  .artifacts-panel .task-actions button{flex:1 1 auto}
+  .artifact-preview{height:260px}
+}
+
 /* ---- Live Voice overlay: orb states, visualizer, panels, controls.
    Uses theme vars only, so light/dark both work. Sized for 390px
    with zero horizontal overflow (wrap + min-width:0 everywhere). ---- */

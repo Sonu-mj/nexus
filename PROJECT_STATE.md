@@ -1,5 +1,10 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Deep Research & Artifact Studio (mocked; live sources unverified)
+Decompose/dedupe/citation validation, DOCX/XLSX/CSV/MD/HTML slides
+pure JS, sandboxed preview, honest Drive queue. Evidence mocked
+tests/research-artifacts.test.js.
+
 ## 1 Jan 2027 Hands-Free Live Voice (mocked; device mic unverified)
 Groq whisper transcribe 5MB magic gate, RAM-only audio, browser
 fallback honest, voiceMode spoken prompt, overlay orb/barge-in.

@@ -417,6 +417,14 @@ export const live = {
   autopilotRunJob: id => api("/api/autopilot/jobs/" +
     encodeURIComponent(id) + "/run", { method: "POST", body: "{}" }),
   autopilotRuns: () => api("/api/autopilot/runs"),
+  artifacts: () => api("/api/artifacts"),
+  artifact: id => api("/api/artifacts/" + encodeURIComponent(id)),
+  generateArtifact: payload => api("/api/artifacts/generate",
+    { method: "POST", body: JSON.stringify(payload) }),
+  saveArtifactDrive: id => api("/api/artifacts/" +
+    encodeURIComponent(id) + "/save-drive", { method: "POST", body: "{}" }),
+  deleteArtifact: id => api("/api/artifacts/" + encodeURIComponent(id),
+    { method: "DELETE", body: "{}" }),
   pairCode: () => api("/api/auth/pair-code", { method: "POST", body: "{}" }),
   sessions: () => api("/api/auth/sessions"),
   revokeSession: id => api(`/api/auth/sessions/${encodeURIComponent(id)}/revoke`,
