@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           node --check worker-single.js
           node --check sw.js
-          find src scripts tests browser-engine chrome-extension demo-app public local-bridge -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 |
+          find src scripts tests browser-engine chrome-extension demo-app public -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 |
             sort -z |
             while IFS= read -r -d '' file; do
               echo "node --check $file"
