@@ -200,6 +200,10 @@ test("production UI wires sidebar, composer, engine auth, no bottom dock", () =>
   assert.match(api, /text\/event-stream/);
   assert.match(api, /\/api\/router\/settings/);
   assert.match(ws, /hasSession\(\)/);
+  // Sign in must open Providers & Settings admin gate, not My space.
+  assert.match(app, /\[data-signin\][\s\S]{0,200}ctx\.open\("engine"\)/);
+  assert.doesNotMatch(app, /\[data-signin\][\s\S]{0,80}ctx\.open\("memory"\)/);
+  assert.match(ws, /id="engineLogin"/);
   assert.doesNotMatch(ws, /Unlock prototype/);
   assert.match(ws, /data-toggle-provider/);
   assert.match(ws, /fallback-chain/);

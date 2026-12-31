@@ -73,7 +73,7 @@ registerWorkspace({
       if (!note) return;
       note.textContent = h && h.ok
         ? (ctx.hasSession() ? "Live backend connected. Rs 0 guard on."
-          : "Backend available. Sign in from My space for live data.")
+          : "Backend available. Sign in from Providers & Settings for live data.")
         : "Backend unreachable right now.";
     }).catch(() => {
       const note = el.querySelector("#homeNote");
@@ -923,6 +923,7 @@ registerWorkspace({
         }
       };
       ctx.bindControls(el);
+      el.querySelector("#engineToken")?.focus();
       return;
     }
     let theme = sessionStorage.getItem("nexus-engine-theme") || "light";

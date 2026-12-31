@@ -91,7 +91,10 @@ function renderMessages(stick = false) {
     return `<div class="msg ${m.role}"><small>${m.role === "user" ? "You" : "NEXUS"}</small>
       <div class="msg-body">${body}</div>${attribution(m)}${actions}</div>`;
   }).join("");
-  messagesEl.querySelectorAll("[data-signin]").forEach(b => b.onclick = () => ctx.open("memory"));
+  // Sign in goes straight to Providers & Settings (Engine Room gate),
+  // where the admin-token form creates the revocable session. My space
+  // buried it behind a collapsed Security row, so users saw nothing.
+  messagesEl.querySelectorAll("[data-signin]").forEach(b => b.onclick = () => ctx.open("engine"));
   messagesEl.querySelectorAll("[data-copy-code]").forEach(b => b.onclick = async () => {
     const code = b.closest(".code-block")?.querySelector("code")?.textContent || "";
     try { await navigator.clipboard.writeText(code); b.textContent = "Copied"; }
