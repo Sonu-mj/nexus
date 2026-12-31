@@ -15,7 +15,7 @@ AI_GATEWAY_UNIFIED_BILLING = "0"
 # Web Push (RFC 8291/VAPID, Rs 0, no Firebase/OneSignal). Public key is a
 # plain var; private key is Worker secret VAPID_PRIVATE_KEY only.
 # Generate once locally: node scripts/generate-vapid.mjs
-VAPID_PUBLIC_KEY = ""
+VAPID_PUBLIC_KEY = "BJQHsYI9WN7TjKrrHVidsO7u8sTV2A9I04cEZphWe-7-xe5zSH3Ha2MlZwgtbLm1FlcZNDJPFb1BYMtSwUB2hBc"
 VAPID_SUBJECT = "https://sonu-mj.github.io/nexus/"
 # Free plan only. Do NOT enable Workers Paid.
 # Secrets (set via dashboard/wrangler secret, never commit):
