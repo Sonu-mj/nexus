@@ -26,8 +26,8 @@ Memory/Style inspect/tweak/reset, authenticated /api/style-profile +
 /api/feedback/signal fail-closed. (4) Mobile header: provider pill
 nowrap/flex-shrink:0 compact, title min-width:0 ellipsis, color-scheme
 meta + theme-color light #E9ECEF / dark #131314. SW v15.
-Evidence: mocked tests/regenerate-style.test.js (5 tests, fake D1 =
-in-memory SQLite, fake provider fetch), full suite 342/342, secret
+Evidence: mocked tests/regenerate-style.test.js (5 tests, in-memory
+fake D1 SQL double for Node 20 CI, fake provider fetch), full suite 342/342, secret
 scan zero, release-check exit 0, local Chromium 390x844 + 1280x800
 pill single-line zero overflow (screenshot checked). Live reflection,
 live Drive style sync, owner phone click-through: unverified.
