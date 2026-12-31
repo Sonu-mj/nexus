@@ -15,6 +15,7 @@ import { parseGmailIntent, parseGmailObservation, verifyGmailResult, gmailFinalT
 import { LATEST_EXTENSION, compareVersions, RELOAD_STEPS } from "./src/extension-update.js";
 import { PROTOCOL_VERSION, ACTION_LIBRARY_VERSION, SUPPORTED_ACTIONS, normalizeHeartbeat, jobCompatibility, classifyChange } from "./src/extension-protocol.js";
 import { centralHealth, taskOutcome, retryBudget, dailySummary, evaluation7Day, WORKFLOW_TEMPLATES } from "./src/reliability.js";
+import { DAILY_DRIVER, freezeCheck, dailyImprovementReport, routingEvidence, verifiedTaskToSkill, sevenDayEvaluation } from "./src/daily-driver.js";
 import { REMOVED_PROVIDERS, providerRemoved, backupKeyReport, classifyExecution, EXECUTION_AVAILABILITY, storageIntegrity, RELEASE_GATE } from "./src/stabilization.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
@@ -2631,6 +2632,44 @@ export default {
             recovered:Boolean(t.checkpoint?.recovered),humanIntervention:t.status==="waiting_approval"}));
           return json(request,{ok:true,evaluation:evaluation7Day(events,url.searchParams.get("startedAt")||undefined)}); }
         return json(request,{ok:false,error:"unknown reliability route",routes:["GET /api/reliability/status","GET /api/reliability/daily","GET /api/reliability/evaluation"]},404);
+      }
+      if (seg[1] === "daily-driver") {
+        const tasks = await listTasks(env).catch(()=>[]);
+        const exp = await listExperience(env).catch(()=>[]);
+        const events = tasks.map(t=>({at:t.createdAt,outcome:taskOutcome(t).outcome,
+          correct:t.result?.verified!==false,quality:t.result?.verification?.score!=null?t.result.verification.score*5:null,
+          mistake:t.result?.error?String(t.result.error).slice(0,80):null,
+          latencyMs:t.result?.latencyMs??null,requests:t.result?.requests||1,tokensEst:t.result?.tokensEst||0,
+          failure:taskOutcome(t).outcome==="failed",recovered:Boolean(t.checkpoint?.recovered),
+          humanIntervention:t.status==="waiting_approval"}))
+          .concat(exp.filter(e=>e.kind==="feedback").map(e=>({at:e.at,outcome:"feedback",
+            feedback:Number((String(e.detail).match(/rating=(\d)/)||[])[1])||null,requests:0})));
+        if (seg[2] === "status" && request.method === "GET")
+          return json(request,{ok:true,dailyDriver:DAILY_DRIVER,
+            evaluation:sevenDayEvaluation(events,url.searchParams.get("startedAt")||"2026-12-31T00:00:00Z"),
+            report:dailyImprovementReport(events),
+            routing:routingEvidence([...usage.values()]),
+            skills:tasks.map(t=>verifiedTaskToSkill(t)).filter(x=>x.skill).map(x=>x.skill.name)});
+        if (seg[2] === "freeze-check" && request.method === "GET")
+          return json(request,{ok:true,...freezeCheck(url.searchParams.get("change")||"")});
+        if (seg[2] === "feedback" && request.method === "POST") {
+          const rating = Math.max(1,Math.min(5,Number(body.rating)||0));
+          if (!rating) return json(request,{ok:false,error:"rating 1-5 required"},400);
+          const saved = await recordExperience(env,{kind:"feedback",task:String(body.taskId||"daily-driver"),
+            detail:"rating="+rating+" "+String(body.note||"").slice(0,300),verified:true});
+          return json(request,{ok:true,saved:saved.id,note:"feedback feeds daily improvement + routing evidence; Rs 0"}); }
+        if (seg[2] === "skill" && request.method === "POST") {
+          const t = tasks.find(x=>x.id===body.taskId);
+          if (!t) return json(request,{ok:false,error:"task not found"},404);
+          const {skill,why} = verifiedTaskToSkill(t);
+          if (!skill) return json(request,{ok:false,error:why},400);
+          const existing = await dbAll(env,"SELECT name FROM workflows WHERE name=?",[skill.name]);
+          const have = existing ? existing.length : memStore.workflows.some(w=>w.name===skill.name);
+          if (!have) await workflowSave(env,skill.name,skill.goal,[skill]);
+          return json(request,{ok:true,skill:skill.name,alreadyKnown:Boolean(have),why}); }
+        return json(request,{ok:false,error:"unknown daily-driver route",
+          routes:["GET /api/daily-driver/status","GET /api/daily-driver/freeze-check?change=",
+          "POST /api/daily-driver/feedback","POST /api/daily-driver/skill"]},404);
       }
       if (seg[1] === "quota" && seg[2] === "status" && request.method === "GET") {
         const reg = await listStorage(env).catch(()=>[]);

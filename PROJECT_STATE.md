@@ -326,3 +326,5 @@ Root cause: extension manifest lacked https://mail.google.com/* host permission,
 Queue-process backup failed Maximum call stack size exceeded: b64() spread the entire encrypted D1 bundle as fromCharCode arguments. Now chunked 32KB; 400KB-payload backup regression inside existing test. Drive token/search/upload/download failures surface Google subcode via driveErrorDetail (message + driveError/driveHttpStatus fields); dashboard upload test no longer hides server error behind "upload returned no file id". Tests 202/202 preserved. Live Drive success still depends on matching client secret + refresh token from fresh consent (parent redoing).
 
 Drive backup queue: upload live-passed 2026-12-31; stale backoff items cleared via Force Process Queue (force:true) or direct Run Encrypted Backup Now. OAuth blocked flag 0 in wrangler.toml.
+
+Daily Driver v1.0 (2026-12-31): freeze on, evaluation running from 2026-12-31, GET /api/daily-driver/status, POST feedback/skill, docs DAILY_DRIVER.md. Tests 212/212.
