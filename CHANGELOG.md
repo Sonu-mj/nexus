@@ -52,3 +52,10 @@ MVP: dashboard, agent, router, policy, memory, workflows, approvals, tests, docs
 - 2026-12-31 DreamPrompting temporarily disabled: retest HTTP 429 again; removed from routing/catalog/discovery/health (health=disabled, modelCount=0), explicit test returns 503 with no provider call. DREAMPROMPTING_API_KEY secret kept, free gate + registry pending-live-test kept for re-enable. Tests 212/212. Rs 0.
 
 - 2026-12-31 Daily operation mode: journal from actual conversations/tasks/corrections/approvals/rejections/feedback (counts + redacted summaries, no raw bodies/secrets), recurring-failure detection with safe verification actions, time-saved with measured vs labelled category estimates (verified completed tasks only), reliability-first priorities, security/spending unchanged. GET /api/daily-driver/journal, POST journal/entry, dashboard panel updated. Tests 217/217 (212 preserved + 5 new). Rs 0.
+- 2026-12-31 v2 upgrade branch (feature/phase-1-v2, not merged/deployed):
+  Phase 1 AGENTS.md/skills/memory-D1/Engine telemetry/modular Worker;
+  Phase 2 3-tier memory (profile/FTS5+embeddings/entities/proposals) +
+  Architect-Worker-Critic loop; Phase 3 Workflows + NEXUS_BRAIN DO +
+  single-origin cookie auth; Phase 4 Google Workspace APIs + extension
+  v2 SoM/playbooks + local bridge. Final gate: tests 281/281, secret scan
+  zero, release-check exit 0. Live behaviour unverified until owner deploy.

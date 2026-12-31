@@ -74,3 +74,13 @@ Monthly cost Rs 0. Nothing marked complete without a test below.
 `tests/limitations.test.js` (6): fail-closed 503/401/200, backoff,
 Drive refresh/upload/dedupe/verify with mocked Google, encrypted backup
 + isolated restore + wrong-key failure, quota governor, honest Drive status.
+
+## v2 branch limitations (2026-12-31, pre-merge)
+- All Phase 1-4 behaviour is mocked evidence until owner merges/deploys:
+  Workflow/DO/Pages, D1 FTS5 + real embeddings, Google APIs, extension
+  v2 SoM, local bridge are unverified live.
+- Quota remaining values are observed-usage estimates, not provider
+  balances; unknown quotas display unknown.
+- Streaming token-real only for OpenAI-compatible providers.
+- API key entry in browser remains forbidden; keys stay Worker secrets.
+- Drive upload and Google scope grants unverified by release-check.

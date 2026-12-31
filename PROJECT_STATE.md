@@ -402,3 +402,25 @@ proxy/build allowlist (legacy.html preserved), cookie-only frontend session
 (no token in localStorage), optional AI Gateway vars off by default.
 Live unverified: real Workflow/DO/Pages behaviour until owner deploys
 (one-time commands in PHASE3.md). Tests: see commit report.
+
+## 2026-12-31 v2 Phase 4 + final pre-merge verification (feature/phase-1-v2, not merged/deployed)
+Phase 4 (6859d2b, mocked): Google Calendar/Tasks/Docs/Gmail APIs with
+per-service least-privilege refresh-token secrets, approval-bound writes,
+Gmail drafts only (send/delete/archive 403, no send route), trusted-provider
+only mail summarization with injection fencing + redaction; extension v2.0.0
+protocol v2 SoM indexing + declarative playbooks (no eval); local-bridge
+allowlist daemon (no shell, realpath roots, approval-bound writes/commands).
+Final gate 2026-12-31: syntax sweep all JS/MJS pass; CI secret scan zero
+findings (diff scan: only fake test fixtures); npm test 281/281 pass;
+release-check exit 0 vs live production (Drive upload + google scopes
+unverified by that check, labelled). Hostile grill: /api/* + /chat fail
+closed (only login + device-token routes precede admin gate, both 401 on
+bad credentials); no paid bindings/billing (AI Gateway off, Unified
+Billing "0"); legacy.html rollback intact. UI polish: local render
+desktop 1280 + mobile 375/390/430 visually checked, 100dvh composer
+visible, no horizontal overflow, sample data labelled (mocked evidence;
+backend unreachable in sandbox render, honest state shown).
+Pending live owner checks: merge/deploy decision; Workflow/DO/Pages live
+behaviour; Google OAuth per-service consent + secrets; extension v2 reload;
+local-bridge pairing; provider post-rotation retests (freemodel/nabh/
+meldport ready, dreamprompting disabled); authenticated click-through.
