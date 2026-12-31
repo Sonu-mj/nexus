@@ -1,0 +1,9 @@
+{
+  "name": "NEXUS Companion",
+  "version": "1.3.0",
+  "downloadUrl": "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
+  "notes": "Auto-update check + badge, Gmail read-only search, new-tab navigate. Extract over the same folder, then reload in chrome://extensions. Pairing token is kept.",
+  "releasedAt": "2026-12-31",
+  "costRs": 0,
+  "channel": "github-pages"
+}

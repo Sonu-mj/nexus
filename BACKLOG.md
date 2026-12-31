@@ -465,3 +465,9 @@ AI Horde unseen late-fee debug loop exit 0 (CRITICAL.md). Both closed.
 Tests 173/173 (165 preserved + 8 gmail). Rs 0.
 PENDING LIVE: parent browser validates "search gmail for NEXUS" on paired
 Chrome after extension reload to v1.2.0 (zip updated).
+
+## 2026-12-31 extension auto-update channel DONE-VERIFIED (code/tests)
+Pages-hosted extension-version.json + zip, badge/popup notify, one-click
+download/reload steps, heartbeat version, dashboard outdated flag.
+Silent update impossible for unpacked MV3; server-side features avoid
+most reloads. Live pending: one v1.3.0 reload by user, then Gmail test.

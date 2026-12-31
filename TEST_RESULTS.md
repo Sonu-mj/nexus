@@ -199,3 +199,9 @@ AI Horde unseen late-fee debug loop exit 0 (CRITICAL.md). Both closed.
 Tests 173/173 (165 preserved + 8 gmail). Rs 0.
 PENDING LIVE: parent browser validates "search gmail for NEXUS" on paired
 Chrome after extension reload to v1.2.0 (zip updated).
+
+## 2026-12-31 extension auto-update
+tests/extension-update.test.js 4/4: semver compare/status, untrusted
+manifest origin refused, hosted manifest == extension manifest ==
+LATEST_EXTENSION version, heartbeat version report + outdated flag +
+bad version ignored. Full suite 177/177 (173 preserved). Rs 0.

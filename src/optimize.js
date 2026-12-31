@@ -256,7 +256,7 @@ export function normalizeDevice(kind, capabilities) {
     return { kind: "android-pwa", capabilities: [...new Set(caps.filter((c) => ["chat", "approve", "view", "notify"].includes(c)).concat(["chat", "approve", "view"]))],
       interfaceOnly: true, browserExecution: false,
       note: "Android PWA is an interface (chat/approve/view). It cannot execute browser actions; that needs the laptop Chrome extension or a future native helper with explicit approval." };
-  return { kind: k, capabilities: [...new Set(caps.filter((c) => BROWSER_CAPS.includes(c)))],
+  return { kind: k, capabilities: [...new Set(caps.filter((c) => BROWSER_CAPS.includes(c) || /^ext:\d+\.\d+\.\d+$/.test(c)))],
     interfaceOnly: false, browserExecution: true,
     note: "Chrome extension on the laptop executes queued browser jobs when Chrome is open; no paid cloud hosting." };
 }

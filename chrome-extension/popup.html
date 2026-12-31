@@ -3,7 +3,14 @@ body{font-family:system-ui;width:320px;margin:12px;background:#0b1020;color:#e8e
 input,button{width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid #334}
 button{background:#2b4bff;color:#fff;cursor:pointer} .ghost{background:#1a2140}
 pre{white-space:pre-wrap;font-size:11px;max-height:160px;overflow:auto}</style></head><body>
-<h3>NEXUS Companion</h3>
+<h3>NEXUS Companion <small id="ver"></small></h3>
+<div id="updatebox" style="display:none;border:1px solid #2b4bff;border-radius:8px;padding:8px;margin:6px 0">
+<b id="updatetitle"></b><div id="updatenotes" style="font-size:12px;margin:4px 0"></div>
+<button id="downloadupdate">1. Download update zip</button>
+<button id="openext" class="ghost">2. Open chrome://extensions (then click reload icon)</button>
+<div style="font-size:12px">Extract the zip over the SAME folder first (replace files). Pairing token stays saved, no re-pairing.</div>
+</div>
+<button id="checkupdate" class="ghost">Check for updates</button>
 <input id="api" placeholder="https://nexus-api.crazzyjadu.workers.dev">
 <input id="token" type="password" placeholder="Device token (from dashboard Devices card)">
 <button id="save">Save pairing + heartbeat</button>

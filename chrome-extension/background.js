@@ -5,6 +5,39 @@
 // Consequential jobs (click/type/navigate) were approved by the user at
 // creation in the dashboard; password/banking are refused here and server-side.
 const CAPS = ["dom", "accessibility", "screenshot", "click", "type", "scroll", "navigate", "extract"];
+const EXT_VERSION = chrome.runtime.getManifest().version;
+// Free update channel: version manifest hosted on GitHub Pages with the
+// dashboard. Chrome cannot silently replace unpacked-extension code, so
+// we check, badge the icon, and the popup offers one-click download +
+// reload steps. Most features ship server-side via the generic job
+// protocol, so reloads stay rare (new primitive/permission only).
+const UPDATE_MANIFEST_URL = "https://sonu-mj.github.io/nexus/extension-version.json";
+function cmpVer(a, b) {
+  const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i]||0) !== (pb[i]||0)) return (pa[i]||0) < (pb[i]||0) ? -1 : 1; }
+  return 0;
+}
+async function checkForUpdate() {
+  try {
+    const r = await fetch(UPDATE_MANIFEST_URL + "?t=" + Date.now(), { cache: "no-store" });
+    const m = await r.json();
+    const dl = new URL(String(m.downloadUrl || ""));
+    if (!/^\d+\.\d+\.\d+$/.test(String(m.version || "")) ||
+        dl.protocol !== "https:" || dl.hostname !== "sonu-mj.github.io") return null;
+    const info = { current: EXT_VERSION, latest: String(m.version),
+      updateAvailable: cmpVer(EXT_VERSION, m.version) < 0,
+      downloadUrl: dl.href, notes: String(m.notes || "").slice(0, 300),
+      checkedAt: new Date().toISOString() };
+    await chrome.storage.local.set({ updateInfo: info });
+    await chrome.action.setBadgeText({ text: info.updateAvailable ? "NEW" : "" });
+    if (info.updateAvailable)
+      await chrome.action.setBadgeBackgroundColor({ color: "#2b4bff" });
+    await chrome.action.setTitle({ title: info.updateAvailable
+      ? "NEXUS Companion - update " + info.latest + " available, click to update"
+      : "NEXUS Companion" });
+    return info;
+  } catch (e) { return null; /* offline: retry on next alarm */ }
+}
 async function cfg() {
   const { api, token } = await chrome.storage.local.get(["api", "token"]);
   return api && token ? { api: api.replace(/\/$/, ""), token } : null;
@@ -143,7 +176,7 @@ async function execute(job) {
 async function heartbeatAndPoll() {
   const c = await cfg(); if (!c) return;
   try {
-    await post(c, "/api/devices/heartbeat", { capabilities: CAPS });
+    await post(c, "/api/devices/heartbeat", { capabilities: CAPS, extensionVersion: EXT_VERSION });
     const { job } = await post(c, "/api/devices/jobs/poll", {});
     if (!job) return;
     try {
@@ -156,6 +189,22 @@ async function heartbeatAndPoll() {
     }
   } catch (e) { /* offline: jobs stay queued in D1 until next poll */ }
 }
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 }));
-chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 }); heartbeatAndPoll(); });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "nexus-heartbeat") heartbeatAndPoll(); });
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
+  chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
+  checkForUpdate();
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
+  chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
+  heartbeatAndPoll(); checkForUpdate();
+});
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "nexus-check-update") {
+    checkForUpdate().then((info) => sendResponse(info)); return true;
+  }
+});
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "nexus-heartbeat") heartbeatAndPoll();
+  if (a.name === "nexus-update-check") checkForUpdate();
+});

@@ -12,6 +12,7 @@ import { advancedPlan } from "./src/planning.js";
 import { parseImageDataUrl, visionMessages, VISION_KINDS, BENCHMARK_PROMPT, gradeBenchmark, visionPlan } from "./src/vision.js";
 import { parseBrowserIntent, parseJobObservation, browserFinalText } from "./src/browser-intent.js";
 import { parseGmailIntent, parseGmailObservation, verifyGmailResult, gmailFinalText } from "./src/gmail-workflow.js";
+import { LATEST_EXTENSION, compareVersions, RELOAD_STEPS } from "./src/extension-update.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -894,7 +895,12 @@ async function cacheStore(env,prompt,out){ const c=cacheable([{role:"user",conte
 async function listDevices(env){ const rows=await dbAll(env,"SELECT * FROM devices ORDER BY created_at DESC LIMIT 50");
   const list=rows?rows.map(r=>({id:r.id,name:r.name,kind:r.kind,capabilities:JSON.parse(r.capabilities||"[]"),lastSeenAt:r.last_seen_at,createdAt:r.created_at,revokedAt:r.revoked_at})):memStore.devices;
   return list.map(d=>{const n=normalizeDevice(d.kind,d.capabilities);
-    return {...d,capabilities:n.capabilities,interfaceOnly:n.interfaceOnly,browserExecution:n.browserExecution,executionNote:n.note,
+    const extCap=n.capabilities.find(c=>c.startsWith("ext:"));
+    const extensionVersion=extCap?extCap.slice(4):null;
+    return {...d,capabilities:n.capabilities,extensionVersion,
+      extensionUpdateAvailable:Boolean(extensionVersion&&compareVersions(extensionVersion,LATEST_EXTENSION.version)<0),
+      latestExtensionVersion:LATEST_EXTENSION.version,
+      interfaceOnly:n.interfaceOnly,browserExecution:n.browserExecution,executionNote:n.note,
       online:Boolean(!d.revokedAt&&d.lastSeenAt&&Date.now()-Date.parse(d.lastSeenAt)<120000)};}); }
 async function listDeviceJobs(env){ const rows=await dbAll(env,"SELECT * FROM device_jobs ORDER BY created_at DESC LIMIT 100");
   if(rows)return rows.map(r=>{ const payload=JSON.parse(r.payload||"{}"); const meta=payload._meta||{}; delete payload._meta;
@@ -1696,15 +1702,25 @@ export default {
       if (seg[1] === "devices" && ["heartbeat","snapshot"].includes(seg[2]) && request.method === "POST") {
         const dev = await deviceByToken(env, bearerOf(request));
         if (!dev) return json(request,{ok:false,error:"invalid or revoked device token"},401);
-        await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
-        const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
+        const extVer=/^\d+\.\d+\.\d+$/.test(String(body.extensionVersion||""))?String(body.extensionVersion):null;
+        if (extVer && seg[2]==="heartbeat") {
+          const caps=[...new Set([...(dev.capabilities||[]).filter(c=>!String(c).startsWith("ext:")),"ext:"+extVer])];
+          await dbRun(env,"UPDATE devices SET last_seen_at=?,capabilities=? WHERE id=?",[nowIso(),JSON.stringify(caps),dev.id]);
+          const mm=memStore.devices.find(d=>d.id===dev.id); if(mm){mm.lastSeenAt=nowIso();mm.capabilities=caps;}
+        } else {
+          await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
+          const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
+        }
         if (seg[2]==="snapshot") { const snap={id:uid("snap"),deviceId:dev.id,url:String(body.url||"").slice(0,500),
             title:String(body.title||"").slice(0,200),snapshot:JSON.stringify(body.snapshot||{}).slice(0,20000),at:nowIso()};
           memStore.snapshots=[snap,...memStore.snapshots].slice(0,50);
           await dbRun(env,"INSERT INTO device_snapshots(id,device_id,url,title,snapshot,created_at) VALUES(?,?,?,?,?,?)",[snap.id,snap.deviceId,snap.url,snap.title,snap.snapshot,snap.at]);
           await logEvent(env,"device_snapshot",dev.name+" "+snap.url.slice(0,120));
           return json(request,{ok:true,snapshotId:snap.id,note:"snapshot stored capped 20KB; page content is untrusted data"}); }
-        return json(request,{ok:true,device:dev,online:true,serverTime:nowIso()});
+        return json(request,{ok:true,device:dev,online:true,serverTime:nowIso(),
+          extension:{reported:extVer,latest:LATEST_EXTENSION.version,
+            updateAvailable:Boolean(extVer&&compareVersions(extVer,LATEST_EXTENSION.version)<0),
+            downloadUrl:LATEST_EXTENSION.downloadUrl,manifestUrl:LATEST_EXTENSION.manifestUrl}});
       }
       // Laptop Chrome worker: poll queued jobs + report results (device token).
       if (seg[1] === "devices" && seg[2] === "jobs" && request.method === "POST" &&
@@ -1867,7 +1883,9 @@ export default {
         if (request.method==="GET" && !seg[2]) { const ds=await listDevices(env);
           return json(request,{ok:true,devices:ds,selection:selectDevice(ds,{capability:url.searchParams.get("capability")||undefined}),
             pairing:"POST /api/devices {name,kind,capabilities} returns deviceToken once; store only in extension/Android secure storage",
-            execution:"laptop Chrome extension = browser execution worker (queued jobs, poll+result); Android PWA = interface only (chat/approve/view), cannot execute browser actions"}); }
+            execution:"laptop Chrome extension = browser execution worker (queued jobs, poll+result); Android PWA = interface only (chat/approve/view), cannot execute browser actions",
+            extensionUpdate:{...LATEST_EXTENSION,reloadSteps:RELOAD_STEPS,
+              note:"free GitHub Pages channel; extension checks manifest on startup + every 6h + popup, badges NEW; Chrome cannot silently replace unpacked code, one download+extract+reload click; most features ship server-side so reloads are rare"}}); }
         if (request.method==="POST" && seg[2]==="jobs" && !seg[3]) {
           const v=validateDeviceJob(body); if(v.error) return json(request,{ok:false,error:v.error},400);
           if (v.job.binding?.idempotencyKey) { const dup=(await listDeviceJobs(env)).find(j=>j.binding?.idempotencyKey===v.job.binding.idempotencyKey);

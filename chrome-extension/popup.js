@@ -62,3 +62,28 @@ $("type").onclick = async () => out((await inTab((sel, text) => {
   return "typed into " + sel;
 }, [$("sel").value, $("txt").value])).result);
 $("scroll").onclick = async () => out((await inTab(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, [])).result);
+
+// --- free auto-update check (manifest on GitHub Pages) ---
+$("ver").textContent = "v" + chrome.runtime.getManifest().version;
+function showUpdate(info) {
+  if (!info) return out("Update check failed (offline?). Try again.");
+  if (!info.updateAvailable)
+    return out("Extension is up to date: v" + info.current + " (latest v" + info.latest + ").");
+  $("updatebox").style.display = "block";
+  $("updatetitle").textContent = "Update available: v" + info.current + " -> v" + info.latest;
+  $("updatenotes").textContent = info.notes || "";
+  $("downloadupdate").onclick = () => chrome.tabs.create({ url: info.downloadUrl });
+  out("Update v" + info.latest + " available. Download, extract over the same folder, reload in chrome://extensions.");
+}
+$("openext").onclick = async () => {
+  try { await chrome.tabs.create({ url: "chrome://extensions" }); }
+  catch (e) { out("Open a new tab and type chrome://extensions in the address bar, then click the reload icon on NEXUS Companion."); }
+};
+$("checkupdate").onclick = async () => {
+  out("Checking for updates...");
+  const info = await chrome.runtime.sendMessage({ type: "nexus-check-update" }).catch(() => null);
+  showUpdate(info);
+};
+chrome.storage.local.get(["updateInfo"]).then(({ updateInfo }) => {
+  if (updateInfo && updateInfo.updateAvailable) showUpdate(updateInfo);
+});
