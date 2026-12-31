@@ -217,3 +217,18 @@ learning correction new session, lost-ack safety fix (consequential expired
 lease -> uncertain reconciliation, never re-offered; idempotency dedupe all
 statuses). Tests 128/128. Pending real: authenticated tool calling/laptop
 pairing/OAuth. Rs 0, 4 AI Horde + 1 Pollinations attempt quota.
+
+## Intelligence Enhancement 2026-12-31
+INTELLIGENCE.md: dynamic quality rankings from actual verified benchmarks
+per category (reasoning/coding/planning/vision/instruction/tool),
+advertised score only shrinking prior, wired into rankModels; selective
+verification deterministic solvers (average speed/percent/work/arithmetic/
+code syntax) catches acceptance 120 vs 80 km/h failure, simple tasks skip;
+weak crowdsourced gate blocks AI Horde/Pollinations on difficult/sensitive
+even with opt-in, rankModels sorts weak-blocked last; 10 unseen cases
+deterministic graders, weak baseline overall 0.00 -> 0.30 after correction
+(reasoning 0->1); adaptive branching long task checkpoints/resume; unseen
+habit-streak app deterministic template tested 2/2, AI-generated pending
+authenticated provider. Tests 136/136. Pending real: authenticated live
+benchmarks (dashboard session, separate), vision/tool live, browser after
+pairing. Rs 0, 0 LLM requests in harness.

@@ -432,3 +432,12 @@ DONE-VERIFIED: ACCEPTANCE.md 7 tests real vs pending labelled, lost-ack
 duplicate fix + uncertain reconciliation, tests 128/128.
 BLOCKED-USER: laptop extension pair, authenticated provider/tool test via
 dashboard session, Drive OAuth consent. OPEN: keyless reasoning quality weak.
+
+## 2026-12-31 Intelligence Enhancement
+DONE-VERIFIED: quality rankings actual-benchmark per category, selective
+verification, weak-provider difficult gate, unseen cases/graders, adaptive
+branching task. Evidence INTELLIGENCE.md, tests 136/136.
+BLOCKED-USER: authenticated live benchmarks via dashboard session feed
+rankings; Chrome pairing for LLM browser workflow; Drive OAuth consent.
+OPEN: vision/tool live scores, AI-generated unseen app via authenticated
+provider, independent verifier provider wiring.

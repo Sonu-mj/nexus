@@ -7,6 +7,7 @@ import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionT
 import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
 import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, reconcileExpiredJobs, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
+import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades } from "./src/intelligence.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -309,6 +310,8 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       const reliability = modelUsageAdjustment(u); // Bayesian, evidence-scaled
       score += reliability.adjustment;
       score += measuredWeight(m.provider, m.model, taskType); // verified benchmark evidence, capped
+      const quality = qualityAdjustment(memStore.benchmarks, m.provider, m.model, taskType, registry.models);
+      score += quality.adjustment; // dynamic quality from actual benchmarks, not advertised
       const capabilities = capabilityFor(m, PROVIDERS[m.provider]);
       score += complexityAdjustment(capabilities, complexity); // cheap-fast simple, strongest complex
       if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
@@ -316,9 +319,9 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       const keyConfigured = configured(env, m.provider);
       const cooling = u.cooldownUntil > now;
       return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(u.cooldownUntil).toISOString() : null,
-        capabilities, reliability, performance: performanceFor(m.provider, m.model, taskType) };
+        capabilities, reliability, quality, weakBlocked: !weakProviderGate(m.provider, { complexity, taskType }).allowed, performance: performanceFor(m.provider, m.model, taskType) };
     })
-    .sort((a, b) => (b.keyConfigured - a.keyConfigured) || (a.cooldown - b.cooldown) || (b.score - a.score));
+    .sort((a, b) => (a.weakBlocked - b.weakBlocked) || (b.keyConfigured - a.keyConfigured) || (a.cooldown - b.cooldown) || (b.score - a.score));
 }
 
 export function assertFree(provider, model) {
@@ -923,7 +926,8 @@ export async function modelChat(env, messages, opts = {}) {
   for (const entry of ranked) {
     const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
     if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
-    if (entry.provider === "aihorde" && opts.sensitive === true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "blocked: sensitive task, crowdsourced provider not allowed" }); continue; }
+    const wg1 = weakProviderGate(entry.provider, { sensitive: opts.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: opts.allowWeakCrowdsourced });
+    if (!wg1.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg1.reason }); continue; }
     if (PROVIDERS[entry.provider].optIn && opts[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
     const u = usageFor(entry.provider, entry.model);
     if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown until " + new Date(u.cooldownUntil).toISOString() }); continue; }
@@ -941,7 +945,7 @@ export async function modelChat(env, messages, opts = {}) {
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
       await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
-        verification: verifyResponse(promptOnly, out.text, opts), structured: opts.schema?structured:{skipped:true},
+        verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
         latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
         handoff: makeHandoff(compressed.messages, attempts) };
@@ -1607,6 +1611,22 @@ export default {
           cacheEntries:cache.length, cacheHits })); }
       if (seg[1]==="benchmarks" && request.method==="GET")
         return json(request,{ok:true,benchmarks:BENCHMARKS,note:"mocked vs real labelled per item; never claim real pass without live evidence in TEST_RESULTS.md"});
+      if (seg[1]==="intelligence" && seg[2]==="rankings" && request.method==="GET") {
+        await loadBenchmarks(env);
+        const cat = url.searchParams.get("category");
+        const rankings = qualityRankings(memStore.benchmarks, registry.models)
+          .filter(r => !cat || r.category === cat).slice(0, 100);
+        return json(request,{ok:true,categories:BENCH_CATEGORIES,rankings,
+          note:"dynamic quality from actual verified benchmarks; advertised score is only a shrinking prior; authenticated live benchmarks feed model_benchmarks"}); }
+      if (seg[1]==="intelligence" && seg[2]==="unseen" && request.method==="GET")
+        return json(request,{ok:true,cases:UNSEEN_CASES.map(c=>({id:c.id,category:c.category,prompt:c.prompt,gradeType:c.grade.type})),
+          note:"unseen cases, deterministic graders; vision/tool need authenticated live run, pending pairing/session evidence"});
+      if (seg[1]==="intelligence" && seg[2]==="grade" && request.method==="POST") {
+        const graded = (Array.isArray(body.answers)?body.answers:[]).map(a=>{
+          const c = UNSEEN_CASES.find(x=>x.id===a.id); return c ? gradeAnswer(c, a.answer||"", {toolCalls:a.toolCalls}) : {id:a.id,category:"unknown",score:0,detail:"unknown case"}; });
+        return json(request,{ok:true,graded,summary:summariseGrades(graded)}); }
+      if (seg[1]==="intelligence" && seg[2]==="verify" && request.method==="POST")
+        return json(request,{ok:true,selectiveVerification:await selectiveVerify(body.prompt||"", body.answer||"", {complexity:body.complexity, taskType:body.taskType})});
       if (seg[1]==="brain" && seg[2]==="plan" && request.method==="POST")
         return json(request,{ok:true,...refinePlan(body.goal||"")});
       if (seg[1] === "learn") {
@@ -2187,7 +2207,8 @@ export default {
       for (const entry of ranked) {
         const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
         if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
-        if (entry.provider === "aihorde" && body?.sensitive === true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "blocked: sensitive task, crowdsourced provider not allowed" }); continue; }
+        const wg2 = weakProviderGate(entry.provider, { sensitive: body?.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: body?.allowWeakCrowdsourced });
+        if (!wg2.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg2.reason }); continue; }
         if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
         const u = usageFor(entry.provider, entry.model);
         if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown until " + new Date(u.cooldownUntil).toISOString() }); continue; }
@@ -2213,7 +2234,7 @@ export default {
           if (body?.schema && !structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
           if (!body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
-            verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), structured: body?.schema?structured:{skipped:true},
+            verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied},
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
