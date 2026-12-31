@@ -88,7 +88,7 @@ const fileInput = composer.querySelector("[data-file]");
 composer.querySelector("[data-plus]").innerHTML = icon("plus", 20);
 
 const attribution = m => {
-  if (!m.meta?.provider) return "";
+  if (m.role !== "assistant" || !m.meta?.provider) return "";
   const parts = [m.meta.provider, m.meta.model,
     m.meta.latencyMs != null ? `${m.meta.latencyMs}ms` : null,
     m.meta.cached ? "cached" : null].filter(Boolean);
@@ -98,7 +98,7 @@ const attribution = m => {
 };
 
 const mapBackendMessage = m => ({ role: m.role, text: m.content,
-  meta: m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
+  meta: m.role === "assistant" && m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
 function renderMessages(stick = false) {
   if (hasSession()) {
     for (const t of threads.list())
@@ -214,6 +214,9 @@ async function send(text, attachment = null) {
       provider: state.model.provider || undefined,
       model: state.model.model || undefined,
       conversationId: incognitoThread ? undefined : (thread.liveId || undefined),
+      messages: [...thread.messages.filter(m => m.text && m.status !== "working")
+        .slice(-29).map(m => ({ role: m.role, content: m.text })),
+        ...(clean ? [{ role: "user", content: clean }] : [])],
       signal: ctrl.signal });
   } finally {
     state.running = Math.max(0, state.running - 1);

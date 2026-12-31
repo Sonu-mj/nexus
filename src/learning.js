@@ -53,7 +53,7 @@ export function extractLearnings(message, opts = {}) {
   if (/(no|avoid|stop).{0,20}(buzzwords?|corporate|ai[- ]sounding|generic)/.test(lower))
     push("correction", "tone", "Plain human voice; no buzzwords, corporate filler or AI-sounding text.", 0.95, "explicit", { mistake: "generic/AI-sounding wording" });
   if (/(numbered|point[- ]?(wise|vise)|bullet)/.test(lower) && /(only|simple|use|give|bata)/.test(lower))
-    push("preference", "format", "Use simple numbered points.", 0.85, "explicit");
+    push("preference", "format", "Use simple numbered points only for multi-item lists or step-by-step instructions; never number casual or single-sentence replies.", 0.85, "explicit");
 
   // Generic correction: "don't use X, use Y" / "not X, Y instead"
   const corr = text.match(/(?:don'?t|do not|never|stop)\s+(?:use|do|write|say)\s+(.+?)[,.;]\s*(?:use|do|write|say)?\s*(.+)$/i)
@@ -106,7 +106,7 @@ export function applicableLearnings(entries = [], context = "", now = Date.now()
 export function learningPrompt(entries = [], context = "") {
   const app = applicableLearnings(entries, context);
   if (!app.length) return { prompt: "", applied: [] };
-  const lines = app.slice(0, 20).map((e) => `- [${e.system}/${e.key}, ${e.source}, confidence ${clamp01(e.confidence).toFixed(2)}] ${e.learned}`);
+  const lines = app.slice(0, 20).map((e) => `- [${e.system}/${e.key}, ${e.source}, confidence ${clamp01(e.confidence).toFixed(2)}] ${e.key === "format" ? "Use simple numbered points only for multi-item lists or step-by-step instructions; never number casual or single-sentence replies." : e.learned}`);
   return { prompt: "Learned user preferences and corrections (apply automatically, latest explicit instruction wins):\n" + lines.join("\n"),
     applied: app.map((e) => e.id) };
 }

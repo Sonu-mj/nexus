@@ -28,6 +28,7 @@ import { encodeChatBundle, decodeChatBundle, encodeChatManifest,
   createHotCache, chatTtlHours, backupKeyOk,
   uploadBundleVerified } from "./src/chat-storage.js";
 import { driveFindByAppProperty } from "./src/limitations.js";
+import { mergeConversationHistory, extractExplicitFacts, mergeIdentityFacts, asksAboutProfile, PERSONA_PROMPT, denumberCasual, HISTORY_LIMIT } from "./src/conversation.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
 // working (mocked evidence) while Wrangler/Workers resolve the real module.
@@ -492,8 +493,9 @@ export function compressMessages(messages, budgetChars = 16000) {
   const before = messages.reduce((n, m) => n + String(m.content).length, 0);
   if (before <= budgetChars) return { messages, stats: { before, after: before, dropped: 0, deduped: 0 } };
   const seen = new Set(); let deduped = 0;
-  let msgs = messages.filter((m) => { const k = m.role + ":" + String(m.content).slice(0, 200);
-    if (seen.has(k) && m.role !== "system") { deduped++; return false; } seen.add(k); return true; });
+  let msgs = messages.filter((m, idx) => { const k = m.role + ":" + String(m.content).slice(0, 200);
+    const protectRecent = idx >= messages.length - 4; // never drop preceding turn
+    if (seen.has(k) && m.role !== "system" && !protectRecent) { deduped++; return false; } seen.add(k); return true; });
   const system = msgs.filter((m) => m.role === "system");
   const rest = msgs.filter((m) => m.role !== "system");
   const kept = []; let used = system.reduce((n, m) => n + String(m.content).length, 0); let dropped = 0;
@@ -1444,14 +1446,11 @@ export async function personalContext(env, prompt) {
   const populated = Boolean(profile && Object.values(profile).some(v =>
     typeof v === "string" && v.trim()));
   const base = memoryContextPrompt({ profile, retrieved: retrieval.retrieved, entities });
-  const status = populated ? "" :
+  const status = populated || !asksAboutProfile(prompt) ? "" :
     "Tier-1 Core Profile is accessible in D1 but not populated yet. " +
     "Do not claim it is inaccessible; owner can save it in My Space or say: " +
     "Save this as my Tier-1 Core Profile: <details>.";
-  const toolsLine = "Callable NEXUS tools available in task mode: " +
-    TOOLS.map(t => t.name).join(", ") +
-    ". Google/device/schedule tools report exact missing OAuth scope or heartbeat state; never invent results.";
-  return { prompt: [base, status, toolsLine].filter(Boolean).join("\n").slice(0, 3400),
+  return { prompt: [base, status].filter(Boolean).join("\n").slice(0, 3400),
     mode: retrieval.mode, retrieved: retrieval.retrieved, entities,
     profile, profileInjected: true, profilePopulated: populated };
 }
@@ -1483,6 +1482,32 @@ export async function handleTier1SaveCommand(env, text) {
   const profile = await saveOwnerProfile(env, parsed.patch);
   return { ok: true, profile, text: "Saved to Tier-1 Core Profile in D1: " +
     Object.keys(parsed.patch).join(", ") + "." };
+}
+export async function captureExplicitFacts(env, text) {
+  const facts = extractExplicitFacts(text);
+  if (!facts.length) return { facts: [], saved: false };
+  const cur = await getOwnerProfile(env);
+  const profile = await saveOwnerProfile(env,
+    { identity: mergeIdentityFacts(cur?.identity || "", facts) });
+  const memories = [];
+  for (const f of facts) {
+    const existing = await memorySearch(env, f.text, 5);
+    if (!existing.some(m => m.text === f.text))
+      memories.push(await memoryAdd(env, f.text, ["explicit-fact", f.kind]));
+  }
+  return { facts, saved: true, profile, memories: memories.map(m => m.id),
+    note: "Saved to owner_profile and explicit memory in D1; Drive sync queued with the chat turn." };
+}
+async function loadConversationHistory(env, conversationId) {
+  if (!conversationId) return [];
+  const row = await getConvRow(env, conversationId);
+  if (!row || row.deleted_at) return [];
+  let msgs = await messagesForConv(env, conversationId);
+  if (row.hot_pruned_at && !msgs.length) {
+    try { await hydrateConversation(env, row); msgs = await messagesForConv(env, conversationId); }
+    catch { /* honest fallback: client RAM history still merges below */ }
+  }
+  return msgs.slice(-HISTORY_LIMIT).map(m => ({ role: m.role, content: m.content }));
 }
 async function listProposals2(env) {
   const rows = await dbAll(env, "SELECT * FROM memory_proposals ORDER BY created_at DESC LIMIT 50");
@@ -4541,10 +4566,13 @@ export default {
       try { body = await request.json(); } catch { return json(request, { ok: false, error: "invalid JSON" }, 400); }
       const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : (typeof body?.message === "string" ? body.message.trim() : "");
       // Full conversation is preserved verbatim across provider switches.
-      const messages = Array.isArray(body?.messages) && body.messages.length
+      const incoming = Array.isArray(body?.messages)
         ? body.messages.filter((m) => m && typeof m.content === "string")
             .map((m) => ({ role: m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user", content: m.content.slice(0, MAX_PROMPT_CHARS) }))
-        : prompt ? [{ role: "user", content: prompt.slice(0, MAX_PROMPT_CHARS) }] : [];
+        : [];
+      const storedHistory = await loadConversationHistory(env, body?.conversationId);
+      const messages = mergeConversationHistory(storedHistory, incoming,
+        prompt.slice(0, MAX_PROMPT_CHARS));
       if (!messages.length) return json(request, { ok: false, error: "prompt or messages required" }, 400);
 
       await ensureSchema(env);
@@ -4552,10 +4580,13 @@ export default {
       const learningsAll = await listLearnings(env);
       const lp = learningPrompt(learningsAll, "conversation");
       const lastUser = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
+      const factCapture = await captureExplicitFacts(env, lastUser);
       const personal = await personalContext(env, lastUser);
       const tier1Save = await handleTier1SaveCommand(env, lastUser);
       if (tier1Save) {
         const text = tier1Save.text || tier1Save.error;
+        if (body?.conversationId) await persistChatTurn(env, ctx, body.conversationId,
+          messages, text, "deterministic", "tier1-profile-save");
         if (body?.stream === true) {
           const payload = "event: delta\ndata: " + JSON.stringify({ text }) +
             "\n\nevent: done\ndata: " + JSON.stringify({ ok: tier1Save.ok,
@@ -4574,6 +4605,8 @@ export default {
       if (isV2SelfCheck(lastUser)) {
         const status = await v2Status(env);
         const text = formatV2SelfCheck(status);
+        if (body?.conversationId) await persistChatTurn(env, ctx, body.conversationId,
+          messages, text, "deterministic", "v2-self-check");
         if (body?.stream === true) {
           const payload = "event: delta\ndata: " + JSON.stringify({ text }) +
             "\n\nevent: done\ndata: " + JSON.stringify({ ok: true,
@@ -4590,7 +4623,11 @@ export default {
       }
       const statusPrompt = /profile|memory|critic|schedule|workflow|brain|google|calendar|gmail|extension|bridge|subsystem/i.test(lastUser)
         ? subsystemStatusPrompt(await v2Status(env)) : "";
-      const sysParts = [lp.prompt, personal.prompt, statusPrompt].filter(Boolean).join("\n");
+      const factLine = factCapture.saved
+        ? "Backend persistence confirmed: saved " + factCapture.facts.map(f => f.text).join("; ") +
+          " to owner_profile/explicit memory. You may truthfully acknowledge this save."
+        : "";
+      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt].filter(Boolean).join("\n");
       const withLearning = sysParts ? [{role:"system",content:sysParts}, ...messages] : messages;
       const compressed = compressMessages(withLearning);
       const sendMessages = compressed.messages;
@@ -4650,6 +4687,7 @@ export default {
                   attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
                   await recordD1(env, u);
                   await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+                  out = { ...out, text: denumberCasual(out.text, lastUser) };
                   let sync = null;
                   if (body?.conversationId) {
                     sync = await persistChatTurn(env, ctx, body.conversationId,
@@ -4744,7 +4782,8 @@ export default {
           await recordD1(env, u);
           await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
           await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-          const enforced = enforceLearnings(out.text, learningsAll, "conversation");
+          const enforced0 = enforceLearnings(out.text, learningsAll, "conversation");
+          const enforced = { ...enforced0, text: denumberCasual(enforced0.text, lastUser) };
           await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
           await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
           const structured = validateStructured(enforced.text, body?.schema);
@@ -4759,7 +4798,7 @@ export default {
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, sync, persistence: persistence(env),
-            learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
+            learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, factCapture:{saved:factCapture.saved,facts:factCapture.facts}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
             usage: providerStatus(env) });

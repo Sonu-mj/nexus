@@ -598,3 +598,20 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: tests/auth-state.test.js (mocked fetch + UI contract), full
   suite 319/319 pass. Live owner refresh/click-through unverified until
   owner reloads the same-origin app after deploy.
+
+## 2027-01-01 conversational coherence fix (mocked)
+- Root cause: frontend sent prompt only and Worker never loaded stored
+  history by conversationId, so each provider call saw one turn despite
+  D1 persistence. Empty-profile status and numbered-points preference
+  were injected every turn; explicit name facts were not captured;
+  provider attribution rendered for any role with meta.
+- Fix: backend loads last 30 D1 turns (Drive hydration if cold), merges
+  client RAM history without duplication, compression protects recent
+  turns, natural persona anchored to previous turn, empty-profile only
+  when asked, numbered points only for lists/steps, lone-number guard,
+  explicit name/preferred-name/nickname/location facts persist to
+  owner_profile + explicit memory with Drive sync queued on the turn,
+  attribution assistant-only.
+- Evidence: tests/conversation-coherence.test.js exact 3-turn mocked
+  provider sequence incl. Gemini->Groq->Gemini payload history and
+  casual denumber; full suite 324/324. Live owner chat unverified.
