@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: Syntax, secret scan and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Syntax check JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check worker-single.js
+          node --check sw.js
+          find src scripts tests browser-engine chrome-extension demo-app public -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 |
+            sort -z |
+            while IFS= read -r -d '' file; do
+              echo "node --check $file"
+              node --check "$file"
+            done
+
+      - name: Secret scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          pattern='(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)'
+          if git grep -I -n -E "$pattern" -- . ':!extension-release-public-key.pem'; then
+            echo '::error::Potential secret found. Remove it and rotate the credential.'
+            exit 1
+          fi
+          echo 'No high-confidence secret patterns found.'
+
+      - name: Run tests
+        run: npm test
