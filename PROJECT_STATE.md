@@ -232,3 +232,6 @@ habit-streak app deterministic template tested 2/2, AI-generated pending
 authenticated provider. Tests 136/136. Pending real: authenticated live
 benchmarks (dashboard session, separate), vision/tool live, browser after
 pairing. Rs 0, 0 LLM requests in harness.
+
+## 2026-12-31 dashboard fix + authenticated benchmarks
+Fixed provider panel crash: compact health omits per-provider models/quota, dashboard now guards `(p.models||[])`, quota/reset fallbacks, ranked/disabled guards. Authenticated evidence: freemodel claude-haiku-5.5 reasoning pass 10106ms; groq gpt-oss-120b coding pass 618ms, planning partial 4/5 1624ms, instruction pass 666ms; devices none paired.

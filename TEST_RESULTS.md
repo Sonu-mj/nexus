@@ -158,3 +158,6 @@ Full suite result recorded in commit/live verification below.
   discovery total 115 (was 114), sources aclide:1, errors {}. Authenticated
   aclide chat inference not run (needs user dashboard login); adapter
   mocked-tested, discovery live-tested with real secret. Rs 0.
+
+## 2026-12-31 authenticated live benchmarks
+freemodel/claude-haiku-5.5 reasoning PASS 10106ms. groq/openai/gpt-oss-120b coding PASS 618ms, planning PARTIAL 4/5 steps 1624ms, instruction PASS 666ms. Devices none paired. Dashboard compact-health provider panel guard fixed.

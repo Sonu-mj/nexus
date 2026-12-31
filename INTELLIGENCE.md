@@ -66,3 +66,10 @@ is browser-only). Labelled pending, not claimed AI-generated.
 Authenticated live benchmarks across providers (running separately via
 dashboard), vision/tool-calling live scores, LLM-driven browser workflow
 after Chrome pairing, AI-generated unseen app via authenticated provider.
+
+## Authenticated live benchmark evidence (2026-12-31)
+Via authenticated dashboard session, Rs 0, no secrets exposed:
+- freemodel/claude-haiku-5.5 reasoning: PASS, 10106ms.
+- groq/openai/gpt-oss-120b coding: PASS, 618ms; planning: PARTIAL 4/5 steps, 1624ms; instruction following: PASS, 666ms.
+- Devices: none paired, so LLM-driven laptop browser workflow remains pending pairing, not claimed.
+Rankings: groq gpt-oss-120b evidence-backed for coding/instruction, planning partial; freemodel claude-haiku-5.5 evidence-backed reasoning but slower. Dynamic quality rankings must weight these verified samples over advertised capability.
