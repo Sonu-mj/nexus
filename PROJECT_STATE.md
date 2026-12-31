@@ -294,3 +294,21 @@ outdated devices. Chrome cannot silently update unpacked extensions;
 server-side job protocol keeps reloads rare. Tests 177/177 (173+4). Rs 0.
 Pending live: user reloads v1.3.0 once (gains checker + gmail_search),
 then Gmail search validation.
+
+## 2026-12-31 extension maintenance redesign v1.4.0
+Stable action library protocol v1 (predefined actions, strict JSON,
+no remote code/eval), planning/workflows/models/memory cloud-side.
+Heartbeat: version/protocol/actions/granted+pending permissions;
+unsupported jobs stay queued with update-required explanation, legacy
+protocol-0 compatible. Pairing in chrome.storage.local trusted
+contexts, migrations never overwrite credential. Optional
+notifications permission, explicit popup request only. Verified
+updater Update-Nexus.ps1: signed release (ECDSA pinned public key,
+private key outside repo), SHA-256, archive allowlist, permission
+diff, maintenance pause API (no duplicate consequential jobs),
+stage/backup/journal/in-place update, explicit reload, heartbeat
+verify, rollback files-only. Dashboard: versions/protocol/actions/
+permissions/heartbeat/cloud-vs-extension distinction. Tests 185/185
+(177 preserved + 8 acceptance). Rs 0. No silent-update claim.
+Pending live: user reloads v1.4.0 once (or runs updater), dashboard
+shows ONLINE protocol v1, then Gmail search validation.

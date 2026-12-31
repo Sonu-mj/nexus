@@ -49,3 +49,21 @@ exists without Chrome Web Store publishing. Closest free mechanism:
   job protocol (navigate/snapshot/click/type/scroll/extract/gmail_search).
   Extension reload only for a new browser primitive or permission.
 This v1.3.0 reload is the last manual one needed to gain the checker.
+
+## Maintenance architecture (v1.4.0)
+Stable predefined action library (protocol v1): snapshot/extract/scroll/
+click/type/navigate/gmail_search, strictly validated JSON commands.
+Planning, workflows, models and site parameters live in the cloud
+backend, so most features ship with NO extension reload. Heartbeat
+reports version, protocol, supported actions and granted/pending
+optional permissions; unsupported jobs stay queued with an explanation
+instead of being assigned. Optional permissions (notifications) are
+requested only from an explicit popup click. Pairing token in
+chrome.storage.local (trusted contexts) survives updates; migrations
+never overwrite it.
+Verified updater: run Update-Nexus.ps1 from the repo root - it verifies
+the signed release (pinned public key) + SHA-256, shows permission
+changes, pauses jobs, preserves the previous version, updates this
+folder in place, then asks for your explicit Chrome reload and verifies
+heartbeat. Rollback: Update-Nexus.ps1 -Rollback. No silent auto-update
+is claimed for the unpacked extension. See EXTENSION_MAINTENANCE.md.

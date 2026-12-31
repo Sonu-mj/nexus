@@ -15,7 +15,7 @@ $("save").onclick = async () => {
   if (!token) return out("Paste the device token from the NEXUS dashboard Devices card first.");
   await chrome.storage.local.set({ api, token }); $("token").value = "";
   const r = await fetch(api + "/api/devices/heartbeat", { method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: "{}" });
+    headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: JSON.stringify({ extensionVersion: chrome.runtime.getManifest().version, protocolVersion: 1, supportedActions: ["snapshot","extract","scroll","click","type","navigate","gmail_search"] }) });
   out(await r.json());
 };
 async function inTab(fn, args) {
@@ -87,3 +87,19 @@ $("checkupdate").onclick = async () => {
 chrome.storage.local.get(["updateInfo"]).then(({ updateInfo }) => {
   if (updateInfo && updateInfo.updateAvailable) showUpdate(updateInfo);
 });
+
+// Optional permissions: requested ONLY from this explicit click, never
+// silently. Pending optional permissions are reported in heartbeat.
+(async () => {
+  const optional = chrome.runtime.getManifest().optional_permissions || [];
+  const granted = (await chrome.permissions.getAll().catch(() => ({}))).permissions || [];
+  const pending = optional.filter((p) => !granted.includes(p));
+  $("proto").textContent = "protocol v1, actions: snapshot/extract/scroll/click/type/navigate/gmail_search" +
+    (pending.length ? " | pending optional: " + pending.join(",") : " | no pending permissions");
+  if (pending.length) { $("optperm").style.display = "block";
+    $("optperm").onclick = async () => {
+      const ok = await chrome.permissions.request({ permissions: pending });
+      out(ok ? "Optional permission granted by you." : "Optional permission declined. Nothing changed.");
+      if (ok) $("optperm").style.display = "none";
+    }; }
+})();

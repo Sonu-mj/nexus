@@ -13,6 +13,7 @@ import { parseImageDataUrl, visionMessages, VISION_KINDS, BENCHMARK_PROMPT, grad
 import { parseBrowserIntent, parseJobObservation, browserFinalText } from "./src/browser-intent.js";
 import { parseGmailIntent, parseGmailObservation, verifyGmailResult, gmailFinalText } from "./src/gmail-workflow.js";
 import { LATEST_EXTENSION, compareVersions, RELOAD_STEPS } from "./src/extension-update.js";
+import { PROTOCOL_VERSION, ACTION_LIBRARY_VERSION, SUPPORTED_ACTIONS, normalizeHeartbeat, jobCompatibility, classifyChange } from "./src/extension-protocol.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -558,7 +559,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -607,6 +608,8 @@ async function ensureSchema(env) {
     "CREATE INDEX IF NOT EXISTS idx_memory_created ON memory(created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_device_jobs_status ON device_jobs(status,priority,created_at)",
+    "ALTER TABLE devices ADD COLUMN meta TEXT",
+    "CREATE TABLE IF NOT EXISTS device_maintenance(id INTEGER PRIMARY KEY,paused INTEGER,updated_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_workflows_name ON workflows(name)",
     "CREATE INDEX IF NOT EXISTS idx_benchmarks_model ON model_benchmarks(provider,model,task_type)",
   ];
@@ -893,11 +896,18 @@ async function cacheStore(env,prompt,out){ const c=cacheable([{role:"user",conte
   memStore.cache=[e,...memStore.cache].slice(0,200);
   await dbRun(env,"INSERT INTO semantic_cache(id,cache_key,prompt,response,provider,model,hits,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",[e.id,e.key,e.prompt,e.response,e.provider,e.model,0,nowIso(),e.expiresAt]); }
 async function listDevices(env){ const rows=await dbAll(env,"SELECT * FROM devices ORDER BY created_at DESC LIMIT 50");
-  const list=rows?rows.map(r=>({id:r.id,name:r.name,kind:r.kind,capabilities:JSON.parse(r.capabilities||"[]"),lastSeenAt:r.last_seen_at,createdAt:r.created_at,revokedAt:r.revoked_at})):memStore.devices;
+  const list=rows?rows.map(r=>({id:r.id,name:r.name,kind:r.kind,capabilities:JSON.parse(r.capabilities||"[]"),meta:(()=>{try{return JSON.parse(r.meta||"null")}catch{return null}})(),lastSeenAt:r.last_seen_at,createdAt:r.created_at,revokedAt:r.revoked_at})):memStore.devices;
   return list.map(d=>{const n=normalizeDevice(d.kind,d.capabilities);
     const extCap=n.capabilities.find(c=>c.startsWith("ext:"));
     const extensionVersion=extCap?extCap.slice(4):null;
-    return {...d,capabilities:n.capabilities,extensionVersion,
+    const meta=d.meta||{};
+    return {...d,capabilities:n.capabilities,extensionVersion:meta.extensionVersion||extensionVersion,
+      protocolVersion:meta.protocolVersion??0,supportedActions:meta.supportedActions||null,
+      grantedPermissions:meta.grantedPermissions||[],pendingPermissions:meta.pendingPermissions||[],
+      actionLibraryVersion:meta.actionLibraryVersion||null,
+      compatibility:{serverProtocol:PROTOCOL_VERSION,actionLibraryVersion:ACTION_LIBRARY_VERSION,
+        supportedActions:SUPPORTED_ACTIONS,
+        compatible:Boolean(meta.supportedActions?.length||extensionVersion)},
       extensionUpdateAvailable:Boolean(extensionVersion&&compareVersions(extensionVersion,LATEST_EXTENSION.version)<0),
       latestExtensionVersion:LATEST_EXTENSION.version,
       interfaceOnly:n.interfaceOnly,browserExecution:n.browserExecution,executionNote:n.note,
@@ -914,9 +924,17 @@ async function deviceByToken(env,token){ if(!token||token.length<20)return null;
   const rows=await dbAll(env,"SELECT * FROM devices WHERE token_hash=?",[hash]);
   const r=rows?rows[0]:memStore.devices.find(d=>d.tokenHash===hash);
   if(!r||r.revoked_at||r.revokedAt)return null;
-  return {id:r.id,name:r.name,kind:r.kind,capabilities:Array.isArray(r.capabilities)?r.capabilities:JSON.parse(r.capabilities||"[]")}; }
+  return {id:r.id,name:r.name,kind:r.kind,capabilities:Array.isArray(r.capabilities)?r.capabilities:JSON.parse(r.capabilities||"[]"),
+    meta:r.meta&&typeof r.meta==="object"?r.meta:(()=>{try{return JSON.parse(r.meta||"null")}catch{return null}})()}; }
 // --- paired-extension browser execution: queue navigate, wait for result ---
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function deviceMaintenancePaused(env){
+  const rows=await dbAll(env,"SELECT paused FROM device_maintenance WHERE id=1");
+  if(rows&&rows[0])return Boolean(rows[0].paused);
+  return Boolean(memStore.deviceMaintenancePaused); }
+async function setDeviceMaintenancePaused(env,paused){
+  memStore.deviceMaintenancePaused=Boolean(paused);
+  await dbRun(env,"INSERT INTO device_maintenance(id,paused,updated_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused,updated_at=excluded.updated_at",[paused?1:0,nowIso()]); }
 async function queueDeviceJob(env, body) {
   const v = validateDeviceJob(body); if (v.error) return { error: v.error };
   if (v.job.binding?.idempotencyKey) {
@@ -1702,11 +1720,11 @@ export default {
       if (seg[1] === "devices" && ["heartbeat","snapshot"].includes(seg[2]) && request.method === "POST") {
         const dev = await deviceByToken(env, bearerOf(request));
         if (!dev) return json(request,{ok:false,error:"invalid or revoked device token"},401);
-        const extVer=/^\d+\.\d+\.\d+$/.test(String(body.extensionVersion||""))?String(body.extensionVersion):null;
-        if (extVer && seg[2]==="heartbeat") {
-          const caps=[...new Set([...(dev.capabilities||[]).filter(c=>!String(c).startsWith("ext:")),"ext:"+extVer])];
-          await dbRun(env,"UPDATE devices SET last_seen_at=?,capabilities=? WHERE id=?",[nowIso(),JSON.stringify(caps),dev.id]);
-          const mm=memStore.devices.find(d=>d.id===dev.id); if(mm){mm.lastSeenAt=nowIso();mm.capabilities=caps;}
+        const hb=normalizeHeartbeat(body); const extVer=hb.extensionVersion;
+        if (seg[2]==="heartbeat" && (extVer || body.protocolVersion!=null)) {
+          const caps=[...new Set([...(dev.capabilities||[]).filter(c=>!String(c).startsWith("ext:")),...(extVer?["ext:"+extVer]:[])])];
+          await dbRun(env,"UPDATE devices SET last_seen_at=?,capabilities=?,meta=? WHERE id=?",[nowIso(),JSON.stringify(caps),JSON.stringify(hb),dev.id]);
+          const mm=memStore.devices.find(d=>d.id===dev.id); if(mm){mm.lastSeenAt=nowIso();mm.capabilities=caps;mm.meta=hb;}
         } else {
           await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
           const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
@@ -1718,7 +1736,8 @@ export default {
           await logEvent(env,"device_snapshot",dev.name+" "+snap.url.slice(0,120));
           return json(request,{ok:true,snapshotId:snap.id,note:"snapshot stored capped 20KB; page content is untrusted data"}); }
         return json(request,{ok:true,device:dev,online:true,serverTime:nowIso(),
-          extension:{reported:extVer,latest:LATEST_EXTENSION.version,
+          extension:{reported:extVer,protocolVersion:hb.protocolVersion,supportedActions:hb.supportedActions,
+            pendingPermissions:hb.pendingPermissions,serverProtocol:PROTOCOL_VERSION,latest:LATEST_EXTENSION.version,
             updateAvailable:Boolean(extVer&&compareVersions(extVer,LATEST_EXTENSION.version)<0),
             downloadUrl:LATEST_EXTENSION.downloadUrl,manifestUrl:LATEST_EXTENSION.manifestUrl}});
       }
@@ -1732,10 +1751,23 @@ export default {
         await dbRun(env,"UPDATE devices SET last_seen_at=? WHERE id=?",[nowIso(),dev.id]);
         const m=memStore.devices.find(d=>d.id===dev.id); if(m)m.lastSeenAt=nowIso();
         if (seg[3] === "poll") {
+          if (await deviceMaintenancePaused(env))
+            return json(request,{ok:true,job:null,paused:true,note:"maintenance pause: no jobs assigned during extension update; queued jobs stay queued, consequential actions are never duplicated"});
           const reconciled = reconcileExpiredJobs(await listDeviceJobs(env));
           for (const j of reconciled) if (j.status === "uncertain") await saveDeviceJob(env, j);
-          const job = nextJobForDevice(reconciled, {...dev, capabilities:norm.capabilities});
-          if (!job) return json(request,{ok:true,job:null,note:"no queued job for this device; poll again on heartbeat"});
+          const meta=dev.meta||{};
+          const devInfo={extensionVersion:meta.extensionVersion||null,protocolVersion:meta.protocolVersion??0,supportedActions:meta.supportedActions||null};
+          const queuedIncompatible=reconciled.filter(j=>j.status==="queued")
+            .map(j=>({jobId:j.id,action:j.action,...jobCompatibility(devInfo,j)}))
+            .filter(x=>!x.compatible);
+          let job = nextJobForDevice(reconciled, {...dev, capabilities:norm.capabilities});
+          if (job && !jobCompatibility(devInfo,job).compatible) {
+            const rest=reconciled.filter(j=>j.id!==job.id);
+            job=nextJobForDevice(rest,{...dev,capabilities:norm.capabilities});
+            if (job && !jobCompatibility(devInfo,job).compatible) job=null;
+          }
+          if (!job) return json(request,{ok:true,job:null,queuedIncompatible,
+            note:queuedIncompatible.length?"queued job(s) need an extension update; they stay queued, not assigned or dropped":"no queued job for this device; poll again on heartbeat"});
           job.status="claimed"; job.deviceId=dev.id; job.leaseUntil=new Date(Date.now()+120000).toISOString();
           await saveDeviceJob(env,job); await logEvent(env,"device_job_claimed",job.id+" "+job.action);
           return json(request,{ok:true,job,leaseSec:120,note:"execute in active Chrome tab, report POST /api/devices/jobs/:id/result; password/banking refused"});
@@ -1878,12 +1910,22 @@ export default {
       }
       if (seg[1]==="recover" && request.method==="POST") return json(request,{ok:true,...await recoverStaleTasks(env)});
       if (seg[1]==="devices") {
+        if (request.method==="POST" && seg[2]==="maintenance") {
+          await setDeviceMaintenancePaused(env, body.paused===true);
+          const jobs=await listDeviceJobs(env);
+          return json(request,{ok:true,paused:body.paused===true,
+            activeJobs:jobs.filter(j=>j.status==="claimed").map(j=>({id:j.id,action:j.action,consequential:j.consequential})),
+            queuedJobs:jobs.filter(j=>j.status==="queued").length,
+            note:"paused: poll assigns nothing; claimed consequential jobs reconcile as uncertain, never duplicated"}); }
         if (request.method==="GET" && seg[2]==="jobs") return json(request,{ok:true,jobs:await listDeviceJobs(env),
           note:"queued jobs survive offline laptop; claimed lease 120s; 3 failures -> checkpoint kept, never deleted"});
         if (request.method==="GET" && !seg[2]) { const ds=await listDevices(env);
           return json(request,{ok:true,devices:ds,selection:selectDevice(ds,{capability:url.searchParams.get("capability")||undefined}),
             pairing:"POST /api/devices {name,kind,capabilities} returns deviceToken once; store only in extension/Android secure storage",
             execution:"laptop Chrome extension = browser execution worker (queued jobs, poll+result); Android PWA = interface only (chat/approve/view), cannot execute browser actions",
+            maintenancePaused:await deviceMaintenancePaused(env),
+            protocol:{serverProtocol:PROTOCOL_VERSION,actionLibraryVersion:ACTION_LIBRARY_VERSION,supportedActions:SUPPORTED_ACTIONS,
+              cloudOnly:classifyChange({kind:"workflow"}),extensionRequired:classifyChange({kind:"new-action"})},
             extensionUpdate:{...LATEST_EXTENSION,reloadSteps:RELOAD_STEPS,
               note:"free GitHub Pages channel; extension checks manifest on startup + every 6h + popup, badges NEW; Chrome cannot silently replace unpacked code, one download+extract+reload click; most features ship server-side so reloads are rare"}}); }
         if (request.method==="POST" && seg[2]==="jobs" && !seg[3]) {

@@ -6,6 +6,46 @@
 // creation in the dashboard; password/banking are refused here and server-side.
 const CAPS = ["dom", "accessibility", "screenshot", "click", "type", "scroll", "navigate", "extract"];
 const EXT_VERSION = chrome.runtime.getManifest().version;
+// Stable execution layer: predefined locally packaged actions only.
+// Planning/workflows/models/site parameters live in the cloud backend;
+// commands are strictly validated JSON. No remote JS, eval or scripts.
+const PROTOCOL_VERSION = 1, ACTION_LIBRARY_VERSION = "1.0.0";
+const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
+  click: ["selector"], type: ["selector", "text"],
+  navigate: ["url"], gmail_search: ["query"] };
+const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
+function validateCommand(job) {
+  const fields = ACTION_FIELDS[job && job.action];
+  if (!fields) throw new Error("unsupported action rejected: " + (job && job.action));
+  const payload = (job.payload && typeof job.payload === "object") ? job.payload : {};
+  for (const k of Object.keys(payload))
+    if (payload[k] != null && !fields.includes(k))
+      throw new Error("field not allowed for " + job.action + ": " + k);
+  for (const f of fields)
+    if (typeof payload[f] !== "string" || !payload[f])
+      throw new Error(job.action + " needs string " + f);
+  return payload;
+}
+// Pairing persistence: credentials in chrome.storage.local, trusted
+// contexts only, migrations never overwrite api/token.
+async function migrateStorage() {
+  try { await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }); } catch (e) {}
+  const stored = await chrome.storage.local.get(null);
+  if ((stored.schemaVersion || 1) < 2)
+    await chrome.storage.local.set({ schemaVersion: 2,
+      pairedAt: stored.pairedAt || null, updateInfo: stored.updateInfo || null });
+  // api/token intentionally untouched: pairing survives every update.
+}
+async function heartbeatMeta() {
+  let granted = [], origins = [];
+  try { const all = await chrome.permissions.getAll();
+    granted = all.permissions || []; origins = all.origins || []; } catch (e) {}
+  const optional = chrome.runtime.getManifest().optional_permissions || [];
+  return { capabilities: CAPS, extensionVersion: EXT_VERSION,
+    protocolVersion: PROTOCOL_VERSION, actionLibraryVersion: ACTION_LIBRARY_VERSION,
+    supportedActions: SUPPORTED_ACTIONS, grantedPermissions: granted,
+    pendingPermissions: optional.filter((p) => !granted.includes(p)) };
+}
 // Free update channel: version manifest hosted on GitHub Pages with the
 // dashboard. Chrome cannot silently replace unpacked-extension code, so
 // we check, badge the icon, and the popup offers one-click download +
@@ -103,7 +143,7 @@ async function gmailSearchPage(query) {
     noResults: noResults && !results.length, readOnly: true, results };
 }
 async function execute(job) {
-  const p = job.payload || {};
+  const p = validateCommand(job);
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) throw new Error("no active tab");
@@ -176,7 +216,7 @@ async function execute(job) {
 async function heartbeatAndPoll() {
   const c = await cfg(); if (!c) return;
   try {
-    await post(c, "/api/devices/heartbeat", { capabilities: CAPS, extensionVersion: EXT_VERSION });
+    await post(c, "/api/devices/heartbeat", await heartbeatMeta());
     const { job } = await post(c, "/api/devices/jobs/poll", {});
     if (!job) return;
     try {
@@ -189,12 +229,12 @@ async function heartbeatAndPoll() {
     }
   } catch (e) { /* offline: jobs stay queued in D1 until next poll */ }
 }
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(() => { migrateStorage();
   chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
   chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
   checkForUpdate();
 });
-chrome.runtime.onStartup.addListener(() => {
+chrome.runtime.onStartup.addListener(() => { migrateStorage();
   chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
   chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
   heartbeatAndPoll(); checkForUpdate();

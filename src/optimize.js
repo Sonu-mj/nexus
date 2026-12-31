@@ -1,3 +1,4 @@
+import { validateCommand } from "./extension-protocol.js";
 // NEXUS capability optimisation: pure deterministic logic, zero quota.
 // Goal: measurably better selection/retrieval/planning/recovery, not more
 // features. Every function is benchmarked in scripts/benchmark-optimize.mjs
@@ -266,6 +267,8 @@ export function validateDeviceJob(body = {}) {
   const action = String(body.action || "");
   if (!JOB_ACTIONS[action]) return { error: "action must be one of " + Object.keys(JOB_ACTIONS).join("|") };
   const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
+  const cmd = validateCommand({ action, payload });
+  if (cmd.error) return { error: cmd.error };
   const consequential = ["click", "type", "navigate"].includes(action);
   // gmail_search is read-only (types into Gmail search, extracts row metadata,
   // never sends/deletes/modifies) but still needs explicit user approval.

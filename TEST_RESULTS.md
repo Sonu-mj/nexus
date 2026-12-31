@@ -205,3 +205,13 @@ tests/extension-update.test.js 4/4: semver compare/status, untrusted
 manifest origin refused, hosted manifest == extension manifest ==
 LATEST_EXTENSION version, heartbeat version report + outdated flag +
 bad version ignored. Full suite 177/177 (173 preserved). Rs 0.
+
+## 2026-12-31 extension maintenance acceptance
+tests/extension-maintenance.test.js 8/8: strict commands/no eval,
+cloud workflow+model change no reload, heartbeat protocol/actions/
+pending permissions + legacy compat, unsupported gmail_search on
+v1.1 queued not assigned with explanation + unknown action 400,
+maintenance pause assigns nothing + idempotency no duplicate,
+pairing migration preserves credential, signed release verifies and
+tampered version/hash/origin/archive rejected, interrupted-update
+recovery + optional permission explicit-only. Full suite 185/185.

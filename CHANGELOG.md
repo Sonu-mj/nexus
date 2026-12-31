@@ -1,4 +1,6 @@
 # Changelog
+## 2026-12-31 extension maintenance v1.4.0
+Stable action library protocol v1, compatibility heartbeat, pairing-safe migrations, optional permissions, signed verified Update-Nexus.ps1 with rollback, dashboard compatibility detail. Tests 185/185, Rs 0.
 ## 2026-12-31 browser intent
 Open email/example.com goals queue navigate jobs to paired Chrome extension and verify observed page title; extension v1.1.0 new-tab navigate with title report, 30s poll.
 ## 0.1.0 - 30 Dec 2026

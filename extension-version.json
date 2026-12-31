@@ -1,9 +1,34 @@
 {
   "name": "NEXUS Companion",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "downloadUrl": "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
-  "notes": "Auto-update check + badge, Gmail read-only search, new-tab navigate. Extract over the same folder, then reload in chrome://extensions. Pairing token is kept.",
+  "notes": "Stable action library protocol v1, compatibility heartbeat, verified signed updater (Update-Nexus.ps1). Cloud workflows/models need no reload; extension update only for new action/permission. Pairing token kept.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
-  "channel": "github-pages"
+  "channel": "github-pages",
+  "protocolVersion": 1,
+  "actionLibraryVersion": "1.0.0",
+  "files": [
+    "manifest.json",
+    "background.js",
+    "popup.html",
+    "popup.js",
+    "README.md"
+  ],
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "optionalPermissions": [
+    "notifications"
+  ],
+  "hostPermissions": [
+    "https://nexus-api.crazzyjadu.workers.dev/*",
+    "https://sonu-mj.github.io/*"
+  ],
+  "sha256": "c309155225d5d4bcda61c57299937a6365b62839151046f0184d53129b4132a9",
+  "signature": "Mu2zCXAuyjmZtY35hHpU6mois5tW8WXfmEiIZoqaXys20rXF8rPVTkvd5+nnJCsmwkEeiovZ7dlSwTPjz8QfbA=="
 }
