@@ -15,6 +15,23 @@ reasoning deltas do not disarm it), timing chip always shows First
 token, frontend token renders coalesced 50ms. Evidence: mocked
 tests/instant-chat.test.js 12/12; live owner timing unverified until
 retry. Live /models ranked groq gpt-oss-20b first (live-verified).
+## 1 Jan 2027 NEXUS Flows chained workflow engine (mocked; live owner run pending)
+Declarative DAG flows (max 12 steps, max 3 parallel/wave, 1 retry,
+token/Neuron/subrequest budgets, cycle rejection) checkpointed in D1
+workflow_defs/runs/steps, tick = one wave, master */15 cron resumes +
+scheduled starts with IST quiet hours. Adapters: llm_task (skill slug,
+structured JSON), deep_research, web_watch SHA-256 0-token
+short-circuit, chrome_browse device dispatch/waiting_device,
+studio_artifact (pptx JSON/docx/pdf-brief/image neuron guard),
+workspace_read/draft (draft only, never auto-send), drive_save honest
+queued/saved, notify push+Telegram, approval_gate mandatory direct
+dependency before every external write (single-use, hash-bound,
+replay 409). Step outputs fenced <untrusted_step_output> on
+substitution. NL compiler (model first, Hinglish heuristic fallback)
++ 4 starter templates. UI My Space > Flows + composer Run Flow, step
+card inspector approve/retry/cancel. Encrypted Drive metadata sync
+queued/pending-key honest; tables in daily backup list. Detail
+FLOWS.md. Evidence mocked tests/flows.test.js 9/9, full suite 466/466.
 
 ## 1 Jan 2027 Instant chat performance (mocked; live owner check pending)
 Stage-first SSE (TransformStream) for normal chat, true delta streaming

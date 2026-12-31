@@ -602,6 +602,7 @@ registerWorkspace({
     let autopilotError = "", autopilotBusy = "";
     // Artifacts state is RAM-only, zero-local: null = not loaded yet.
     let artifacts = null, artifactsError = "", artifactsBusy = "";
+    let flowsData = null, flowsBusy = "", flowsDraft = null, flowsRun = null;
     let artifactPreviewId = "";
     const artifactFormat = a => String(a?.format || "md").toLowerCase();
     const artifactIsText = a => ["html", "slides", "md", "markdown",
@@ -683,6 +684,7 @@ registerWorkspace({
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
       ["autopilot", "Autopilot", "Briefings and watchers, quiet 23:00-07:00 IST"],
+      ["flows", "Flows", "Chained automations, approval before every write"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
       ["privacy", "Privacy", "Private by default, secrets never stored in memory"],
       ["security", "Security", "Revocable session, approval first"]
@@ -741,6 +743,52 @@ registerWorkspace({
       if (id === "studio") return `<p class="fine">Documents and images stay in volatile RAM until download or explicit Drive save.</p>
         <div class="task-actions">${[["pdf","PDF"],["word","Word"],["ppt","PPT"],["image-edit","Image Edit"],["generate","Generate Image"]].map(([t,l]) =>
           `<button class="quiet-btn" data-open-studio="${t}">${l}</button>`).join("")}</div>`;
+      if (id === "flows") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to build and run live Flows. Nothing sample is run.</p>`;
+        if (flowsData === null && !flowsBusy) queueMicrotask(() => loadFlows());
+        const stepCard = s => `<div class="list-item flow-step">
+          <strong>${escapeHtml(s.title)}</strong>
+          <small>${escapeHtml(s.adapter)} - ${escapeHtml(s.status.replace(/_/g, " "))}${s.elapsedMs != null ? ` - ${s.elapsedMs}ms` : ""}${s.tokens ? ` - ${s.tokens} tok` : ""}</small>
+          ${s.error ? `<small>${escapeHtml(s.error)}</small>` : ""}
+          ${s.output != null ? `<details><summary>Output</summary><pre class="flow-out">${escapeHtml(typeof s.output === "string" ? s.output : JSON.stringify(s.output, null, 1)).slice(0, 2000)}</pre></details>` : ""}
+          ${s.status === "failed" ? `<div class="task-actions"><button class="quiet-btn" data-flow-retry="${escapeHtml(s.stepId)}">Retry step</button></div>` : ""}
+        </div>`;
+        const run = flowsRun;
+        return `<p class="fine">Chained automations across research, Studio, Workspace, Drive and notify. Every external write pauses for your single-use approval. Quiet hours 23:00-07:00 IST for scheduled flows.</p>
+        <form id="flowCompileForm" class="memory-edit">
+          <label class="fine">Create Flow with AI (English / Hinglish)
+          <input name="text" maxlength="500" required placeholder="Every morning check emails and calendar, brief banao, notify me"></label>
+          <button class="primary-btn" type="submit" ${flowsBusy ? "disabled" : ""}>Compile flow</button>
+        </form>
+        ${flowsDraft ? `<div class="list-item"><strong>${escapeHtml(flowsDraft.flow.name)}</strong>
+          <small>${flowsDraft.flow.steps.length} steps - est ${flowsDraft.cost.tokensEst} tokens, ${flowsDraft.cost.neuronsEst} neurons (${escapeHtml(flowsDraft.source)})</small>
+          <small>${flowsDraft.flow.steps.map(s => escapeHtml(s.title)).join(" -> ")}</small>
+          <div class="task-actions"><button class="primary-btn" data-flow-save>Save flow</button>
+          <button class="quiet-btn" data-flow-discard>Discard</button></div></div>` : ""}
+        <p class="fine"><strong>Starter templates</strong></p>
+        <div class="list">${(flowsData?.templates || []).map(t => `<div class="list-item">
+          <strong>${escapeHtml(t.name)}</strong><small>${escapeHtml(t.description)}</small>
+          <div class="task-actions"><button class="quiet-btn" data-flow-run="${escapeHtml(t.id)}" ${flowsBusy ? "disabled" : ""}>Run</button></div></div>`).join("")}</div>
+        <p class="fine"><strong>Your flows</strong></p>
+        <div class="list">${(flowsData?.flows || []).map(f => `<div class="list-item">
+          <strong>${escapeHtml(f.name)}</strong>
+          <small>${f.steps.length} steps${f.schedule?.enabled ? ` - every ${f.schedule.intervalMinutes} min` : ""} - Drive: ${escapeHtml(f.driveStatus || "pending")}</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-flow-run="${escapeHtml(f.id)}" ${flowsBusy ? "disabled" : ""}>Run</button>
+            <button class="quiet-btn" data-flow-schedule="${escapeHtml(f.id)}">${f.schedule?.enabled ? "Pause schedule" : "Schedule daily"}</button>
+            <button class="quiet-btn" data-flow-delete="${escapeHtml(f.id)}">Delete</button>
+          </div></div>`).join("") || `<p class="fine">No saved flows yet. Compile one above or run a template.</p>`}</div>
+        ${run ? `<p class="fine"><strong>Run: ${escapeHtml(run.name)} - ${escapeHtml(run.status.replace(/_/g, " "))}</strong>
+          <small>${run.tokensUsed} tokens - ${run.neuronsUsed} neurons</small></p>
+          ${run.note ? `<p class="fine">${escapeHtml(run.note)}</p>` : ""}
+          ${run.error ? `<p class="fine">${escapeHtml(run.error)}</p>` : ""}
+          <div class="list flow-steps">${run.steps.map(stepCard).join("")}</div>
+          <div class="task-actions">
+            ${run.status === "waiting_approval" ? `<button class="primary-btn" data-flow-approve>Approve &amp; continue</button>` : ""}
+            ${["running", "queued", "waiting_device"].includes(run.status) ? `<button class="quiet-btn" data-flow-tick>Continue (tick)</button>` : ""}
+            ${!["completed", "failed", "cancelled"].includes(run.status) ? `<button class="quiet-btn" data-flow-cancel>Cancel run</button>` : ""}
+          </div>` : ""}`;
+      }
       if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
       if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
         ["Personal files", "Never opened without you"]]);
@@ -1176,6 +1224,96 @@ registerWorkspace({
         </div>`).join("") || `<p class="fine">Nothing remembered right now.</p>`}</div>
         <p class="fine">${ctx.hasSession() ? "Corrections, disable and remove save to your NEXUS backend (D1) and apply from the next conversation." : "Sign in to load and edit live memory. Sample rows above are not saved anywhere."}</p>`;
     };
+    // Flows: live defs/runs only, RAM state, zero-local. Tick loop while
+    // the pane is open; the */15 cron resumes background runs.
+    const loadFlows = async () => {
+      if (!ctx.hasSession() || flowsBusy) return;
+      flowsBusy = "load";
+      try {
+        flowsData = await ctx.live.flows();
+        const runs = await ctx.live.flowRuns().catch(() => ({ runs: [] }));
+        if (!flowsRun && runs.runs?.[0]) flowsRun = runs.runs[0];
+      } catch (err) { note.text = `Flows failed to load: ${err.message}`; }
+      flowsBusy = ""; renderRows();
+    };
+    const flowTickLoop = async (run) => {
+      flowsRun = run; renderRows();
+      let ticks = 0;
+      while (["running", "queued"].includes(flowsRun.status) && ticks++ < 12) {
+        const out = await ctx.live.flowTick(flowsRun.id);
+        flowsRun = out.run; renderRows();
+      }
+      if (flowsRun.status === "waiting_device")
+        note.text = "Queued for Laptop (offline) - will run when online. Cron resumes it.";
+      else if (flowsRun.status === "waiting_approval")
+        note.text = "Approval needed before the next external write.";
+      renderRows();
+    };
+    const bindFlows = () => {
+      const form = list.querySelector("#flowCompileForm");
+      if (form) form.onsubmit = async e => {
+        e.preventDefault();
+        const text = form.querySelector("input").value.trim();
+        if (!text) return;
+        flowsBusy = "compile"; renderRows();
+        try { flowsDraft = await ctx.live.flowCompile(text);
+          note.text = "Compiled. Review the steps and cost, then save.";
+        } catch (err) { note.text = `Compile failed: ${err.message}`; }
+        flowsBusy = ""; renderRows();
+      };
+      list.querySelector("[data-flow-save]")?.addEventListener("click", async () => {
+        try { await ctx.live.flowCreate(flowsDraft.flow); flowsDraft = null;
+          flowsData = null; note.text = "Flow saved to D1.";
+        } catch (err) { note.text = `Save failed: ${err.message}`; }
+        renderRows();
+      });
+      list.querySelector("[data-flow-discard]")?.addEventListener("click", () => {
+        flowsDraft = null; renderRows(); });
+      list.querySelectorAll("[data-flow-run]").forEach(b => b.onclick = async () => {
+        flowsBusy = "run"; renderRows();
+        try { const out = await ctx.live.flowRun(b.dataset.flowRun);
+          flowsData = null; flowsBusy = "";
+          await flowTickLoop(out.run);
+        } catch (err) { note.text = `Run failed: ${err.message}`; flowsBusy = ""; renderRows(); }
+      });
+      list.querySelectorAll("[data-flow-schedule]").forEach(b => b.onclick = async () => {
+        const f = (flowsData?.flows || []).find(x => x.id === b.dataset.flowSchedule);
+        if (!f) return;
+        try { await ctx.live.flowPatch(f.id, { ...f,
+            schedule: f.schedule?.enabled ? { ...f.schedule, enabled: false }
+              : { enabled: true, intervalMinutes: 1440, urgent: false } });
+          flowsData = null; note.text = "Schedule updated (quiet 23:00-07:00 IST).";
+        } catch (err) { note.text = `Schedule failed: ${err.message}`; }
+        renderRows();
+      });
+      list.querySelectorAll("[data-flow-delete]").forEach(b => b.onclick = async () => {
+        try { await ctx.live.flowDelete(b.dataset.flowDelete); flowsData = null;
+          note.text = "Flow deleted.";
+        } catch (err) { note.text = `Delete failed: ${err.message}`; }
+        renderRows();
+      });
+      list.querySelector("[data-flow-approve]")?.addEventListener("click", async () => {
+        try { const out = await ctx.live.flowApprove(flowsRun.id);
+          await flowTickLoop(out.run);
+        } catch (err) { note.text = `Approve failed: ${err.message}`; renderRows(); }
+      });
+      list.querySelector("[data-flow-tick]")?.addEventListener("click", async () => {
+        try { const out = await ctx.live.flowTick(flowsRun.id);
+          await flowTickLoop(out.run);
+        } catch (err) { note.text = `Tick failed: ${err.message}`; renderRows(); }
+      });
+      list.querySelector("[data-flow-cancel]")?.addEventListener("click", async () => {
+        try { const out = await ctx.live.flowCancel(flowsRun.id);
+          flowsRun = out.run; note.text = "Run cancelled.";
+        } catch (err) { note.text = `Cancel failed: ${err.message}`; }
+        renderRows();
+      });
+      list.querySelectorAll("[data-flow-retry]").forEach(b => b.onclick = async () => {
+        try { const out = await ctx.live.flowRetry(flowsRun.id, b.dataset.flowRetry);
+          await flowTickLoop(out.run);
+        } catch (err) { note.text = `Retry failed: ${err.message}`; renderRows(); }
+      });
+    };
     const renderRows = () => {
       el.querySelector("#spaceNote").textContent = note.text;
       list.innerHTML = rows.map(([id, title, sub]) => `
@@ -1190,6 +1328,7 @@ registerWorkspace({
         const studio = await import("./studio/studio-ui.js");
         studio.openStudio(b.dataset.openStudio);
       });
+      bindFlows();
       list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
         openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
       });

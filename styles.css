@@ -729,3 +729,13 @@ html,body{height:var(--app-height,100dvh)}
   white-space:nowrap;min-width:0;flex:1}
 .tab-lease-chip button{flex:none;border-radius:999px;padding:5px 14px;
   font-weight:650;background:var(--text);color:var(--bg,#fff);cursor:pointer}
+
+/* NEXUS Flows step cards: vertical pipeline, zero horizontal overflow */
+.flow-steps { display: flex; flex-direction: column; gap: 8px; max-width: 100%; }
+.flow-step { max-width: 100%; overflow-x: hidden; overflow-wrap: anywhere; }
+.flow-step small { display: block; }
+.flow-out { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%;
+  overflow-x: hidden; font-size: 12px; }
+@media (max-width: 768px) {
+  .flow-steps, .flow-step { width: 100%; }
+}

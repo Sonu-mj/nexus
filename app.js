@@ -755,6 +755,17 @@ composer.querySelector("[data-deep-toggle]")?.addEventListener("click", () => {
     ? "APEX on: 2 model families + verifier. Uses more free quota."
     : "";
 });
+composer.querySelector("[data-open-flows]")?.addEventListener("click", () => {
+  plusMenu.hidden = true;
+  ctx.open("memory");
+  let tries = 0;
+  const openFlowsRow = () => {
+    const row = document.querySelector('[data-row="flows"]');
+    if (row) { if (row.getAttribute("aria-expanded") !== "true") row.click(); return; }
+    if (++tries < 20) setTimeout(openFlowsRow, 150);
+  };
+  setTimeout(openFlowsRow, 150);
+});
 composer.querySelectorAll("[data-open-studio]").forEach(b =>
   b.addEventListener("click", async () => {
     plusMenu.hidden = true;
