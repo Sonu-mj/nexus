@@ -331,3 +331,5 @@ Daily Driver v1.0 (2026-12-31): freeze on, evaluation running from 2026-12-31, G
 
 ## 31 Dec 2026 DreamPrompting disabled
 Retest HTTP 429 again. Temporarily disabled from routing/catalog/discovery; health disabled/modelCount 0; secret kept; registry disabled-temporarily-429-pending-live-test, tested=false. Re-enable only after successful explicit live test. Tests 212/212.
+
+Daily operation mode (2026-12-31): src/daily-operation.js, journal/recurring failures/time-saved evidence-labelled, GET /api/daily-driver/journal + POST journal/entry, status includes operation+journal, dashboard updated. Reliability first; security/Rs0 unchanged. Tests 217/217.

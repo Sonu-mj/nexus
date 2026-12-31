@@ -38,11 +38,11 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="improveAction('experience')">Save Experience</button><button class="ghost" onclick="improveAction('learn')">Learn Workflows</button><button class="ghost" onclick="improveAction('report')">Daily Report</button><button class="ghost" onclick="improveAction('regression')">Regression Test</button><button class="ghost" onclick="improveAction('discover')">Discover Providers</button><button class="ghost" onclick="improveAction('inspect')">Inspect Own Source</button>
 <pre id="improveout">Experience memory, measured benchmarks, recurring failures, branch proposals. Deploy needs your approval + regression pass. Cron daily 09:00 IST, no quota spent.</pre>
 <small>Never blind production edits. Candidates stay disabled until official free verification. Rs 0.</small></section>
-<section class="card"><h2>Daily Driver v1.0</h2><div id="daily">-</div>
+<section class="card"><h2>Daily Driver v1.0 - Daily Operation</h2><div id="daily">-</div>
 <button onclick="loadDaily()">Refresh Evaluation</button>
 <select id="dailyfb"><option value="5">5 great</option><option value="4">4 good</option><option value="3">3 ok</option><option value="2">2 weak</option><option value="1">1 bad</option></select>
 <button class="ghost" onclick="dailyFeedback()">Save Feedback</button>
-<pre id="dailyout">Feature freeze on. 7-day real-use evaluation running from 31 Dec 2026. Tracks success, quality, mistakes, latency, resources, feedback. Optimization evidence-only. Rs 0.</pre></section>
+<pre id="dailyout">Daily operation mode: learns from actual conversations, tasks, corrections, approvals, rejections. Journal + recurring failures + time saved (estimates labelled). Reliability first. Security/spending unchanged, Rs 0.</pre></section>
 <section class="card"><h2>Adaptive Learning</h2><div id="learn">-</div>
 <input id="learntext" placeholder="Teach once: Never use em dash, use hyphen. Keep answers short.">
 <button onclick="learnAction('observe')">Learn From This</button><button class="ghost" onclick="learnAction('demo')">Demo: Correction in New Session</button>
@@ -231,7 +231,7 @@ async function devGenerate(){if(!devProject)await devCreate();
 
 async function loadDaily(){try{const d=await api('/api/daily-driver/status');
  $('daily').innerHTML='<small>freeze v'+d.dailyDriver.version+' | '+d.evaluation.status+' | tasks '+d.report.totals.tasks+' | success '+(d.report.totals.successRate??'-')+' | feedback '+(d.report.totals.feedback??'-')+' | cost Rs '+d.report.totals.costRs+'</small>';
- $('dailyout').textContent=JSON.stringify({evaluation:d.evaluation.metrics,optimizations:d.report.optimizations,routing:d.routing.filter(r=>r.samples>=5)},null,1);
+ $('dailyout').textContent=JSON.stringify({mode:d.operation.mode,priority:d.operation.priority,evaluation:d.evaluation.metrics,journal:d.journal.days,recurringFailures:d.journal.recurringFailures,timeSaved:d.journal.timeSaved,nextPriorities:d.journal.nextPriorities,optimizations:d.report.optimizations},null,1);
 }catch(e){$('dailyout').textContent='Daily Driver unreachable: '+e.message}}
 async function dailyFeedback(){const r=await api('/api/daily-driver/feedback',{method:'POST',body:JSON.stringify({rating:Number($('dailyfb').value)})});
  $('dailyout').textContent=JSON.stringify(r,null,1);loadDaily()}

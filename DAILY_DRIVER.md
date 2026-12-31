@@ -34,3 +34,27 @@ Frozen 2026-12-31. Strictly Rs 0. Existing functionality and tests preserved.
 - Routing: per provider/model adjustment only with 5+ measured samples,
   capped at +/-0.25; insufficient evidence means no change.
 - Security, permission and consequential changes always need approval.
+
+## Daily operation mode (entered 2026-12-31)
+- Priority: reliability, then useful outcomes, then features. Security and
+  spending restrictions unchanged (auth fail-closed, approvals one-time
+  scoped, secrets never journalled, strictly Rs 0, never paid fallback).
+- Learns from actual conversations, tasks, corrections, approvals,
+  rejections and feedback already recorded in D1/memory.
+- `GET /api/daily-driver/journal?date=YYYY-MM-DD` (auth): per-day journal
+  (conversation/message/task counts, completed/failed/blocked, corrections
+  redacted, approvals, rejections, feedback average, daily metrics),
+  recurring failures, time saved, next reliability priorities.
+  Counts + short redacted summaries only; no raw conversation bodies.
+- Recurring failures: same normalized signature 2+ times across tasks,
+  experience or corrections; safe action is a deterministic verification
+  step; security/permission changes still need approval.
+- Time saved: only verified completed tasks count. Measured only when a
+  user-provided/measured manual baseline exists
+  (`POST /api/daily-driver/journal/entry {kind:"time-baseline",taskId,manualMinutes}`);
+  otherwise a category estimate, labelled not measured, low confidence.
+- `POST /api/daily-driver/journal/entry` (auth) also records actual
+  correction/approved/rejected evidence; secrets refused; approvals stay
+  one-time scoped, never permanent.
+- Dashboard Daily Driver panel shows mode, journal, recurring failures,
+  time saved and next priorities. Tests 217/217.

@@ -16,6 +16,7 @@ import { LATEST_EXTENSION, compareVersions, RELOAD_STEPS } from "./src/extension
 import { PROTOCOL_VERSION, ACTION_LIBRARY_VERSION, SUPPORTED_ACTIONS, normalizeHeartbeat, jobCompatibility, classifyChange } from "./src/extension-protocol.js";
 import { centralHealth, taskOutcome, retryBudget, dailySummary, evaluation7Day, WORKFLOW_TEMPLATES } from "./src/reliability.js";
 import { DAILY_DRIVER, freezeCheck, dailyImprovementReport, routingEvidence, verifiedTaskToSkill, sevenDayEvaluation } from "./src/daily-driver.js";
+import { DAILY_OPERATION, dailyJournal } from "./src/daily-operation.js";
 import { REMOVED_PROVIDERS, providerRemoved, backupKeyReport, classifyExecution, EXECUTION_AVAILABILITY, storageIntegrity, RELEASE_GATE } from "./src/stabilization.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
@@ -2638,6 +2639,21 @@ export default {
       if (seg[1] === "daily-driver") {
         const tasks = await listTasks(env).catch(()=>[]);
         const exp = await listExperience(env).catch(()=>[]);
+        // Daily operation journal inputs: actual records, counts/summaries only.
+        const convRows = await dbAll(env,"SELECT id,title,created_at,updated_at FROM conversations ORDER BY updated_at DESC LIMIT 200").catch(()=>null);
+        const conversations = convRows ? convRows.map(r=>({id:r.id,createdAt:r.created_at}))
+          : [...memStore.conversations.values()];
+        const msgRows = await dbAll(env,"SELECT role,created_at FROM messages ORDER BY created_at DESC LIMIT 1000").catch(()=>null);
+        const messages = msgRows ? msgRows.map(r=>({role:r.role,at:r.created_at})) : memStore.messages;
+        const learnings = await listLearnings(env).catch(()=>[]);
+        const apprRows = await dbAll(env,"SELECT action,status,created_at FROM approvals ORDER BY created_at DESC LIMIT 200").catch(()=>null);
+        const approvals = apprRows ? apprRows.map(r=>({action:r.action,status:r.status,at:r.created_at})) : memStore.approvals;
+        for (const e of exp) { const mm = String(e.detail||"").match(/manualMinutes=(\d+(?:\.\d+)?)/);
+          if (mm) { const t = tasks.find(x=>x.id===e.task);
+            if (t) { t.manualMinutes = Number(mm[1]);
+              t.baselineSource = /baselineSource=user-provided/.test(e.detail) ? "user-provided" : "user-estimate"; } } }
+        const journal = dailyJournal({conversations,messages,tasks,learnings,approvals,experience:exp,
+          date:url.searchParams.get("date")||null});
         const events = tasks.map(t=>({at:t.createdAt,outcome:taskOutcome(t).outcome,
           correct:t.result?.verified!==false,quality:t.result?.verification?.score!=null?t.result.verification.score*5:null,
           mistake:t.result?.error?String(t.result.error).slice(0,80):null,
@@ -2647,11 +2663,37 @@ export default {
           .concat(exp.filter(e=>e.kind==="feedback").map(e=>({at:e.at,outcome:"feedback",
             feedback:Number((String(e.detail).match(/rating=(\d)/)||[])[1])||null,requests:0})));
         if (seg[2] === "status" && request.method === "GET")
-          return json(request,{ok:true,dailyDriver:DAILY_DRIVER,
+          return json(request,{ok:true,dailyDriver:DAILY_DRIVER,operation:DAILY_OPERATION,
+            journal:{days:journal.days.slice(-7),recurringFailures:journal.recurringFailures,
+              timeSaved:journal.timeSaved,nextPriorities:journal.nextPriorities},
             evaluation:sevenDayEvaluation(events,url.searchParams.get("startedAt")||"2026-12-31T00:00:00Z"),
             report:dailyImprovementReport(events),
             routing:routingEvidence([...usage.values()]),
             skills:tasks.map(t=>verifiedTaskToSkill(t)).filter(x=>x.skill).map(x=>x.skill.name)});
+        if (seg[2] === "journal" && request.method === "GET")
+          return json(request,{ok:true,...journal});
+        if (seg[2] === "journal" && seg[3] === "entry" && request.method === "POST") {
+          // Actual-use evidence only; secrets refused; approvals never permanent.
+          const kind = String(body.kind||"");
+          if (containsSecret(JSON.stringify(body)))
+            return json(request,{ok:false,error:"refused: secrets never journalled"},400);
+          if (kind === "time-baseline") {
+            const mins = Number(body.manualMinutes);
+            if (!body.taskId || !(mins > 0)) return json(request,{ok:false,error:"taskId + manualMinutes>0 required"},400);
+            const saved = await recordExperience(env,{kind:"feedback",task:String(body.taskId),
+              detail:"manualMinutes="+mins+" baselineSource=user-provided "+String(body.note||"").slice(0,200),verified:true});
+            return json(request,{ok:true,saved:saved.id,evidence:"user-provided baseline; time saved now measured for this task"}); }
+          if (kind === "correction" || kind === "approved" || kind === "rejected") {
+            const saved = kind === "correction"
+              ? await learnFromMessage(env,String(body.message||body.learned||""),{context:"daily-operation"})
+              : [await saveLearning(env,normalizeEntry({system:"approval",key:body.action||"action",
+                  decision:kind,oneTime:true,durationHours:24,scope:body.action||"",
+                  scopeDetail:body.scopeDetail||"",risk:"high",source:"explicit",confidence:1,
+                  context:"daily-operation",learned:kind+" scope="+(body.action||"")+" "+String(body.detail||"").slice(0,150),
+                  evidence:"explicit user decision"},nowIso()).entry)].filter(Boolean);
+            return json(request,{ok:true,saved:saved.map(x=>x.id),
+              note:"journalled from actual use; approval stays one-time scoped, never permanent"}); }
+          return json(request,{ok:false,error:"kind must be correction|approved|rejected|time-baseline"},400); }
         if (seg[2] === "freeze-check" && request.method === "GET")
           return json(request,{ok:true,...freezeCheck(url.searchParams.get("change")||"")});
         if (seg[2] === "feedback" && request.method === "POST") {
@@ -2670,7 +2712,7 @@ export default {
           if (!have) await workflowSave(env,skill.name,skill.goal,[skill]);
           return json(request,{ok:true,skill:skill.name,alreadyKnown:Boolean(have),why}); }
         return json(request,{ok:false,error:"unknown daily-driver route",
-          routes:["GET /api/daily-driver/status","GET /api/daily-driver/freeze-check?change=",
+          routes:["GET /api/daily-driver/status","GET /api/daily-driver/journal?date=","POST /api/daily-driver/journal/entry","GET /api/daily-driver/freeze-check?change=",
           "POST /api/daily-driver/feedback","POST /api/daily-driver/skill"]},404);
       }
       if (seg[1] === "quota" && seg[2] === "status" && request.method === "GET") {
