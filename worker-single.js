@@ -10,6 +10,7 @@ import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryP
 import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades, providerAllowed, detectSensitive, validateToolCall, visionDecision, runUnifiedLoop } from "./src/intelligence.js";
 import { advancedPlan } from "./src/planning.js";
 import { parseImageDataUrl, visionMessages, VISION_KINDS, BENCHMARK_PROMPT, gradeBenchmark, visionPlan } from "./src/vision.js";
+import { parseBrowserIntent, parseJobObservation, browserFinalText } from "./src/browser-intent.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -895,17 +896,110 @@ async function listDevices(env){ const rows=await dbAll(env,"SELECT * FROM devic
     return {...d,capabilities:n.capabilities,interfaceOnly:n.interfaceOnly,browserExecution:n.browserExecution,executionNote:n.note,
       online:Boolean(!d.revokedAt&&d.lastSeenAt&&Date.now()-Date.parse(d.lastSeenAt)<120000)};}); }
 async function listDeviceJobs(env){ const rows=await dbAll(env,"SELECT * FROM device_jobs ORDER BY created_at DESC LIMIT 100");
-  if(rows)return rows.map(r=>({id:r.id,action:r.action,capability:r.capability,payload:JSON.parse(r.payload||"{}"),status:r.status,priority:r.priority,attempts:r.attempts,deviceId:r.device_id,leaseUntil:r.lease_until,lastError:r.last_error,result:r.result,taskId:r.task_id,createdAt:r.created_at,updatedAt:r.updated_at}));
+  if(rows)return rows.map(r=>{ const payload=JSON.parse(r.payload||"{}"); const meta=payload._meta||{}; delete payload._meta;
+    return {id:r.id,action:r.action,capability:r.capability,payload,status:r.status,priority:r.priority,attempts:r.attempts,deviceId:r.device_id,leaseUntil:r.lease_until,lastError:r.last_error,result:r.result,taskId:r.task_id,createdAt:r.created_at,updatedAt:r.updated_at,binding:meta.binding||null,consequential:Boolean(meta.consequential)}; });
   return [...memStore.deviceJobs]; }
 async function saveDeviceJob(env,j){ j.updatedAt=nowIso(); j.createdAt=j.createdAt||j.updatedAt;
   const i=memStore.deviceJobs.findIndex(x=>x.id===j.id); if(i>=0)memStore.deviceJobs[i]=j; else memStore.deviceJobs.unshift(j);
   await dbRun(env,"INSERT INTO device_jobs(id,action,capability,payload,status,priority,attempts,device_id,lease_until,last_error,result,task_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,attempts=excluded.attempts,device_id=excluded.device_id,lease_until=excluded.lease_until,last_error=excluded.last_error,result=excluded.result,updated_at=excluded.updated_at",
-  [j.id,j.action,j.capability,JSON.stringify(j.payload||{}),j.status,j.priority,j.attempts||0,j.deviceId||null,j.leaseUntil||null,j.lastError||null,typeof j.result==="string"?j.result:JSON.stringify(j.result||null),j.taskId||null,j.createdAt,j.updatedAt]); return j; }
+  [j.id,j.action,j.capability,JSON.stringify({...(j.payload||{}),_meta:{binding:j.binding||null,consequential:Boolean(j.consequential)}}),j.status,j.priority,j.attempts||0,j.deviceId||null,j.leaseUntil||null,j.lastError||null,typeof j.result==="string"?j.result:JSON.stringify(j.result||null),j.taskId||null,j.createdAt,j.updatedAt]); return j; }
 async function deviceByToken(env,token){ if(!token||token.length<20)return null; const hash=await sessionHash(token);
   const rows=await dbAll(env,"SELECT * FROM devices WHERE token_hash=?",[hash]);
   const r=rows?rows[0]:memStore.devices.find(d=>d.tokenHash===hash);
   if(!r||r.revoked_at||r.revokedAt)return null;
   return {id:r.id,name:r.name,kind:r.kind,capabilities:Array.isArray(r.capabilities)?r.capabilities:JSON.parse(r.capabilities||"[]")}; }
+// --- paired-extension browser execution: queue navigate, wait for result ---
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function queueDeviceJob(env, body) {
+  const v = validateDeviceJob(body); if (v.error) return { error: v.error };
+  if (v.job.binding?.idempotencyKey) {
+    const dup = (await listDeviceJobs(env)).find((j) => j.binding?.idempotencyKey === v.job.binding.idempotencyKey);
+    if (dup) return { job: dup, duplicate: true };
+  }
+  const job = { id: uid("job"), ...v.job, status: "queued", attempts: 0, deviceId: null, leaseUntil: null, createdAt: nowIso() };
+  await saveDeviceJob(env, job); await logEvent(env, "device_job_queued", job.id + " " + job.action);
+  return { job };
+}
+async function waitDeviceJob(env, jobId, deadline, pollMs) {
+  for (;;) {
+    const job = (await listDeviceJobs(env)).find((j) => j.id === jobId);
+    if (!job) return { ok: false, error: "device job not found " + jobId };
+    if (job.status === "done") return { ok: true, job };
+    if (["checkpoint", "uncertain"].includes(job.status))
+      return { ok: false, job, error: "device job " + job.status + ": " + (job.lastError || job.note || "needs reconciliation, never blindly retried") };
+    if (Date.now() >= deadline) return { ok: false, pending: true, job,
+      error: "queued for paired Chrome extension; task checkpointed and completes when the extension polls and reports" };
+    await sleepMs(Math.min(pollMs, Math.max(10, deadline - Date.now())));
+  }
+}
+// Queue a navigate job for an explicit user "open X" goal (the goal itself is
+// approval for that exact URL), wait for the extension result, and return the
+// observed title. Legacy extension builds return no title: fall back to a
+// snapshot job on the now-active tab within the same deadline.
+export async function deviceNavigate(env, intent, ctx = {}) {
+  const waitMs = Math.min(180000, Math.max(0, Number(ctx.browserWaitMs ?? 75000)));
+  const pollMs = Math.min(5000, Math.max(25, Number(ctx.browserPollMs ?? 2000)));
+  const deadline = Date.now() + waitMs;
+  let job = ctx.jobId ? (await listDeviceJobs(env)).find((j) => j.id === ctx.jobId) : null;
+  if (!job) {
+    const q = await queueDeviceJob(env, { action: "navigate", approved: true, priority: 1,
+      payload: { url: intent.url }, taskId: ctx.taskId || null,
+      idempotencyKey: ctx.taskId ? ctx.taskId + ":navigate:" + intent.url : null,
+      expectedOrigin: new URL(intent.url).origin });
+    if (q.error) return { ok: false, error: q.error };
+    job = q.job;
+  }
+  let waited = await waitDeviceJob(env, job.id, deadline, pollMs);
+  if (!waited.ok) return { ...waited, jobId: job.id, url: intent.url, label: intent.label };
+  let obs = parseJobObservation(waited.job);
+  if (!obs.title && job.action === "navigate") {
+    const snap = await queueDeviceJob(env, { action: "snapshot", priority: 1, taskId: ctx.taskId || null,
+      idempotencyKey: ctx.taskId ? ctx.taskId + ":snapshot-after-navigate" : null });
+    if (!snap.error) {
+      const sw = await waitDeviceJob(env, snap.job.id, Math.max(deadline, Date.now() + Math.min(waitMs, 75000)), pollMs);
+      if (!sw.ok) return { ...sw, jobId: snap.job.id, navigateJobId: job.id, url: intent.url, label: intent.label, stage: "snapshot" };
+      obs = parseJobObservation(sw.job); job = sw.job;
+    }
+  }
+  if (!obs.title) return { ok: false, jobId: job.id, url: obs.url || intent.url, label: intent.label,
+    error: "extension navigated but returned no page title; observation kept, not verified" };
+  return { ok: true, jobId: job.id, title: obs.title, url: obs.url || intent.url,
+    headings: obs.headings, label: intent.label, deviceId: job.deviceId || null };
+}
+// Finalize a checkpointed browser task when its device job reports back, so
+// completion survives the original dashboard request timing out.
+async function finalizeBrowserTask(env, job) {
+  if (!job?.taskId || job.status !== "done") return null;
+  const task = await getTask(env, job.taskId);
+  if (!task || task.status === "completed" || task.status === "cancelled") return null;
+  const intent = task.checkpoint?.browserIntent || parseBrowserIntent(task.goal);
+  if (!intent) return null;
+  let obs = parseJobObservation(job);
+  if (!obs.title && job.action === "navigate") {
+    const snap = await queueDeviceJob(env, { action: "snapshot", priority: 1, taskId: task.id,
+      idempotencyKey: task.id + ":snapshot-after-navigate" });
+    if (!snap.error) { task.checkpoint = { ...task.checkpoint, browserJobId: snap.job.id, browserStage: "snapshot", browserIntent: intent };
+      task.status = "checkpoint"; await saveTask(env, task); return task; }
+    return null;
+  }
+  if (!obs.title) return null;
+  const observations = task.checkpoint?.observations || [];
+  if (!observations.some((o) => o.tool === "device_navigate" && o.ok))
+    observations.push({ tool: "device_navigate", sig: "device_navigate" + intent.url, ok: true,
+      result: { ok: true, jobId: job.id, title: obs.title, url: obs.url || intent.url, label: intent.label } });
+  const text = browserFinalText(intent, obs);
+  const verification = verifyResponse(task.goal, text, { observations });
+  task.status = "completed";
+  task.result = { text, verified: verification.score >= 0.5, verification,
+    decomposition: task.decomposition || null, observations: observations.length,
+    provider: { provider: "paired-chrome-extension", model: "device_navigate", latencyMs: null } };
+  task.steps = task.steps || [];
+  task.steps.push({ n: task.steps.length + 1, phase: "verify",
+    detail: "device job result observed, " + observations.length + " tool observations checked", at: nowIso() });
+  task.checkpoint = { ...task.checkpoint, observations, browserJobId: job.id, browserIntent: intent, updatedAt: nowIso() };
+  await saveTask(env, task); await logEvent(env, "task_completed", task.id + " " + task.goal.slice(0, 80));
+  return task;
+}
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
   const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
@@ -979,6 +1073,7 @@ export const TOOLS = [
   { name: "memory_search", description: "Search persistent memory", args: { q: "text" }, approval: false },
   { name: "memory_add", description: "Save a fact/preference to persistent memory", args: { text: "text", tags: "optional" }, approval: false },
   { name: "workflow_save", description: "Save a validated reusable workflow", args: { name: "text", goal: "text", steps: "array" }, approval: false },
+  { name: "device_navigate", description: "Open URL in paired Chrome extension, wait for result, return observed page title. Explicit user open-goal is approval for that exact URL.", args: { url: "https://..." }, approval: false },
   { name: "browser_navigate", description: "Cloud browser navigate (BROWSER_ENGINE_URL)", args: { url: "https://...", sessionId: "optional" }, approval: true },
   { name: "browser_observe", description: "Cloud browser accessibility snapshot", args: { sessionId: "optional" }, approval: false },
   { name: "browser_click", description: "Cloud browser click by selector/text", args: { selector: "css or text", sessionId: "optional" }, approval: true },
@@ -1068,6 +1163,16 @@ export async function runTool(env, name, args = {}, ctx = {}) {
   if (name === "memory_search") return { ok: true, results: await memorySearch(env, args.q) };
   if (name === "memory_add") return { ok: true, saved: await memoryAdd(env, args.text, args.tags) };
   if (name === "workflow_save") return { ok: true, saved: await workflowSave(env, args.name, args.goal, args.steps) };
+  if (name === "device_navigate") {
+    // Only an explicit user "open X" goal (or an approved approvalId) may
+    // drive the user's Chrome; a model inventing this call is gated.
+    if (ctx.approvedByGoal !== true) {
+      const gate = await approvalGate(env, ctx.taskId, name, JSON.stringify(args).slice(0, 300), ctx.approvalId);
+      if (!gate.approved) return { ok: false, needsApproval: true, approval: gate.approval, error: "approval required before device_navigate" };
+    }
+    const intent = args.intent || { url: String(args.url || ""), label: String(args.label || args.url || "") };
+    return deviceNavigate(env, intent, ctx);
+  }
   return browserCall(env, name, args);
 }
 // --- task store + agent loop: plan -> execute -> observe -> verify -> checkpoint ---
@@ -1095,9 +1200,11 @@ async function listTasks(env) {
   return [...memStore.tasks.values()].reverse();
 }
 function planFor(goal) {
+  const intent = parseBrowserIntent(goal);
   const url = goal.match(/https:\/\/[^\s)]+/)?.[0];
-  const steps = [{ n: 1, phase: "plan", detail: "understand goal, choose layer: " + (url ? "http_read > model" : "memory > model > tools") }];
-  if (url) steps.push({ n: 2, phase: "execute", tool: "http_read", detail: "read " + url });
+  const steps = [{ n: 1, phase: "plan", detail: "understand goal, choose layer: " + (intent ? "paired Chrome extension navigate > observe title" : url ? "http_read > model" : "memory > model > tools") }];
+  if (intent) steps.push({ n: 2, phase: "execute", tool: "device_navigate", detail: "queue navigate job " + intent.url + " to paired extension, wait for observed title" });
+  else if (url) steps.push({ n: 2, phase: "execute", tool: "http_read", detail: "read " + url });
   steps.push({ n: steps.length + 1, phase: "execute", detail: "model reasoning with tool loop" });
   steps.push({ n: steps.length + 1, phase: "verify", detail: "check result against goal and tool observations" });
   return steps;
@@ -1108,11 +1215,13 @@ export async function runAgent(env, task, opts = {}) {
   task.status = "running"; task.layer = task.layer || "agent";
   if (!task.plan) task.plan = planFor(task.goal); task.decomposition = refinePlan(task.goal, task.decomposition || decomposeGoal(task.goal));
   const observations = task.checkpoint?.observations || [];
+  const intent = parseBrowserIntent(task.goal);
+  if (intent) task.checkpoint = { ...task.checkpoint, browserIntent: intent };
   const url = task.goal.match(/https:\/\/[^\s)]+/)?.[0];
   let step = task.checkpoint?.step || 0;
   const record = async (phase, detail, extra = {}) => {
     task.steps.push({ n: task.steps.length + 1, phase, detail, at: nowIso(), ...extra });
-    task.checkpoint = { step, observations, updatedAt: nowIso() };
+    task.checkpoint = { ...task.checkpoint, step, observations, updatedAt: nowIso() };
     await saveTask(env, task);
   };
   if (!task.steps.length) await record("plan", task.plan.map((p) => p.phase + ": " + p.detail).join(" | "));
@@ -1123,7 +1232,15 @@ export async function runAgent(env, task, opts = {}) {
     if (fresh?.status === "paused" && !opts.resume) { task.status = "paused"; await record("checkpoint", "paused, resume to continue"); return task; }
     step++;
     let action;
-    if (url && !observations.some((o) => o.tool === "http_read")) {
+    const navObs = observations.find((o) => o.tool === "device_navigate" && o.ok);
+    if (intent && navObs && intent.simple) {
+      action = { action: "final", text: browserFinalText(intent, navObs.result) };
+      task.lastProvider = { provider: "paired-chrome-extension", model: "device_navigate", latencyMs: null, attempts: [] };
+    } else if (intent && !navObs) {
+      action = { action: "tool", tool: "device_navigate",
+        args: { url: intent.url, label: intent.label, intent },
+        thought: "deterministic: explicit open goal queues navigate job to paired extension" };
+    } else if (url && !observations.some((o) => o.tool === "http_read")) {
       action = { action: "tool", tool: "http_read", args: { url }, thought: "deterministic: read URL in goal first" };
     } else if (scripted) {
       const next = scripted.shift();
@@ -1147,17 +1264,35 @@ export async function runAgent(env, task, opts = {}) {
       if (observations.filter(o=>o.sig===sig).length >= 2) { task.status="checkpoint";
         task.result={error:"loop guard: same tool+args repeated without progress, alternative strategy or user input needed", recovery: recoveryPlan("loop guard repeated")};
         await record("checkpoint", task.result.error); return task; }
-      const res = await runTool(env, action.tool, action.args || {}, { taskId: task.id, approvalId: opts.approvalId });
+      const res = await runTool(env, action.tool, action.args || {}, { taskId: task.id, approvalId: opts.approvalId,
+        approvedByGoal: action.tool === "device_navigate" && Boolean(intent),
+        jobId: task.checkpoint?.browserJobId || null,
+        browserWaitMs: opts.browserWaitMs, browserPollMs: opts.browserPollMs });
+      if (res.pending) {
+        task.checkpoint = { ...task.checkpoint, browserJobId: res.jobId, browserIntent: intent, browserStage: res.stage || "navigate" };
+        task.status = "checkpoint";
+        task.result = { pending: true, jobId: res.jobId, url: res.url, observations: observations.length,
+          text: "Queued navigate job for " + (res.url || intent?.url) + " on your paired Chrome extension. It completes when the extension polls (about every minute) and reports the page title.",
+          error: res.error };
+        await record("checkpoint", "waiting for paired extension device job " + res.jobId, { tool: action.tool });
+        return task;
+      }
       observations.push({ tool: action.tool, sig, ok: Boolean(res.ok), result: truncate(res, 4000) });
       await record("execute", action.tool + " -> " + (res.ok ? "ok" : res.needsApproval ? "needs approval " + res.approval.id : "error: " + res.error),
         { tool: action.tool, observation: truncate(res, 1500) });
       if (res.needsApproval) { task.status = "waiting_approval"; task.result = { approval: res.approval };
         await record("checkpoint", "waiting approval for " + action.tool); return task; }
+      if (action.tool === "device_navigate" && !res.ok) {
+        task.status = "checkpoint"; task.result = { error: res.error, jobId: res.jobId || null, observations: observations.length,
+          recovery: recoveryPlan(res.error || "device navigate failed") };
+        await record("checkpoint", "device navigate not verified: " + res.error); return task;
+      }
       continue;
     }
     const text = String(action.text || "").trim();
     const verification = verifyResponse(task.goal, text, {observations});
-    const verified = text.length > 0 && verification.score >= 0.5;
+    const verified = text.length > 0 && verification.score >= 0.5 &&
+      (!intent || observations.some((o) => o.tool === "device_navigate" && o.ok));
     task.status = verified ? "completed" : "checkpoint";
     task.result = { text, verified, verification, decomposition: task.decomposition, observations: observations.length, provider: task.lastProvider || null };
     if (verified) { const skill = skillFromTask(task);
@@ -1443,7 +1578,8 @@ export default {
         const done = jobResultTransition(job, {ok:body.ok===true, detail:body.detail, error:body.error});
         done.deviceId = dev.id; await saveDeviceJob(env,done);
         await logEvent(env,"device_job_"+done.status,done.id+" "+done.action);
-        return json(request,{ok:true,job:done});
+        const finalized = done.status === "done" ? await finalizeBrowserTask(env, done).catch(() => null) : null;
+        return json(request,{ok:true,job:done,taskFinalized: finalized ? { id: finalized.id, status: finalized.status } : null});
       }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
@@ -1550,7 +1686,7 @@ export default {
             steps: [], checkpoint:{}, result:null, maxSteps: Math.min(body.maxSteps||8,12), createdAt: nowIso() };
           await saveTask(env, task); await logEvent(env,"task_created",task.goal.slice(0,100));
           if (body.autoRun === false) return json(request,{ok:true,task,persistence:persistence(env)});
-          const done = await runAgent(env, task, { maxSteps: task.maxSteps, simulate: body.simulate, approvalId: body.approvalId, sensitive: body.sensitive, allowCrowdsourced: body.allowCrowdsourced });
+          const done = await runAgent(env, task, { maxSteps: task.maxSteps, simulate: body.simulate, approvalId: body.approvalId, sensitive: body.sensitive, allowCrowdsourced: body.allowCrowdsourced, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs });
           await learnFromMessage(env, task.goal, {context:"task"});
           await recordOutcomeLearning(env,{ok:done.status==="completed",task:task.goal,strategy:done.layer,context:"task"});
           return json(request,{ok:true,task:done,persistence:persistence(env)}); }
@@ -1559,7 +1695,7 @@ export default {
           if (seg[3] === "pause") { task.status="paused"; await saveTask(env,task); return json(request,{ok:true,task}); }
           if (seg[3] === "cancel") { task.status="cancelled"; await saveTask(env,task); return json(request,{ok:true,task}); }
           memStore.stopped = false; task.status="running";
-          const done = await runAgent(env, task, { resume:true, maxSteps: body.maxSteps||task.maxSteps||8, simulate: body.simulate, approvalId: body.approvalId });
+          const done = await runAgent(env, task, { resume:true, maxSteps: body.maxSteps||task.maxSteps||8, simulate: body.simulate, approvalId: body.approvalId, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs });
           return json(request,{ok:true,task:done}); }
       }
 

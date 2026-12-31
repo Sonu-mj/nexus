@@ -1,4 +1,4 @@
-// Laptop execution worker: heartbeat + poll queued jobs every minute while
+// Laptop execution worker: heartbeat + poll queued jobs every 30s while
 // Chrome is open, execute in the active tab, report result. No paid hosting:
 // when the laptop is offline jobs stay queued in D1 and resume on next poll.
 // Token lives only in chrome.storage.local; server stores only its hash.
@@ -35,8 +35,23 @@ async function execute(job) {
     const u = new URL(p.url);
     if (u.protocol !== "https:" || /bank|payment|checkout|paypal|wallet/i.test(u.hostname + u.pathname))
       throw new Error("refused: navigate target");
-    await chrome.tabs.update(tab.id, { url: u.href });
-    return "navigated to " + u.href;
+    // New tab: never replace the dashboard tab the user is looking at.
+    const created = await chrome.tabs.create({ url: u.href, active: true });
+    await new Promise((resolve) => {
+      const done = () => { chrome.tabs.onUpdated.removeListener(onUpd); resolve(); };
+      const onUpd = (id, info) => { if (id === created.id && info.status === "complete") done(); };
+      chrome.tabs.onUpdated.addListener(onUpd);
+      setTimeout(done, 20000); // report whatever title exists by then
+    });
+    const loaded = await chrome.tabs.get(created.id).catch(() => created);
+    let snap = null;
+    try {
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: created.id }, func: snapshotPage, args: [] });
+      snap = result;
+    } catch (e) { /* no host permission for this origin: title/url still reported */ }
+    return JSON.stringify({ title: (snap && snap.title) || loaded.title || "",
+      url: (snap && snap.url) || loaded.url || u.href,
+      headings: snap ? snap.headings : [], text: snap ? snap.text.slice(0, 1500) : "" });
   }
   const run = async (fn, args) => {
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
@@ -78,6 +93,6 @@ async function heartbeatAndPoll() {
     }
   } catch (e) { /* offline: jobs stay queued in D1 until next poll */ }
 }
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 1 }));
-chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 1 }); heartbeatAndPoll(); });
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 }));
+chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 }); heartbeatAndPoll(); });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "nexus-heartbeat") heartbeatAndPoll(); });

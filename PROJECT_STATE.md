@@ -250,3 +250,14 @@ Chrome device paired online:true, laptop snapshot stored (headings pass).
 Dashboard image upload UI + POST /api/vision authenticated, DOM-first,
 benchmark 5-case grading, sensitive pause, no crowdsourced/storage.
 Tests 156/156. Pending: live vision benchmark score post-deploy.
+
+## 2026-12-31 browser intent fix
+"open email/example.com + title" now deterministic: parseBrowserIntent maps
+email->mail.google.com, queues navigate job (priority 1, user goal = approval
+for exact URL) to paired extension, waits up to 75s for result, verifies
+observations>0 + observed title before completing. Timeout checkpoints
+pending; device job result finalizes task later. Legacy extension (no title)
+falls back to snapshot job. Extension v1.1.0: navigate opens new tab, waits
+load, reports title/url/headings, polls every 30s, tabs permission.
+Dashboard polls pending browser tasks. Tests 162/162.
+Pending live: user reloads extension v1.1.0, dashboard "open email" test.

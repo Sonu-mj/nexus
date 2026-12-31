@@ -161,3 +161,10 @@ Full suite result recorded in commit/live verification below.
 
 ## 2026-12-31 authenticated live benchmarks
 freemodel/claude-haiku-5.5 reasoning PASS 10106ms. groq/openai/gpt-oss-120b coding PASS 618ms, planning PARTIAL 4/5 steps 1624ms, instruction PASS 666ms. Devices none paired. Dashboard compact-health provider panel guard fixed.
+
+## 2026-12-31 browser intent
+tests/browser-intent.test.js 6/6: intent parse (email/example/domain,
+read-summarize not hijacked), simulated paired device navigate email +
+example.com completed verified observations>=1 with observed title, legacy
+no-title snapshot fallback, timeout checkpoint + result-endpoint finalize,
+model-invented device_navigate approval-gated. Full suite 162/162.

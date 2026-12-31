@@ -60,7 +60,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <pre id="visionout">DOM/accessibility first; vision model only as fallback or explicit benchmark. Image max 1.5MB png/jpeg/webp, sent only to an authenticated free vision provider, never stored, never crowdsourced. Sensitive screens pause. Login required.</pre></section>
 <section class="card"><h2>Devices &amp; Resources</h2><div id="devices">-</div>
 <button onclick="pairDeviceUI()">Pair Chrome Device</button><button class="ghost" onclick="resourcesUI()">Resource Optimizer Report</button><button class="ghost" onclick="benchmarksUI()">Benchmarks</button><button class="ghost" onclick="jobsUI()">Browser Jobs</button><button class="ghost" onclick="snapshotJobUI()">Queue Snapshot Job</button><button class="ghost" onclick="proactiveUI()">Proactive</button><button class="ghost" onclick="skillsUI()">Skills</button>
-<pre id="devout">Laptop Chrome extension = browser execution worker: load chrome-extension/ unpacked, pair token, it polls queued jobs every minute and reports results. Android PWA = interface only (chat/approve/view), it cannot execute browser actions. Offline laptop = jobs queue in D1, resume on poll. Rs 0, never paid.</pre></section>
+<pre id="devout">Laptop Chrome extension = browser execution worker: load chrome-extension/ unpacked, pair token, it polls queued jobs every 30 seconds and reports results. Android PWA = interface only (chat/approve/view), it cannot execute browser actions. Offline laptop = jobs queue in D1, resume on poll. Rs 0, never paid.</pre></section>
 <section class="card"><h2>Activity Logs</h2><div id="logs">-</div></section>
 <section class="card"><h2>Drive &amp; Backup</h2>
 <p><small>Login required. Drive uses minimum drive.file scope; uploads dedupe by SHA-256, nothing is ever deleted here. Backups are AES-GCM encrypted; restore-test is isolated and never touches production.</small></p>
@@ -142,7 +142,11 @@ async function backupRestoreUI(){try{const s=await api('/api/backup/status');con
  }catch(e){driveOut('Restore-test failed: '+e.message)}}
 async function runTask(){const goal=$('goal').value.trim();if(!goal)return;$('out').textContent='Agent running: plan, execute, observe, verify...';
  try{const body={goal,maxSteps:8};if($('sim429').checked)body.simulate={rateLimitProviders:['gemini','groq']};
-  const r=await api('/api/tasks',{method:'POST',body:JSON.stringify(body)});const t=r.task||r;
+  const r=await api('/api/tasks',{method:'POST',body:JSON.stringify(body)});let t=r.task||r;
+  // Browser tasks may checkpoint while the paired extension polls: keep
+  // watching the task until the device job result finalizes it.
+  for(let i=0;i<36&&t.result&&t.result.pending;i++){ $('out').textContent=t.result.text+'\n\nWaiting for paired Chrome extension... ('+(i*5)+'s)';
+    await new Promise(res=>setTimeout(res,5000)); t=await api('/api/tasks/'+t.id); }
   $('out').textContent=(t.result&&t.result.text?t.result.text+'\n\n':'')+JSON.stringify({id:t.id,status:t.status,steps:t.steps,result:t.result,persistence:r.persistence},null,2);
   $('lastmeta').innerHTML='<small>Task '+t.id+' | '+t.status+(t.result&&t.result.provider?' | '+t.result.provider.provider+'/'+t.result.provider.model+' '+t.result.provider.latencyMs+'ms':'')+'</small>';
  }catch(e){$('out').textContent='Backend unreachable, task NOT run (no fake demo): '+e.message}
