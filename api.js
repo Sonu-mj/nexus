@@ -1,4 +1,4 @@
-// Live backend connector. Zero-local chat. Same-origin (Pages) sessions
+// Live backend connector. Zero-local chat. Same-origin (Worker/Pages) sessions
 // stay HttpOnly-cookie-only. The cross-origin GitHub Pages surface cannot
 // rely on third-party cookies on phones/PWAs, so login/pair-redeem return
 // the revocable session once and it is kept ONLY in this module's volatile
@@ -8,7 +8,8 @@
 // set as a second path. Admin token exchanged once, never stored. Rs 0.
 const DEFAULT_API = "https://nexus-api.crazzyjadu.workers.dev";
 export const apiBase = () =>
-  (location.hostname.endsWith(".pages.dev") ? "" : DEFAULT_API);
+  (location.hostname.endsWith(".pages.dev")
+    || location.hostname.endsWith(".workers.dev") ? "" : DEFAULT_API);
 let sessionPresent = false;
 let ramSessionToken = "";
 const crossOriginApi = () => Boolean(apiBase());

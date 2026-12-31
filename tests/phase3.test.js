@@ -150,21 +150,21 @@ test('phase3 brain DO: hibernation accept, broadcast, alarm sync, receive-only',
   assert.equal(sanitizeBrainEvent({ type: 'evil', label: 'a' }).type, 'system');
 });
 
-test('phase3 cookie auth: Strict same-origin, None cross-origin rollback, CSRF, 401', async () => {
+test('phase3 cookie auth: Lax same-origin, None cross-origin rollback, CSRF, 401', async () => {
   const same = new Request('https://nexus.example/api/auth/login',
     { headers: { Origin: 'https://nexus.example' } });
-  assert.match(sessionCookie('nxs_x', 30, same), /HttpOnly; Secure; SameSite=Strict/);
+  assert.match(sessionCookie('nxs_x', 30, same), /HttpOnly; Secure; SameSite=Lax/);
   const cross = new Request('https://nexus-api.workers.dev/api/auth/login',
     { headers: { Origin: 'https://sonu-mj.github.io' } });
   assert.match(sessionCookie('nxs_x', 30, cross), /SameSite=None/);
-  assert.match(clearSessionCookie(same), /SameSite=Strict/);
-  // Cookie-only login omits token from body, sets Strict cookie same-origin.
+  assert.match(clearSessionCookie(same), /SameSite=Lax/);
+  // Cookie-only login omits token from body, sets Lax cookie same-origin.
   const login = await worker.fetch(req('/api/auth/login', 'POST',
     { adminToken: TOKEN }, { Origin: 'https://nexus.example', 'x-nexus-cookie-only': '1' }), env());
   assert.equal(login.status, 200);
   const body = await login.json();
   assert.equal(body.sessionToken, undefined);
-  assert.match(login.headers.get('set-cookie') || '', /HttpOnly; Secure; SameSite=Strict/);
+  assert.match(login.headers.get('set-cookie') || '', /HttpOnly; Secure; SameSite=Lax/);
   const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
   // Cookie GET works; mutation without CSRF header 403; with header 200.
   assert.equal((await worker.fetch(req('/api/auth/session', 'GET', undefined,

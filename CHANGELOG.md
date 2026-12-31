@@ -1,5 +1,11 @@
 # Changelog
 
+## 2027-01-01 - Same-origin Workers Static Assets
+- Frontend served from nexus-api workers.dev (allowlisted worker-assets,
+  worker-first API/chat/health/models), GitHub Pages root redirects,
+  legacy.html preserved. SameSite=Lax HttpOnly cookie, QR to Worker
+  origin, relative API URLs. Tests 317/317 (mocked).
+
 ## 2027-01-01 - Zero-local Drive-first encrypted chat sync
 - Browser chat is RAM-only: legacy local/session/IndexedDB chat and
   session keys wiped at startup, cookie-only session with volatile

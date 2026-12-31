@@ -49,7 +49,7 @@ test("login exchange: hashed at rest, session authorizes, logout revokes", async
   assert.equal((await call("/api/auth/login", "POST", { adminToken: T }, {})).s, 503); // fail-closed unset
   const login = await call("/api/auth/login", "POST", { adminToken: T, label: "test" }, env);
   assert.equal(login.s, 200); assert.ok(isSessionToken(login.j.sessionToken));
-  assert.match(login.h.get("set-cookie") || "", /HttpOnly; Secure; SameSite=Strict/); // no Origin = same-origin
+  assert.match(login.h.get("set-cookie") || "", /HttpOnly; Secure; SameSite=Lax/); // no Origin = same-origin
   assert.equal(login.j.persistence, "d1");
   // Only the hash is stored; raw token and admin token nowhere in DB rows.
   const stored = JSON.stringify([...DB.rows.values()]);

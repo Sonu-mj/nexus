@@ -1,0 +1,1297 @@
+import { registerWorkspace } from "./registry.js";
+import { sumExpenses, formatRs, approvalCount, escapeHtml, quotaResetIn } from "./companion-core.js";
+import { icon } from "./icons.js";
+import { qrSvg } from "./qr.js";
+
+// Task workspaces. Live data replaces sample rows when signed in;
+// sample content stays clearly labelled and never fakes a result.
+const tag = `<span class="tag">Prototype data</span>`;
+
+// Contextual header: title, live task state, and only the controls that
+// belong to this workspace. No permanent sidebar or global view nav.
+const head = (eyebrow, title, sub, stateLabel, stateClass = "is-working") => `
+  <div class="workspace-head">
+    <div>
+      <p class="eyebrow">${eyebrow}</p>
+      <h1>${title}</h1>
+      <p class="lede">${sub}</p>
+    </div>
+    <div class="head-side">
+      <span class="state-pill ${stateClass}"><span class="state-dot" aria-hidden="true"></span>${stateLabel}</span>
+      ${tag}
+    </div>
+  </div>`;
+
+const controls = (ctx, extra = "") => `
+  <div class="context-controls" aria-label="Workspace controls">
+    <button class="quiet-btn" data-open="home">${icon("home",16)} Home</button>
+    ${ctx.mode === "full"
+      ? `<button class="quiet-btn" data-mode="split">Exit full-screen</button>`
+      : `<button class="quiet-btn" data-mode="full">Expand</button>`}
+    <button class="quiet-btn" data-toggle-conversation>Conversation</button>
+    ${extra}
+  </div>`;
+
+const steps = items => `<ol class="steps">${items.map(([label, state, note]) => `
+  <li class="step is-${state}">
+    <span class="step-mark" aria-hidden="true">${state === "done" ? icon("check",14) : state === "blocked" ? icon("alert",14) : ""}</span>
+    <span class="step-body"><strong>${label}</strong>${note ? `<small>${note}</small>` : ""}</span>
+    <span class="step-state">${{ done: "Verified", active: "Working", pending: "Waiting", blocked: "Needs you" }[state]}</span>
+  </li>`).join("")}</ol>`;
+
+// Home hero, thread and the shared composer are owned by the app shell
+// (app.js) so the exact same composer moves home -> chat -> split.
+registerWorkspace({
+  id: "home", label: "Home", defaultMode: "inline",
+  description: "New chat hero (shell-owned)",
+  render(el) { el.innerHTML = ""; }
+});
+registerWorkspace({
+  id: "chat", label: "Conversation", defaultMode: "inline",
+  description: "Conversation thread (shell-owned)",
+  render(el) { el.innerHTML = ""; }
+});
+registerWorkspace({
+  id: "files", label: "Files / Library", defaultMode: "split",
+  description: "Stored files and backups",
+  render(el, ctx) {
+    el.innerHTML = `<div class="workspace">
+      ${head("Library", "Files", "Stored NEXUS files, backups and project documents. Personal files are never opened without you.", ctx.hasSession() ? "Live" : "Sign in for live files", ctx.hasSession() ? "is-done" : "is-pending")}
+      <p class="fine" id="filesNote" aria-live="polite"></p>
+      <div class="list" id="filesList">
+        ${[["Encrypted backup", "Restore tested - sample"], ["Drive storage", "Within 30% target - sample"],
+           ["Project documents", "Indexed in NEXUS - sample"]]
+          .map(([a, b]) => `<div class="list-item row between"><strong>${a}</strong><span class="status">${b}</span></div>`).join("")}
+      </div>
+      ${controls(ctx)}
+    </div>`;
+    ctx.bindControls(el);
+    if (ctx.hasSession()) {
+      Promise.allSettled([ctx.live.filesRecent(), ctx.live.filesStatus()]).then(([recent, status]) => {
+        const note = el.querySelector("#filesNote"), list = el.querySelector("#filesList");
+        if (!note || !list) return;
+        const rows = recent.status === "fulfilled"
+          ? (recent.value.entries || recent.value.recent || recent.value.files || []) : [];
+        if (Array.isArray(rows) && rows.length) {
+          list.innerHTML = rows.slice(0, 30).map(f =>
+            `<div class="list-item row between"><strong>${escapeHtml(f.name || f.logicalPath || "File")}</strong>
+             <span class="status">${escapeHtml(f.status || f.category || "stored")}</span></div>`).join("");
+          note.textContent = "Live files from your NEXUS backend.";
+        } else if (status.status === "fulfilled") {
+          note.textContent = "Live file index connected. No recent files listed yet.";
+        }
+      }).catch(() => {});
+    }
+  }
+});
+
+registerWorkspace({
+  id: "browser", label: "Browser", defaultMode: "split",
+  description: "Active browser execution",
+  render(el, ctx) {
+    el.innerHTML = `<div class="workspace">
+      ${head("Browser task", "Searching your inbox", "Paired Chrome, read-only. Nothing is sent, deleted or changed.", "Working")}
+      <div class="browser-frame">
+        <div class="browserbar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <code>mail.google.com/mail/u/0/#search/NEXUS</code><span class="state-pill is-done">Read-only</span></div>
+        <div class="browser-view">
+          <div class="browser-search"><span aria-hidden="true">${icon("search",16)}</span><code>NEXUS</code></div>
+          ${[["Meldport", "Your shared monthly free tokens expire soon", "6:02 AM"],
+             ["Bitwarden", "Welcome to Bitwarden", "12:09 AM"],
+             ["Google", "Security alert", "Dec 30"]]
+            .map(([from, subject, when]) => `<div class="mail-row"><strong>${from}</strong><span>${subject}</span><small>${when}</small></div>`).join("")}
+          <p class="fine">Sample rows. No live browser is connected in this prototype.</p>
+        </div>
+      </div>
+      <div class="progress" role="progressbar" aria-valuenow="80" aria-valuemin="0" aria-valuemax="100" aria-label="Task progress"><span style="width:80%"></span></div>
+      ${steps([
+        ["Open inbox", "done", "Title verified"],
+        ["Find search field", "done", "Accessibility tree, no password read"],
+        ["Search NEXUS", "done", "Query echoed in the field"],
+        ["Extract sender, subject, date", "active", "51 rows observed - sample"],
+        ["Verify read-only result", "pending", "No message opened or modified"]
+      ])}
+      ${controls(ctx, `<button class="quiet-btn" id="pauseTask" aria-pressed="false">Pause</button>`)}
+    </div>`;
+    ctx.bindControls(el);
+    const pause = el.querySelector("#pauseTask");
+    pause.onclick = () => {
+      const paused = pause.getAttribute("aria-pressed") !== "true";
+      pause.setAttribute("aria-pressed", String(paused));
+      pause.textContent = paused ? "Resume" : "Pause";
+      el.querySelector(".state-pill").lastChild.textContent = paused ? "Paused" : "Working";
+    };
+  }
+});
+
+registerWorkspace({
+  id: "dev", label: "Development", defaultMode: "split",
+  description: "Software development with preview and files",
+  render(el, ctx) {
+    el.innerHTML = `<div class="workspace">
+      ${head("Software", "Expense tracker", "Sample project. Preview, files and tests stay beside the conversation.", "Tests passing", "is-done")}
+      <div class="tabs" role="tablist" aria-label="Project views">
+        <button role="tab" aria-selected="true" data-tab="preview">Preview</button>
+        <button role="tab" aria-selected="false" data-tab="files">Files</button>
+        <button role="tab" aria-selected="false" data-tab="code">Code</button>
+        <button role="tab" aria-selected="false" data-tab="tests">Tests</button>
+      </div>
+      <div id="devPane"></div>
+      ${controls(ctx, `<button class="primary-btn" disabled title="Deployment needs production approval">Deploy - approval first</button>`)}
+    </div>`;
+    const pane = el.querySelector("#devPane");
+    const panes = {
+      preview: (() => { const expenses = [["Groceries", 1240], ["Travel", 860], ["Books", 540]];
+        return `<div class="app-preview">
+          <div class="preview-head"><strong>Expenses</strong><span>${formatRs(sumExpenses(expenses))} this month</span></div>
+          ${expenses.map(([name, amount]) => `<div class="mail-row"><strong>${name}</strong><span></span><small>${formatRs(amount)}</small></div>`).join("")}`; })() + `
+          <p class="fine">Sample preview only - nothing generated or deployed.</p></div>`,
+      files: `<div class="list">${[["index.html", "Changed"], ["app.js", "Changed"], ["styles.css", "Unchanged"], ["tests/app.test.js", "New"]]
+        .map(([f, s]) => `<div class="list-item row between"><code>${f}</code><span class="status">${s}</span></div>`).join("")}</div>`,
+      code: `<pre>// Prototype sample code
+function total(items) {
+  return items.reduce((sum, item) =&gt; sum + item.amount, 0);
+}</pre>`,
+      tests: steps([
+        ["Unit tests", "done", "12 passed - sample"],
+        ["Security review", "done", "No secrets in project files"],
+        ["Preview check", "active", "Desktop and mobile layouts"],
+        ["Deployment", "blocked", "Waits for your approval"]
+      ])
+    };
+    const show = name => {
+      pane.innerHTML = panes[name];
+      el.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+    };
+    el.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => show(b.dataset.tab));
+    show("preview");
+    ctx.bindControls(el);
+  }
+});
+
+registerWorkspace({
+  id: "research", label: "Research", defaultMode: "split",
+  description: "Research with sources and findings",
+  render(el, ctx) {
+    el.innerHTML = `<div class="workspace">
+      ${head("Research", "Free browser capacity", "Question, evidence and findings stay traceable to their sources.", "Gathering evidence")}
+      <div class="result-card"><strong>Question</strong>
+        <p>Which legitimate free browser capacity can NEXUS rely on every day?</p></div>
+      <h2 class="section-title">Findings</h2>
+      <div class="list">
+        <article class="finding"><span class="confidence">High confidence</span>
+          <strong>Managed free quotas are small</strong>
+          <p>Free browser plans are measured in minutes or a few hours a month, not 240 hours.</p>
+          <small>Source placeholder - official pricing pages, not fetched</small></article>
+        <article class="finding"><span class="confidence">Verified locally</span>
+          <strong>The paired laptop is the practical worker</strong>
+          <p>Cloud work queues while the laptop is offline and resumes when Chrome reconnects.</p>
+          <small>Source placeholder - NEXUS project state</small></article>
+      </div>
+      <h2 class="section-title">Sources</h2>
+      <div class="list">${[
+          ["Official provider limits", "Queued",
+            "Sample source card. In live research this expands to the fetched page, its URL and the exact lines behind each finding."],
+          ["NEXUS architecture notes", "Read",
+            "Sample source card. Live mode links the project note that records the paired-laptop decision and its evidence."]]
+        .map(([s, state, detail]) => `<details class="list-item source-card">
+          <summary><span>${s} <small>(sample)</small></span><span class="status">${state}</span></summary>
+          <p class="fine">${detail}</p></details>`).join("")}</div>
+      ${controls(ctx, `<button class="quiet-btn" data-open="activity">Save to activity</button>`)}
+    </div>`;
+    ctx.bindControls(el);
+  }
+});
+
+registerWorkspace({
+  id: "activity", label: "Activity", defaultMode: "split",
+  description: "Everything NEXUS is doing, in plain language",
+  render(el, ctx) {
+    // Human-readable sample tasks. Genuine progress is described as the
+    // current step, never an invented percentage. Advanced workflow,
+    // scheduling and diagnostic detail stays in Engine Room.
+    const tasks = [
+      { id: "t1", group: "approval", title: "Send your internship application email",
+        desc: "Draft is ready with your resume attached. Nothing is sent until you approve it.",
+        when: "Waiting since today, 8:40 PM", target: "chat", openLabel: "Review draft",
+        actions: ["approve", "reject"],
+        approval: { heading: "Ready to send?", 
+          intro: "Your internship outreach email is ready.",
+          targetLabel: "Recipient", target: "careers@example.com",
+          title: "Data Science Internship - Introduction",
+          preview: "Hi, I'm Jadhav Srinivas Maruti, a data science student interested in...",
+          full: "Hi, I'm Jadhav Srinivas Maruti, a data science student interested in your internship. My resume is attached. (Sample full message - prototype only.)",
+          consequence: "Approving sends this exact email once, to this recipient only. It cannot be unsent.",
+          confirm: "Approve & send" } },
+      { id: "t2", group: "approval", title: "Deploy the expense tracker update",
+        desc: "Tests pass. Deployment always waits for your approval first.",
+        when: "Waiting since today, 7:15 PM", target: "dev", openLabel: "Review project",
+        actions: ["approve", "reject"],
+        approval: { heading: "Ready to deploy?", 
+          intro: "The expense tracker update passed its tests.",
+          targetLabel: "Target", target: "Expense tracker (sample project)",
+          title: "Deploy update",
+          preview: "Preview, files and tests were reviewed in the workspace.",
+          full: "Deployment replaces the live sample preview. Rollback stays available. (Prototype only.)",
+          consequence: "Approving deploys this exact version once. Rollback is available afterwards.",
+          confirm: "Approve & deploy" } },
+      { id: "t3", group: "running", title: "Searching your inbox for NEXUS",
+        desc: "Read-only in your paired Chrome. Step 4 of 5: collecting sender, subject and date.",
+        when: "Started 2 minutes ago", target: "browser", openLabel: "Open browser task",
+        actions: ["pause", "stop"] },
+      { id: "t4", group: "running", title: "Researching free browser capacity",
+        desc: "Gathering evidence from official limits pages. Findings stay linked to sources.",
+        when: "Started 9 minutes ago", target: "research", openLabel: "Open research",
+        actions: ["pause", "stop"] },
+      { id: "t5", group: "waiting", title: "Summarise yesterday's saved pages",
+        desc: "Queued. It starts after the inbox search finishes, so your laptop is not overloaded.",
+        when: "Queued today", target: "research", openLabel: "Open conversation",
+        actions: ["stop"] },
+      { id: "t6", group: "waiting", title: "Open the college portal and check notices",
+        desc: "Blocked for now: your laptop Chrome is offline. This resumes by itself when it reconnects.",
+        when: "Waiting for your laptop", target: "browser", openLabel: "Open browser task",
+        actions: ["resume", "stop"] },
+      { id: "t7", group: "waiting", title: "Provider onboarding",
+        desc: "Paused by you. Enough models are connected; the rest can be added later.",
+        when: "Paused today", target: "memory", openLabel: "Open My space",
+        actions: ["resume"] },
+      { id: "t8", group: "scheduled", title: "Daily improvement report",
+        desc: "Every day at 9:00 AM. Yesterday: no recurring failures, nothing needs you.",
+        when: "Next run tomorrow, 9:00 AM", target: "chat", openLabel: "See last report",
+        actions: ["pauseSchedule"] },
+      { id: "t9", group: "scheduled", title: "Encrypted backup of NEXUS memory",
+        desc: "Daily, with an isolated restore test. Last backup completed and verified.",
+        when: "Next run tomorrow", target: "memory", openLabel: "Open My space",
+        actions: ["pauseSchedule"] },
+      { id: "t10", group: "completed", title: "Drive backup and restore test",
+        desc: "Backup uploaded, downloaded back, and decrypted in isolation. Content matched.",
+        when: "Completed today, 8:52 PM", target: "memory", openLabel: "Review result",
+        actions: [] },
+      { id: "t11", group: "completed", title: "Gmail search for NEXUS",
+        desc: "51 result rows observed, top 5 shown. Nothing was opened, sent or changed.",
+        when: "Completed today, 8:05 PM", target: "browser", openLabel: "Review result",
+        actions: [] },
+      { id: "t12", group: "completed", title: "Waterfall provider check",
+        desc: "Free model replied correctly with no fallback. Cost stayed Rs 0.",
+        when: "Completed today, 9:11 PM", target: "chat", openLabel: "Review result",
+        actions: [] },
+      { id: "t13", group: "failed", title: "DreamPrompting model check",
+        desc: "The provider kept refusing requests, so NEXUS disabled it and used other models instead. No task was lost.",
+        when: "Failed today, then recovered by fallback", target: "chat", openLabel: "Review what happened",
+        actions: ["retry", "dismiss"] }
+    ];
+    const GROUPS = [
+      ["approval", "Needs your approval", "Actionable first. Nothing here moves without you."],
+      ["running", "Running now", "Live work, described by its current step."],
+      ["waiting", "Queued and blocked", "With the reason, in plain words."],
+      ["scheduled", "Scheduled", "Recurring help. Configuration lives in Engine Room."],
+      ["completed", "Completed", "Finished results you can reopen."],
+      ["failed", "Failed, with recovery", "What happened and what NEXUS did next."]
+    ];
+    const PILL = { approval: ["Needs you", "is-blocked"], running: ["Working", "is-working"],
+      waiting: ["Waiting", "is-pending"], scheduled: ["Scheduled", "is-pending"],
+      completed: ["Verified", "is-done"], failed: ["Recovered", "is-blocked"] };
+    const ACTION_LABEL = { approve: "Approve", reject: "Reject", pause: "Pause", stop: "Stop",
+      resume: "Resume", retry: "Try again", dismiss: "Dismiss", pauseSchedule: "Pause schedule" };
+    let filter = "all", query = "";
+    const note = { text: "" };
+
+    el.innerHTML = `<div class="workspace activity">
+      ${head("Activity", "Everything NEXUS is doing", "Approvals first, then live work, waiting tasks, schedules and results. No job IDs or raw logs here.", "", "is-blocked")}
+      <div class="activity-search">
+        <span aria-hidden="true">${icon("search",16)}</span>
+        <label class="sr" for="activitySearch">Search task history</label>
+        <input id="activitySearch" type="search" placeholder="Search tasks, results and history...">
+      </div>
+      <div class="tabs" role="tablist" aria-label="Activity filter">
+        ${[["all", "All"], ["approval", "Needs you"], ["running", "Running"],
+           ["waiting", "Waiting"], ["scheduled", "Scheduled"], ["finished", "Finished"]]
+          .map(([id, label]) => `<button role="tab" aria-selected="${id === "all"}" data-filter="${id}">${label}</button>`).join("")}
+      </div>
+      <p class="fine" id="activityNote" aria-live="polite"></p>
+      <div id="activityGroups"></div>
+      <p class="fine">Prototype sample tasks only - production history is not read here.
+        Advanced workflow management, scheduling configuration, provider history and
+        diagnostics stay in <button class="text-link" data-open="memory">Engine Room</button>.</p>
+      ${controls(ctx)}
+      <div class="sheet-scrim" id="approvalScrim" hidden></div>
+      <section class="approval-sheet" id="approvalSheet" role="dialog" aria-modal="true"
+        aria-labelledby="approvalHeading" hidden></section>
+    </div>`;
+
+    const groupsEl = el.querySelector("#activityGroups");
+    const matches = t => (!query || `${t.title} ${t.desc}`.toLowerCase().includes(query)) &&
+      (filter === "all" || t.group === filter ||
+       (filter === "finished" && (t.group === "completed" || t.group === "failed")));
+    const card = t => {
+      const [pillLabel, pillClass] = PILL[t.group];
+      return `<article class="task-card is-${t.group}">
+        <div class="task-main">
+          <div class="row between"><strong>${t.title}</strong>
+            <span class="state-pill ${pillClass}"><span class="state-dot" aria-hidden="true"></span>${t.pill || pillLabel}</span></div>
+          <p>${t.desc}</p>
+          <small>${t.when} - sample</small>
+        </div>
+        <div class="task-actions">
+          <button class="quiet-btn" data-open-task="${t.target}">${t.openLabel}</button>
+          ${t.actions.map(a => `<button class="${a === "approve" ? "primary-btn" : "quiet-btn"}"
+            data-action="${a}" data-task="${t.id}">${ACTION_LABEL[a]}</button>`).join("")}
+        </div>
+      </article>`;
+    };
+    const renderGroups = () => {
+      const needsYou = approvalCount(tasks);
+      const pill = el.querySelector(".head-side .state-pill");
+      pill.innerHTML = `<span class="state-dot" aria-hidden="true"></span>${needsYou ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : "Nothing needs you"}`;
+      pill.className = `state-pill ${needsYou ? "is-blocked" : "is-done"}`;
+      el.querySelector("#activityNote").textContent = note.text;
+      const visible = GROUPS.map(([id, title, sub]) => [id, title, sub, tasks.filter(t => t.group === id && matches(t))])
+        .filter(([, , , items]) => items.length);
+      groupsEl.innerHTML = visible.length ? visible.map(([id, title, sub, items]) => `
+        <section aria-label="${title}">
+          <h2 class="section-title">${title} <span class="group-count">${items.length}</span></h2>
+          <p class="fine group-sub">${sub}</p>
+          <div class="list">${items.map(card).join("")}</div>
+        </section>`).join("") +
+        (query ? `<p class="fine">Search covers the full task history shown above. Clear the search to see everything.</p>` : "")
+        : `<div class="result-card"><strong>Nothing matches</strong>
+           <p>No task in your history matches that search. Try a shorter word.</p></div>`;
+      groupsEl.querySelectorAll("[data-open-task]").forEach(b => b.onclick = () => ctx.open(b.dataset.openTask));
+      groupsEl.querySelectorAll("[data-action]").forEach(b => b.onclick = () => act(b.dataset.task, b.dataset.action));
+    };
+    // Prototype actions change only this page and say so. Production wires
+    // these to the existing approval, pause/resume and retry endpoints.
+    const act = (id, action) => {
+      const t = tasks.find(x => x.id === id);
+      if (!t) return;
+      if (t.liveId && ctx.hasSession() && action !== "approve") {
+        const call = t.liveApproval
+          ? ctx.live.decide(t.liveId, action === "reject" ? "rejected" : "approved")
+          : ctx.live.taskAction(t.liveId,
+              { pause: "pause", resume: "resume", stop: "cancel", retry: "run" }[action] || "pause");
+        call.then(() => { note.text = `Done: ${t.title}.`; ctx.open("activity"); })
+          .catch(e => { note.text = `Failed: ${e.message}`; renderGroups(); });
+        return;
+      }
+      const done = text => { note.text = `${text} (Prototype action only - nothing was sent or changed.)`; renderGroups(); };
+      if (action === "approve" && t.approval) return openApproval(t);
+      if (action === "approve") { t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Approved by you. NEXUS is carrying it out now."; t.when = "Approved just now"; return done(`Approved: ${t.title}.`); }
+      if (action === "reject") { t.group = "completed"; t.pill = "Rejected by you"; t.actions = [];
+        t.desc = "You rejected this. Nothing was sent or changed."; t.when = "Rejected just now"; return done(`Rejected: ${t.title}.`); }
+      if (action === "pause") { t.group = "waiting"; t.pill = "Paused"; t.actions = ["resume", "stop"];
+        t.desc = "Paused by you. Progress is checkpointed and can resume."; return done(`Paused: ${t.title}.`); }
+      if (action === "pauseSchedule") { t.pill = "Schedule paused"; t.actions = ["resume"];
+        return done(`Schedule paused: ${t.title}.`); }
+      if (action === "resume") { t.group = t.group === "scheduled" ? "scheduled" : "running";
+        t.pill = t.group === "scheduled" ? "Scheduled" : "Working";
+        t.actions = t.group === "scheduled" ? ["pauseSchedule"] : ["pause", "stop"];
+        return done(`Resumed: ${t.title}.`); }
+      if (action === "stop") { t.group = "completed"; t.pill = "Stopped by you"; t.actions = [];
+        t.desc = "Stopped by you. Checkpoint kept, nothing half-sent."; return done(`Stopped: ${t.title}.`); }
+      if (action === "retry") { t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Trying again. If it fails the same way, NEXUS falls back and tells you.";
+        return done(`Retrying: ${t.title}.`); }
+      if (action === "dismiss") { tasks.splice(tasks.indexOf(t), 1); return done(`Dismissed: ${t.title}.`); }
+    };
+    // Approval sheet: exact action, target and consequence before anything
+    // consequential. Production binds approval to these exact details,
+    // one-time; editing anything requires a fresh approval.
+    const sheet = el.querySelector("#approvalSheet");
+    const sheetScrim = el.querySelector("#approvalScrim");
+    const closeSheet = () => { sheet.hidden = true; sheetScrim.hidden = true; };
+    const openApproval = t => {
+      const a = t.approval;
+      sheet.innerHTML = `
+        <div class="sheet-head">
+          <span class="sheet-icon" aria-hidden="true">${icon("send",18)}</span>
+          <button class="icon-btn" id="sheetClose" aria-label="Close approval">${icon("x",18)}</button>
+        </div>
+        <h2 id="approvalHeading">${a.heading}</h2>
+        <p class="lede">${a.intro}</p>
+        <div class="sheet-detail">
+          <small>${a.targetLabel}</small>
+          <strong>${a.target}</strong>
+          <hr>
+          <strong>${a.title}</strong>
+          <p>${a.preview}</p>
+          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message</button>
+          <p id="sheetFull" hidden>${a.full}</p>
+        </div>
+        <p class="fine">${a.consequence} Approval is bound to these exact details and used once.</p>
+        <div class="sheet-actions">
+          <button class="quiet-btn sheet-edit" id="sheetEdit">Edit first</button>
+          <button class="primary-btn sheet-confirm" id="sheetConfirm">${a.confirm}</button>
+        </div>
+        <p class="fine">Prototype sheet - confirming changes only this page.</p>`;
+      sheet.hidden = false; sheetScrim.hidden = false;
+      sheet.querySelector("#sheetConfirm").focus();
+      sheet.querySelector("#sheetClose").onclick = closeSheet;
+      sheetScrim.onclick = closeSheet;
+      sheet.querySelector("#sheetEdit").onclick = () => {
+        // Inline draft editor: edit here, approval re-binds to the
+        // edited text. Never redirect to an empty chat.
+        const detail = sheet.querySelector(".sheet-detail");
+        detail.innerHTML = `<label class="sr" for="sheetEditText">Edit draft</label>
+          <textarea id="sheetEditText" rows="6">${a.full.replace(/</g, "&lt;")}</textarea>
+          <div class="task-actions">
+            <button class="primary-btn" id="sheetEditSave">Save draft</button>
+            <button class="quiet-btn" id="sheetEditCancel">Cancel</button>
+          </div>
+          <p class="fine">Saving updates the exact text approval will bind to. Nothing is sent yet.</p>`;
+        const area = detail.querySelector("#sheetEditText");
+        area.focus();
+        detail.querySelector("#sheetEditCancel").onclick = () => openApproval(t);
+        detail.querySelector("#sheetEditSave").onclick = () => {
+          const value = area.value.trim();
+          if (!value) { area.focus(); return; }
+          a.full = value;
+          a.preview = value.slice(0, 90) + (value.length > 90 ? "..." : "");
+          note.text = "Draft updated. Review it, then approve the exact edited text.";
+          openApproval(t);
+        };
+      };
+      sheet.querySelector("#sheetReview").onclick = e => {
+        const full = sheet.querySelector("#sheetFull");
+        full.hidden = !full.hidden;
+        e.target.setAttribute("aria-expanded", String(!full.hidden));
+      };
+      sheet.querySelector("#sheetConfirm").onclick = () => {
+        closeSheet();
+        t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Approved by you, exactly as shown. NEXUS is carrying it out now.";
+        t.when = "Approved just now";
+        if (t.liveApproval && ctx.hasSession()) {
+          ctx.live.decide(t.liveId, "approved")
+            .then(() => { note.text = `Approved: ${t.title}.`; renderGroups(); })
+            .catch(e => { note.text = `Approval failed: ${e.message}`; renderGroups(); });
+        } else {
+          note.text = `Approved: ${t.title}. (Prototype action only - nothing was sent or changed.)`;
+          renderGroups();
+        }
+      };
+    };
+    el.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => {
+      filter = b.dataset.filter;
+    el.querySelectorAll("[data-filter]").forEach(x =>
+        x.setAttribute("aria-selected", String(x.dataset.filter === filter)));
+      renderGroups();
+    });
+    el.querySelector("#activitySearch").oninput = e => { query = e.target.value.trim().toLowerCase(); renderGroups(); };
+    renderGroups();
+    // Live mode: real tasks, approvals and schedules replace sample rows.
+    if (ctx.hasSession()) {
+      Promise.allSettled([ctx.live.tasks(), ctx.live.approvals(), ctx.live.schedules()])
+        .then(([t, a, sc]) => {
+          const liveTasks = [];
+          const groupOf = st => ({ waiting_approval: "approval", running: "running",
+            queued: "waiting", paused: "waiting", checkpoint: "waiting",
+            completed: "completed", cancelled: "completed", failed: "failed" }[st] || "waiting");
+          if (t.status === "fulfilled" && Array.isArray(t.value))
+            for (const x of t.value.slice(0, 30)) liveTasks.push({
+              id: x.id, liveId: x.id, group: groupOf(x.status),
+              title: String(x.goal || "Task").slice(0, 90),
+              desc: (["checkpoint", "queued"].includes(x.status)
+                  && /extension|device|laptop|browser/i.test(JSON.stringify(x.result || "") + (x.goal || "")))
+                ? "Queued for Laptop (offline) - will run when online. Cloud tools still run immediately."
+                : x.result ? String(typeof x.result === "string" ? x.result : (x.result.text || x.result.error || x.status)).slice(0, 160)
+                : `Status: ${x.status}.`,
+              when: x.createdAt || "", target: "chat", openLabel: "Open conversation",
+              actions: x.status === "running" ? ["pause", "stop"]
+                : ["paused", "checkpoint", "queued"].includes(x.status) ? ["resume", "stop"] : [] });
+          if (a.status === "fulfilled" && Array.isArray(a.value))
+            for (const x of a.value.filter(v => v.status === "pending")) liveTasks.unshift({
+              id: x.id, liveId: x.id, liveApproval: true, group: "approval",
+              title: `Approve: ${x.action}`, desc: String(x.detail || "").slice(0, 180),
+              when: x.at || "", target: "chat", openLabel: "Review",
+              actions: ["approve", "reject"],
+              approval: { heading: "Ready?",  intro: "Exact action awaiting your decision.",
+                targetLabel: "Action", target: x.action, title: x.action,
+                preview: String(x.detail || "").slice(0, 180),
+                full: String(x.detail || ""),
+                consequence: "Approving authorises this exact action once.",
+                confirm: "Approve" } });
+          if (sc.status === "fulfilled" && sc.value.schedules)
+            for (const x of sc.value.schedules) liveTasks.push({
+              id: x.id, group: "scheduled", title: x.name || x.goal || "Scheduled task",
+              desc: x.enabled === false ? "Paused schedule." : "Active schedule.",
+              when: x.nextRunAt ? `Next: ${x.nextRunAt}` : "", target: "activity",
+              openLabel: "Open activity", actions: [] });
+          if (liveTasks.length) {
+            tasks.splice(0, tasks.length, ...liveTasks);
+            note.text = "Live data from your NEXUS backend.";
+            renderGroups();
+          }
+        }).catch(() => {});
+    }
+    ctx.bindControls(el);
+  }
+});
+
+registerWorkspace({
+  id: "memory", label: "My space", defaultMode: "split",
+  description: "Projects, files, memory, preferences, devices, privacy, security",
+  render(el, ctx) {
+    // Minimal rows. Advanced management stays in Engine Room.
+    let memories = [
+      { text: "Short replies first, detail when asked", source: "You said so", confidence: "Explicit", on: true },
+      { text: "Rs 0 only, never a paid fallback", source: "You said so", confidence: "Explicit", on: true },
+      { text: "Ask before sending or submitting anything", source: "Your approvals", confidence: "Explicit", on: true },
+      { text: "Continue with Google for provider sign-in", source: "Your corrections", confidence: "Learned", on: true }
+    ];
+    const note = { text: "" };
+    let profile = null, proposals = [], entities = [];
+    let pushState = null, pairState = null, sessionRows = [];
+    let chatStorage = null, flushResult = null;
+    const rows = [
+      ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
+      ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
+      ["entities", "Entities", "Projects, people and goals NEXUS tracks"],
+      ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
+      ["files", "Files", "Drive backup verified, restore tested"],
+      ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
+      ["preferences", "Preferences", "How NEXUS replies and asks"],
+      ["devices", "Devices", "Chrome laptop paired"],
+      ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
+      ["privacy", "Privacy", "Private by default, secrets never stored in memory"],
+      ["security", "Security", "Revocable session, approval first"]
+    ];
+    el.innerHTML = `<div class="workspace">
+      ${head("My space", "Yours, plainly", "Projects, files, memory and settings in simple rows. Advanced controls live in Engine Room.", "Private", "is-done")}
+      <p class="fine" id="spaceNote" aria-live="polite"></p>
+      <div class="list" id="spaceRows"></div>
+      <button class="engine-entry" data-open="engine">
+        <span><strong>Engine Room</strong><small>Providers, workflows, tools and infrastructure. Protected separately.</small></span>
+        <span aria-hidden="true">${icon("lock")}</span>
+      </button>
+      ${controls(ctx)}
+    </div>`;
+    const list = el.querySelector("#spaceRows");
+    let openRow = "memory";
+    const plain = items => `<div class="list">${items.map(([a, b]) =>
+      `<div class="list-item row between"><strong>${a}</strong><span class="status">${b}</span></div>`).join("")}</div>`;
+    const pane = id => {
+      if (id === "profile") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to view and edit your live core profile. Nothing sample is saved.</p>`;
+        const f = profile || {};
+        const field = (name, label) => `<label class="fine">${label}
+          <input name="${name}" value="${escapeHtml(f[name] || "")}" maxlength="300"></label>`;
+        return `<form id="profileForm" class="memory-edit">
+          ${field("identity", "Identity")}${field("priorities", "Active priorities")}
+          ${field("styleRules", "Tone and style rules")}${field("heuristics", "Decision heuristics")}
+          ${field("nonNegotiables", "Non-negotiables")}
+          <button class="primary-btn" type="submit">Save core profile</button></form>
+          <p class="fine">Compact profile injected into non-trivial chats. Your latest instruction always overrides it.</p>`;
+      }
+      if (id === "proposals") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to review live memory proposals.</p>`;
+        return `<div class="list">${proposals.filter(x => x.status === "pending").map(x => `
+          <div class="list-item"><strong>${escapeHtml(x.text)}</strong>
+          <small>Proposed, not saved yet - ${escapeHtml(x.source || "nightly compaction")}</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-proposal="accepted" data-id="${escapeHtml(x.id)}">Accept</button>
+            <button class="quiet-btn" data-proposal="rejected" data-id="${escapeHtml(x.id)}">Reject</button>
+          </div></div>`).join("") || `<p class="fine">No pending proposals. Nothing is auto-saved.</p>`}</div>`;
+      }
+      if (id === "entities") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to inspect live entities.</p>`;
+        return `<div class="list">${entities.map(e => `
+          <div class="list-item"><strong>${escapeHtml(e.name)}</strong>
+          <small>${escapeHtml(e.type)} - ${escapeHtml(e.status)} - ${escapeHtml(e.state || "No state yet")}</small>
+          ${e.constraints ? `<small>Constraints: ${escapeHtml(e.constraints)}</small>` : ""}</div>`).join("")
+          || `<p class="fine">No entities yet.</p>`}</div>
+          <form id="entityForm" class="memory-edit">
+            <label class="fine">Type <input name="type" value="project" maxlength="20"></label>
+            <label class="fine">Name <input name="name" maxlength="80" required></label>
+            <label class="fine">Current state <input name="state" maxlength="240"></label>
+            <label class="fine">Constraints <input name="constraints" maxlength="240"></label>
+            <button class="primary-btn" type="submit">Add entity</button></form>`;
+      }
+      if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
+      if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
+        ["Personal files", "Never opened without you"]]);
+      if (id === "devices") {
+        const supported = ctx.pushSupported ? ctx.pushSupported() : false;
+        const on = Boolean(pushState?.thisDevice);
+        return plain([["Chrome laptop", "Paired, extension v2"],
+          ["Phone / tablet", "Install via Add to Home Screen"],
+          ["Offline laptop work", "Queued for Laptop (offline) - will run when online"],
+          ["Cloud tools", "Run immediately from any device"]]) + `
+          <div class="list-item switch-row">
+            <span><strong>Notifications on this device</strong>
+            <small>${!ctx.hasSession() ? "Sign in first."
+              : !supported ? "Unsupported here. iOS needs 16.4+ and Add to Home Screen install."
+              : pushState && !pushState.configured ? "Server push not configured yet (VAPID keys pending)."
+              : on ? "On - approvals, reminders and task results."
+              : "Off - approvals, reminders and task results."}</small></span>
+            <button class="primary-btn" id="pushToggle" ${!ctx.hasSession() || !supported ? "disabled" : ""}>
+              ${on ? "Turn off" : "Turn on"}</button>
+          </div>
+          ${on ? `<button class="quiet-btn" id="pushTest">Send test notification</button>` : ""}
+          ${pushState?.subscriptions?.length ? `<p class="fine">Subscribed devices: ${
+            pushState.subscriptions.map(x => escapeHtml(x.label || "device")).join(", ")}</p>` : ""}`;
+      }
+      if (id === "storage") {
+        if (!ctx.hasSession())
+          return `<p class="fine">Sign in to see chat storage sync state. Chat is never stored on this device.</p>`;
+        const c = chatStorage?.counts || {};
+        const rowsHtml = chatStorage ? plain([
+          ["Synced to Drive", String(c.synced ?? 0)],
+          ["Queued / syncing", String((c.queued ?? 0) + (c.syncing ?? 0))],
+          ["Not synced", String((c.not_synced ?? 0) + (c.blocked ?? 0))],
+          ["Hot cache pruned", String(c.hotPruned ?? 0)],
+          ["Hot cache TTL", `${chatStorage.ttlHours ?? 24}h inactive, verified-synced only`],
+          ["Backup key", chatStorage.backupKeyConfigured ? "Configured" : "Missing - sync blocked, never plaintext"],
+          ["Drive", chatStorage.driveConfigured ? "Configured" : "Not configured - work stays queued"]])
+          : `<p class="fine">Loading storage status from the backend...</p>`;
+        return rowsHtml + `
+          <div class="list-item">
+            <strong>Flush hot cache to Drive</strong>
+            <small>Processes queued encrypted chat sync now, then evicts
+            verified-synced message bodies from D1. Unsynced bodies are never evicted.</small>
+            ${flushResult ? `<small>${escapeHtml(flushResult)}</small>` : ""}
+            <button class="primary-btn" id="chatFlush">Flush Hot Cache to Drive Now</button>
+          </div>`;
+      }
+      if (id === "privacy") return plain([["Memory", "Visible, editable, removable"],
+        ["Secrets", "Never learned or shown"], ["Sensitive screens", "Paused for you"]]);
+      if (id === "security") return plain([["Admin session", ctx.hasSession() ? "Live session active" : "Not logged in"],
+        ["Approvals", "One-time, scoped"], ["Engine Room", "Separately protected"]])
+        + (ctx.hasSession() ? `
+        <div class="list-item">
+          <strong>Pair another device</strong>
+          <small>Scan the QR or type the 6-digit code on the other device. Single-use, expires in 60 seconds.</small>
+          ${pairState ? `<div class="pair-qr">${qrSvg(pairState.qrPayload)}
+            <div class="pair-code">${escapeHtml(pairState.code)}</div>
+            <small>Expires ${escapeHtml(pairState.expiresAt)}</small></div>` : ""}
+          <button class="primary-btn" id="pairMint">${pairState ? "Generate new code" : "Show pairing code"}</button>
+        </div>
+        ${sessionRows.length ? `<div class="list">${sessionRows.map(x => `
+          <div class="list-item row between">
+            <span><strong>${escapeHtml(x.label || "session")}</strong>
+            <small>${x.current ? "This device - " : ""}${x.active ? "active" : "revoked/expired"} - expires ${escapeHtml(String(x.expiresAt || "").slice(0, 10))}</small></span>
+            ${x.active && !x.current ? `<button class="quiet-btn" data-revoke-session="${escapeHtml(x.id)}">Revoke</button>` : ""}
+          </div>`).join("")}</div>` : ""}` : `
+        <form id="pairRedeemForm" class="memory-edit">
+          <label class="fine">Pairing code from a signed-in device
+          <input id="pairCodeInput" inputmode="numeric" autocomplete="one-time-code"
+            maxlength="6" pattern="[0-9]{6}" placeholder="6-digit code"
+            value="${escapeHtml(ctx.getPairCode ? ctx.getPairCode() : "")}"></label>
+          <label class="fine">Device label
+          <input id="pairLabelInput" maxlength="60" placeholder="e.g. My phone"></label>
+          <button class="primary-btn" type="submit">Pair this device</button>
+        </form>
+        <p class="fine">Or log in with the admin token below (fallback).</p>`) + `
+        <form id="liveLogin" class="memory-edit">
+          <label class="sr" for="adminToken">Admin token</label>
+          <input id="adminToken" type="password" autocomplete="current-password"
+            placeholder="Admin token (exchanged once, never stored)">
+          <button class="primary-btn" type="submit">${ctx.hasSession() ? "Re-login" : "Log in live"}</button>
+          ${ctx.hasSession() ? `<button class="quiet-btn" type="button" id="liveLogout">Log out</button>` : ""}
+        </form>
+        <p class="fine">Same revocable session as the production dashboard. Token stays out of storage.</p>`;
+      if (id === "preferences") return plain(ctx.hasSession()
+        ? [["Learned preferences", "See Memory + Engine Room learning"],
+           ["Approval first", "Before sending or submitting"],
+           ["Daily report", "9:00 AM IST cron"]]
+        : [["Short replies", "Sample - sign in for live preferences"],
+           ["Approval first", "Sample"], ["Daily report", "Sample"]]);
+      // Memory: inspect source and confidence, correct, disable, remove.
+      return `<div class="list">${memories.map((m, i) => `
+        <div class="list-item memory-row ${m.on ? "" : "is-off"}">
+          <div class="row between"><strong>${escapeHtml(m.text)}</strong>
+            <span class="status">${m.on ? m.confidence : "Disabled"}</span></div>
+          <small>Source: ${escapeHtml(m.source)}${m.liveId ? " - live D1" : " - sample"}</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-mem="correct" data-i="${i}">Correct</button>
+            <button class="quiet-btn" data-mem="toggle" data-i="${i}">${m.on ? "Disable" : "Enable"}</button>
+            <button class="quiet-btn" data-mem="remove" data-i="${i}">Remove</button>
+          </div>
+          <form class="memory-edit" data-edit="${i}" hidden>
+            <label class="sr" for="memEdit${i}">Corrected memory</label>
+            <input id="memEdit${i}" value="${escapeHtml(m.text)}">
+            <button class="primary-btn" type="submit">Save correction</button>
+          </form>
+        </div>`).join("") || `<p class="fine">Nothing remembered right now.</p>`}</div>
+        <p class="fine">${ctx.hasSession() ? "Corrections, disable and remove save to your NEXUS backend (D1) and apply from the next conversation." : "Sign in to load and edit live memory. Sample rows above are not saved anywhere."}</p>`;
+    };
+    const renderRows = () => {
+      el.querySelector("#spaceNote").textContent = note.text;
+      list.innerHTML = rows.map(([id, title, sub]) => `
+        <div class="space-row">
+          <button class="space-row-head" data-row="${id}" aria-expanded="${openRow === id}">
+            <span><strong>${title}</strong><small>${sub}${ctx.hasSession() ? "" : " - sample"}</small></span>
+            <span aria-hidden="true">${icon(openRow === id ? "chevronDown" : "chevronRight", 18)}</span>
+          </button>
+          ${openRow === id ? `<div class="space-pane">${pane(id)}</div>` : ""}
+        </div>`).join("");
+      list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
+        openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
+      });
+      list.querySelectorAll("[data-mem]").forEach(b => b.onclick = async () => {
+        const i = Number(b.dataset.i), m = memories[i];
+        if (b.dataset.mem === "correct") { list.querySelector(`[data-edit="${i}"]`).hidden = false; return; }
+        if (!m.liveId) { note.text = "Sign in first: sample memory is not saved anywhere."; renderRows(); return; }
+        try {
+          if (b.dataset.mem === "toggle") {
+            const r = await ctx.live.updateMemory(m.liveId, { enabled: !m.on });
+            m.on = r.saved.enabled !== false;
+            note.text = `${m.on ? "Enabled" : "Disabled"} in D1: ${m.text}`;
+          }
+          if (b.dataset.mem === "remove") {
+            await ctx.live.deleteMemory(m.liveId);
+            memories.splice(i, 1);
+            note.text = `Removed from D1: ${m.text}`;
+          }
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
+        renderRows();
+      });
+      list.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = async e => {
+        e.preventDefault();
+        const i = Number(f.dataset.edit), value = f.querySelector("input").value.trim();
+        if (!value) return;
+        const m = memories[i];
+        if (!m.liveId) { note.text = "Sign in first: sample memory is not saved anywhere."; renderRows(); return; }
+        try {
+          const r = await ctx.live.updateMemory(m.liveId, { text: value, enabled: true });
+          memories[i] = { ...m, text: r.saved.text, source: "Corrected by you", confidence: "Explicit", on: true };
+          note.text = `Corrected in D1: ${r.saved.text}`;
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
+        renderRows();
+      });
+    };
+    renderRows();
+    // Delegated so the login form works whenever the Security row opens.
+    el.addEventListener("submit", async e => {
+      if (e.target.id === "profileForm" || e.target.id === "entityForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        try {
+          if (e.target.id === "profileForm") {
+            profile = (await ctx.live.saveProfile(data)).profile;
+            note.text = "Core profile saved to D1.";
+          } else {
+            const r = await ctx.live.saveEntity(data);
+            entities = [r.entity, ...entities];
+            note.text = `Entity saved: ${r.entity.name}`;
+          }
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "pairRedeemForm") {
+        e.preventDefault();
+        const code = el.querySelector("#pairCodeInput").value.trim();
+        const label = el.querySelector("#pairLabelInput").value.trim();
+        try {
+          await ctx.pairRedeem(code, label || undefined);
+          ctx.clearPairCode?.();
+          ctx.onSessionChanged?.(true);
+          note.text = "Paired. This device has its own revocable session.";
+          loadLiveMemory(); loadPushState();
+        } catch (err) { note.text = `Pairing failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id !== "liveLogin") return;
+      e.preventDefault();
+      const input = el.querySelector("#adminToken");
+      try {
+        await ctx.login(input.value.trim());
+        input.value = "";
+        ctx.onSessionChanged?.(true);
+        note.text = "Logged in. Live data is on.";
+        loadLiveMemory();
+      } catch (err) { note.text = `Login failed: ${err.message}`; }
+      renderRows();
+    });
+    el.addEventListener("click", async e => {
+      if (e.target.id === "pushToggle") {
+        try {
+          if (pushState?.thisDevice) { await ctx.disablePush(); note.text = "Notifications off on this device."; }
+          else { await ctx.enablePush(); note.text = "Notifications on for this device."; }
+          await loadPushState();
+        } catch (err) { note.text = `Notifications: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "pushTest") {
+        try { const r = await ctx.live.pushTest();
+          note.text = r.sent ? "Test notification sent." : "No device accepted the test yet.";
+        } catch (err) { note.text = `Test failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "pairMint") {
+        try { pairState = await ctx.live.pairCode();
+          note.text = "Pairing code ready - it expires in 60 seconds.";
+          setTimeout(() => { pairState = null; renderRows(); }, 61_000);
+        } catch (err) { note.text = `Pairing failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      const revokeId = e.target.dataset?.revokeSession;
+      if (revokeId) {
+        try { await ctx.live.revokeSession(revokeId);
+          sessionRows = sessionRows.map(x => x.id === revokeId ? { ...x, active: false } : x);
+          note.text = "Session revoked.";
+        } catch (err) { note.text = `Revoke failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      const pb = e.target.closest?.("[data-proposal]");
+      if (pb) {
+        try {
+          await ctx.live.decideProposal(pb.dataset.id, pb.dataset.proposal);
+          proposals = proposals.map(x => x.id === pb.dataset.id
+            ? { ...x, status: pb.dataset.proposal } : x);
+          note.text = pb.dataset.proposal === "accepted"
+            ? "Proposal accepted and saved to memory." : "Proposal rejected. Nothing saved.";
+        } catch (err) { note.text = `Decision failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "chatFlush") {
+        e.target.disabled = true;
+        try {
+          const r = await ctx.live.chatStorageFlush();
+          flushResult = `Processed ${r.processed ?? 0}, synced ${r.synced ?? 0}, ` +
+            `evicted ${r.evicted ?? 0}, still queued ${r.stillQueued ?? 0}` +
+            (r.deferred ? ` - deferred: ${r.reason || "Drive unavailable"}` : "") + ".";
+          chatStorage = await ctx.live.chatStorageStatus().catch(() => chatStorage);
+          ctx.onSessionChanged?.(true);
+        } catch (err) { flushResult = `Flush failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id !== "liveLogout") return;
+      await ctx.logout();
+      ctx.onSessionChanged?.(false);
+      note.text = "Logged out. Session revoked. Chat cleared from this device.";
+      renderRows();
+    });
+    const loadPushState = async () => {
+      if (!ctx.hasSession()) return;
+      try {
+        const [status, endpoint, sess] = await Promise.all([
+          ctx.live.pushStatus(), ctx.currentPushEndpoint().catch(() => null),
+          ctx.live.sessions().catch(() => null)]);
+        const mine = endpoint
+          ? await ctx.live.pushThisDevice(endpoint).catch(() => null) : null;
+        pushState = { ...status, thisDevice: Boolean(mine?.thisDevice) };
+        if (sess?.sessions) sessionRows = sess.sessions;
+      } catch { /* honest unknown: toggle shows server state on retry */ }
+      renderRows();
+    };
+    const loadLiveMemory = () => {
+      if (!ctx.hasSession()) return;
+      loadPushState();
+      ctx.live.chatStorageStatus().then(st => { chatStorage = st; renderRows(); })
+        .catch(() => {});
+      Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities()])
+        .then(([pr, pp, en]) => {
+          if (pr.status === "fulfilled") profile = pr.value.profile;
+          if (pp.status === "fulfilled") proposals = pp.value.proposals || [];
+          if (en.status === "fulfilled") entities = en.value.entities || [];
+          renderRows();
+        });
+      ctx.live.memory("").then(rows => {
+        const list = Array.isArray(rows) ? rows : rows.results || rows.memory || [];
+        memories = list.slice(0, 50).map(m => ({
+          text: m.text || m.content || String(m), source: m.tags || "Live backend",
+          confidence: "Saved", on: m.enabled !== false, liveId: m.id }));
+        note.text = list.length ? "Live memory from your NEXUS backend (D1)."
+          : "No live memory saved yet. Nothing is shown as sample while signed in.";
+        renderRows();
+      }).catch(err => { note.text = `Live memory failed to load: ${err.message}`; renderRows(); });
+    };
+    loadLiveMemory();
+    ctx.bindControls(el);
+  }
+});
+
+// Engine Room: separately protected operations interface. In production this
+// sits behind the existing admin session, with step-up confirmation for
+// security actions; the prototype gates below are visual only, check no
+// password and connect to nothing.
+//
+// Modular engine registry: future operations modules register a group entry
+// here without rebuilding the Engine Room shell.
+const ENGINE_GROUPS = [
+  ["Overview", [
+    ["overview", "Overview", "Health, cost and what needs attention"],
+    ["future", "Future additions", "Important capabilities planned, not built yet"]
+  ]],
+  ["Intelligence", [
+    ["providers", "Provider management", "Connected free providers and routing health"],
+    ["history", "Provider history", "Usage, cooldowns and measured latency"],
+    ["routing", "Model routing", "Task-aware selection, fallback and evidence"],
+    ["quotas", "Quotas", "Free limits, observed usage and reset countdowns"]
+  ]],
+  ["Execution", [
+    ["workflows", "Workflow studio", "Reusable verified task sequences"],
+    ["tools", "Tools", "Allowlisted tools and permission scope"],
+    ["scheduling", "Scheduling", "Recurring tasks, queues and recovery"]
+  ]],
+  ["Engineering", [
+    ["dev", "Software engineering", "Projects, tests, CI and rollback"]
+  ]],
+  ["Evolution", [
+    ["improvement", "Continuous improvement", "Daily journal and recurring failures"],
+    ["learning", "Adaptive learning", "Preferences, corrections and approvals"]
+  ]],
+  ["Infrastructure", [
+    ["infra", "Infrastructure", "Worker, D1, Drive backup and devices"],
+    ["security", "Security", "Sessions, permissions and step-up rules", true],
+    ["audit", "Audit log", "Who did what, with evidence", true],
+    ["emergency", "Emergency controls", "Stop execution without losing state", true]
+  ]]
+];
+const ENGINE_ROWS = {
+  overview: [["Companion", "Loading live telemetry"], ["Operating cost", "Rs 0"], ["Needs attention", "Unknown until loaded"]],
+  future: [["Voice companion", "Future - not built"], ["Android companion app", "Future - PWA is interface only"],
+    ["More free providers", "Deferred by user"], ["Cloud browser capacity", "Optional, never a dependency"],
+    ["Production companion UI", "After prototype approval"]],
+  providers: [["Gemini", "Connected - free"], ["Groq", "Connected - free"],
+    ["Waterfall", "Connected - free-smart"], ["DreamPrompting", "Disabled - repeated 429"]],
+  history: [["Observed usage", "Loading live provider history"], ["Cooldowns", "Respected, never paid fallback"]],
+  routing: [["Simple tasks", "Cheap-fast models"], ["Complex tasks", "Strongest verified model"],
+    ["Fallback", "429 cooldown, context preserved"], ["Evidence", "5+ samples before adjustment"]],
+  workflows: [["Gmail read-only search", "Verified"], ["Drive backup + restore", "Verified"],
+    ["Provider onboarding", "Paused"], ["Verified task to skill", "Evidence required"]],
+  tools: [["http_read", "Public HTTPS only"], ["Browser jobs", "Approval-gated"],
+    ["Memory search", "Private, scoped"], ["Shell", "Never available"]],
+  scheduling: [["Daily report", "9:00 AM IST"], ["Stale task recovery", "Checkpoint, no replay"],
+    ["Offline device queue", "Resumes on reconnect"], ["Retry budgets", "Exhausted becomes blocked"]],
+  dev: [["Tests / CI", "Unknown here - not queried from the Worker"], ["GitHub CI", "Syntax, secret scan, tests"],
+    ["Deployment", "Controlled, approval first"], ["Rollback", "Revert or Cloudflare rollback"]],
+  improvement: [["Daily journal", "Recording"], ["Recurring failures", "Evidence only"],
+    ["Time saved", "Measured vs estimated, labelled"], ["Safe optimisation", "Low risk auto, rest approval"]],
+  learning: [["Corrections", "Latest explicit wins"], ["Approvals", "One-time, scoped"],
+    ["Rejections", "Remembered"], ["Secrets", "Never learned or stored"]],
+  infra: [["Cloudflare Worker", "Free plan, Rs 0"], ["D1 database", "Bound, persistent"],
+    ["Drive backup", "Encrypted, restore tested"], ["Chrome extension", "v1.4.1 paired"]],
+  security: [["Admin session", "Revocable, hash-only storage"], ["Step-up", "Required for security actions"],
+    ["Device tokens", "Hashed, revocable"], ["Secrets", "Worker secrets only, never shown"]],
+  audit: [["Audit log", "Loading live events"]],
+  emergency: [["Emergency stop", "Pauses execution, keeps checkpoints"],
+    ["Revoke sessions", "Step-up required"], ["Lock Engine Room", "Immediate"],
+    ["Disable provider", "Routing only, secret kept"]]
+};
+const engineModule = id => ENGINE_GROUPS.flatMap(([, items]) => items).find(item => item[0] === id);
+
+registerWorkspace({
+  id: "engine", label: "Engine Room", defaultMode: "full",
+  description: "Separately authenticated operations interface",
+  render(el, ctx) {
+    // Real auth: Engine Room requires the revocable admin session.
+    // The server enforces it on every /api/* call; this gate only
+    // avoids showing controls that would fail. No prototype unlock.
+    if (!ctx.hasSession()) {
+      el.innerHTML = `<div class="workspace engine-gate">
+        <div class="gate-card">
+          <span class="gate-lock" aria-hidden="true">${icon("lock", 26)}</span>
+          <p class="eyebrow">Protected</p>
+          <h1>Engine Room</h1>
+          <p class="lede">Providers, routing, workflows and infrastructure live here, behind your NEXUS admin session.</p>
+          <form id="engineLogin" class="memory-edit">
+            <label class="sr" for="engineToken">Admin token</label>
+            <input id="engineToken" type="password" autocomplete="current-password"
+              placeholder="Admin token (exchanged once, never stored)">
+            <button class="primary-btn" type="submit">Sign in</button>
+          </form>
+          <p class="fine" id="engineLoginNote" aria-live="polite">Same revocable session as the dashboard. Provider API keys stay in Worker secrets and are never shown here.</p>
+          <div class="action-row">
+            <button class="quiet-btn" data-open="memory">Back to My space</button>
+          </div>
+        </div>
+      </div>`;
+      el.querySelector("#engineLogin").onsubmit = async e => {
+        e.preventDefault();
+        const input = el.querySelector("#engineToken");
+        try {
+          await ctx.login(input.value.trim());
+          input.value = "";
+          ctx.onSessionChanged?.(true);
+          ctx.open("engine");
+        } catch (err) {
+          el.querySelector("#engineLoginNote").textContent = `Sign in failed: ${err.message}`;
+        }
+      };
+      ctx.bindControls(el);
+      el.querySelector("#engineToken")?.focus();
+      return;
+    }
+    let theme = "light"; // RAM only, zero-local
+    let stopped = false;
+    let routerData = null; // live /api/router/settings payload
+    let telemetry = null; // live /api/engine/telemetry payload
+    el.innerHTML = `<div class="workspace engine" data-theme="${theme}">
+      ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done")}
+      <div class="engine-layout">
+        <nav class="engine-nav" aria-label="Engine Room sections">
+          ${ENGINE_GROUPS.map(([group, items]) => `
+            <p class="engine-group">${group}</p>
+            ${items.map(([id, label, , sensitive]) =>
+              `<button data-section="${id}">${label}${sensitive ? ` ${icon("lock", 13)}` : ""}</button>`).join("")}`).join("")}
+        </nav>
+        <section class="engine-pane" id="enginePane" aria-live="polite"></section>
+      </div>
+      ${controls(ctx, `<button class="quiet-btn" id="engineTheme" aria-pressed="${theme === "dark"}">${theme === "dark" ? "Light" : "Dark"} Engine Room</button>
+        <button class="quiet-btn" id="lockEngine">Sign out</button>
+        <button class="quiet-btn" data-open="memory">My space</button>`)}
+    </div>`;
+    const root = el.querySelector(".engine");
+    const pane = el.querySelector("#enginePane");
+    const rowsHtml = rows => `<div class="list">${rows.map(([name, state]) => `
+      <div class="list-item row between"><strong>${escapeHtml(name)}</strong><span class="status">${escapeHtml(state)}</span></div>`).join("")}</div>`;
+
+    const quotaMeter = p => {
+      const used = p.quotaLimit?.unit === "tokens" ? p.usage.tokensEst : p.usage.requests;
+      if (!p.quotaLimit) return `<small class="fine">Quota: ${escapeHtml(p.quota)} Reset: ${escapeHtml(p.quotaReset)}. Remaining unknown - not invented.</small>`;
+      const pct = Math.min(100, Math.round(used / p.quotaLimit.limit * 100));
+      return `<div class="quota-meter" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"
+          aria-label="${escapeHtml(p.id)} quota used">
+          <span style="width:${pct}%"></span></div>
+        <small class="fine">${used.toLocaleString("en-IN")} / ${p.quotaLimit.limit.toLocaleString("en-IN")} ${p.quotaLimit.unit} this ${p.quotaLimit.window} (observed usage, estimate) · resets ${escapeHtml(p.quotaReset)}${quotaResetIn(p.quotaReset) ? ` (in about ${quotaResetIn(p.quotaReset)})` : ""}</small>`;
+    };
+    const statusDot = p => p.disabled || p.ownerDisabled ? "is-off"
+      : p.health === "cooldown" ? "is-cooldown" : p.keyConfigured ? "is-ok" : "is-off";
+    const statusLabel = p => p.disabled ? "Disabled (provider)"
+      : p.ownerDisabled ? "Disabled by you"
+      : p.health === "cooldown" ? "Rate-limited / cooldown"
+      : p.keyConfigured ? "Healthy" : "Not connected";
+
+    const renderProviders = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Provider management</h2><p class="lede">Loading live providers...</p>`; return; }
+      pane.innerHTML = `<h2>Provider management</h2>
+        <p class="lede">Enable, disable and test verified-free providers. Keys live only in Worker secrets - never entered or shown in the browser.</p>
+        <div class="list">${routerData.providers.map(p => `
+          <article class="list-item provider-card" data-provider="${escapeHtml(p.id)}">
+            <div class="row between">
+              <strong><span class="status-dot ${statusDot(p)}" aria-hidden="true"></span>${escapeHtml(p.id)}</strong>
+              <span class="status">${statusLabel(p)}</span>
+            </div>
+            <small>${p.modelCount} free models · ${p.usage.requests} requests · ${p.usage.rateLimited} rate-limited · ${p.usage.errors} errors (observed)</small>
+            ${quotaMeter(p)}
+            <div class="task-actions">
+              <label class="switch-inline"><input type="checkbox" data-toggle-provider="${escapeHtml(p.id)}"
+                ${p.ownerDisabled ? "" : "checked"} ${p.disabled ? "disabled" : ""}
+                aria-label="Enable ${escapeHtml(p.id)}"> Enabled</label>
+              <button class="quiet-btn" data-test-provider="${escapeHtml(p.id)}"
+                ${p.disabled || !p.models.length ? "disabled" : ""}>Test connection</button>
+              <span class="fine" data-test-result="${escapeHtml(p.id)}" aria-live="polite"></span>
+            </div>
+            <label class="fine">API key <input type="password" disabled value="••••••••"
+              aria-label="${escapeHtml(p.id)} API key (stored in Worker secrets)"
+              title="Keys are stored only as Worker secrets"> <span>Worker secret only</span></label>
+          </article>`).join("")}</div>`;
+      pane.querySelectorAll("[data-toggle-provider]").forEach(input => input.onchange = async () => {
+        const id = input.dataset.toggleProvider;
+        const disabled = new Set(routerData.settings.disabled);
+        if (input.checked) disabled.delete(id); else disabled.add(id);
+        try {
+          const saved = await ctx.live.saveRouterSettings(
+            { ...routerData.settings, disabled: [...disabled] });
+          routerData.settings = saved.settings;
+          const p = routerData.providers.find(x => x.id === id);
+          if (p) p.ownerDisabled = !input.checked;
+          ctx.toast(`${id} ${input.checked ? "enabled" : "disabled"} for routing.`);
+          renderProviders();
+        } catch (e) { input.checked = !input.checked; ctx.toast(`Save failed: ${e.message}`); }
+      });
+      pane.querySelectorAll("[data-test-provider]").forEach(btn => btn.onclick = async () => {
+        const id = btn.dataset.testProvider;
+        const p = routerData.providers.find(x => x.id === id);
+        const out = pane.querySelector(`[data-test-result="${id}"]`);
+        btn.disabled = true; out.textContent = "Testing one free model...";
+        try {
+          const r = await ctx.live.testProvider(id, p.models[0].model);
+          out.textContent = r.ok ? `OK · ${r.latencyMs}ms · ${r.servedModel || r.model}`
+            : `Failed: ${r.error || "unknown"}`;
+        } catch (e) { out.textContent = `Failed: ${e.message}`; }
+        btn.disabled = false;
+      });
+    };
+
+    const renderRouting = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Model routing</h2><p class="lede">Loading routing settings...</p>`; return; }
+      const enabled = routerData.providers.filter(p => !p.disabled && !p.ownerDisabled).map(p => p.id);
+      const laneList = lane => {
+        const order = [...(routerData.settings.order[lane] || []).filter(id => enabled.includes(id)),
+          ...enabled.filter(id => !(routerData.settings.order[lane] || []).includes(id))];
+        return `<h3 class="section-title">${lane === "simple" ? "Simple tasks" : lane === "complex" ? "Complex tasks" : "Fallback"} priority</h3>
+          <ol class="fallback-chain" data-lane="${lane}">
+            ${order.map(id => `<li draggable="true" data-provider="${escapeHtml(id)}">
+              <span class="grip" aria-hidden="true">${icon("grip",16)}</span> ${escapeHtml(id)}</li>`).join("")}
+          </ol>`;
+      };
+      pane.innerHTML = `<h2>Model routing</h2>
+        <p class="lede">Drag to reorder provider priority per lane. Cooldown, key and zero-cost gates always win over this order. Auto routing still picks by task capability first.</p>
+        ${laneList("simple")}${laneList("complex")}${laneList("fallback")}
+        <p class="fine" id="routingNote" aria-live="polite"></p>`;
+      pane.querySelectorAll(".fallback-chain").forEach(list => {
+        let dragged = null;
+        list.querySelectorAll("li").forEach(li => {
+          li.addEventListener("dragstart", () => { dragged = li; li.classList.add("is-dragging"); });
+          li.addEventListener("dragend", async () => {
+            li.classList.remove("is-dragging");
+            const lane = list.dataset.lane;
+            const order = [...list.querySelectorAll("li")].map(x => x.dataset.provider);
+            try {
+              const saved = await ctx.live.saveRouterSettings({ ...routerData.settings,
+                order: { ...routerData.settings.order, [lane]: order } });
+              routerData.settings = saved.settings;
+              pane.querySelector("#routingNote").textContent = `${lane} priority saved.`;
+            } catch (e) {
+              pane.querySelector("#routingNote").textContent = `Save failed: ${e.message}`;
+            }
+          });
+          li.addEventListener("dragover", e => {
+            e.preventDefault();
+            if (!dragged || dragged === li) return;
+            const rect = li.getBoundingClientRect();
+            list.insertBefore(dragged, e.clientY < rect.top + rect.height / 2 ? li : li.nextSibling);
+          });
+        });
+      });
+    };
+
+    const renderHistory = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Provider history</h2><p class="lede">Loading observed usage...</p>`; return; }
+      const rows = routerData.providers.flatMap(p => p.models
+        .filter(m => m.usage.requests > 0)
+        .map(m => [p.id, m]));
+      pane.innerHTML = `<h2>Provider history</h2>
+        <p class="lede">Observed usage from the router (estimates labelled). Unknown quotas stay unknown.</p>
+        ${rows.length ? `<div class="md-table"><table><thead><tr>
+          <th>Provider</th><th>Model</th><th>Requests</th><th>OK</th><th>429</th><th>Avg latency</th><th>State</th></tr></thead>
+          <tbody>${rows.map(([pid, m]) => `<tr><td>${escapeHtml(pid)}</td><td>${escapeHtml(m.model)}</td>
+            <td>${m.usage.requests}</td><td>${m.usage.success}</td><td>${m.usage.rateLimited}</td>
+            <td>${m.usage.avgLatencyMs != null ? m.usage.avgLatencyMs + "ms" : "-"}</td>
+            <td>${m.cooldown ? "Cooldown until " + escapeHtml(m.cooldownUntil || "") : "Ready"}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="fine">No provider calls observed in this isolate yet.</p>`}`;
+    };
+
+    const renderQuotas = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Quotas</h2><p class="lede">Loading live quota data...</p>`; return; }
+      pane.innerHTML = `<h2>Quotas</h2>
+        <p class="lede">Verified free limits only. Remaining is observed usage against the documented limit (estimate); unknown quotas stay unknown. Nothing here can bill you.</p>
+        <div class="list">${routerData.providers.map(p => {
+          const countdown = quotaResetIn(p.quotaReset);
+          return `<article class="list-item provider-card">
+            <div class="row between"><strong><span class="status-dot ${statusDot(p)}" aria-hidden="true"></span>${escapeHtml(p.id)}</strong>
+            <span class="status">${statusLabel(p)}</span></div>
+            ${quotaMeter(p)}
+            <small class="fine">Resets: ${escapeHtml(p.quotaReset)}${countdown ? ` - in about ${countdown}` : ""}</small>
+          </article>`; }).join("")}</div>`;
+    };
+    const show = id => {
+      if (!engineModule(id)) id = "overview";
+      ctx.setEngineTab(id); // tab state survives conversation drawer
+      el.querySelectorAll("[data-section]").forEach(b => {
+        const active = b.dataset.section === id;
+        b.classList.toggle("is-active", active);
+        if (active) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
+      });
+      const [, label, sub, sensitive] = engineModule(id);
+      if (id === "providers") return renderProviders();
+      if (id === "routing") return renderRouting();
+      if (id === "history") return renderHistory();
+      if (id === "quotas") return renderQuotas();
+      const emergency = id === "emergency" ? `
+        <div class="result-card emergency-card">
+          <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>
+          <p>${stopped ? "Stop sent to the backend. Checkpoints, memory and approvals stay intact." : "Stopping pauses new execution. Checkpoints, memory and approvals stay intact."}</p>
+          <div class="action-row">
+            <button class="${stopped ? "primary-btn" : "danger-btn"}" id="emergencyToggle">${stopped ? "Resume execution" : "Emergency stop"}</button>
+          </div>
+        </div>` : "";
+      pane.innerHTML = `<h2>${label}</h2><p class="lede">${sub}</p>${emergency}
+        ${rowsHtml(ENGINE_ROWS[id] || [])}
+        <p class="fine">${sensitive ? "Authenticated session required by the server for these controls." : telemetry ? `Live telemetry (${escapeHtml(telemetry.evidence)}), generated ${escapeHtml(telemetry.generatedAt)}. Unknowns stay unknown.` : "Loading live telemetry... if it fails, rows stay labelled unknown, never invented."}</p>`;
+      const toggle = pane.querySelector("#emergencyToggle");
+      if (toggle) toggle.onclick = async () => {
+        try {
+          await ctx.api(stopped ? "/api/resume-all" : "/api/stop", { method: "POST", body: "{}" });
+          stopped = !stopped; show(id);
+        } catch (e) { ctx.toast(`Failed: ${e.message}`); }
+      };
+    };
+    el.querySelectorAll("[data-section]").forEach(b => b.onclick = () => show(b.dataset.section));
+    show(ctx.engineTab || "overview");
+    // Live router data + overview counts from the same source as Activity.
+    Promise.allSettled([ctx.live.routerSettings(), ctx.live.approvals(), ctx.live.reliability(), ctx.live.engineTelemetry()])
+      .then(([r, a, rel, tel]) => {
+        if (tel.status === "fulfilled") {
+          telemetry = tel.value;
+          const t = telemetry, by = o => Object.entries(o || {}).map(([k, v]) => `${k} ${v}`).join(", ") || "none recorded";
+          ENGINE_ROWS.overview = [
+            ["Providers enabled", `${t.overview.providersEnabled} of ${t.overview.providersTotal} (live)`],
+            ["Operating cost", "Rs 0"],
+            ["Needs attention", `${t.overview.approvalsPending} approval${t.overview.approvalsPending === 1 ? "" : "s"} waiting`],
+            ["Tasks", by(t.overview.tasksByStatus)],
+            ["Devices online", `${t.overview.devicesOnline} of ${t.overview.devicesTotal}`],
+            ["Execution", t.overview.stopped ? "Stopped by owner" : "Running"]];
+          ENGINE_ROWS.workflows = [["Saved workflows", String(t.workflows.total)],
+            ["Tasks by status", by(t.tasks.byStatus)],
+            ["Approvals pending", String(t.approvals.pending)]];
+          ENGINE_ROWS.tools = [["Allowlisted tools", t.tools.names.join(", ")],
+            ["Browser engine", t.tools.browserConfigured ? "Configured" : "Not configured (paired extension is the browser worker)"],
+            ["Shell", "Never available"]];
+          ENGINE_ROWS.scheduling = [["Schedules", `${t.schedules.enabled} enabled of ${t.schedules.total}`],
+            ["Next run", t.schedules.nextRunAt || "Unknown - none scheduled"],
+            ["Offline device queue", "Resumes on reconnect"]];
+          ENGINE_ROWS.dev = [["Tests / CI", "Unknown here - not queried from the Worker"],
+            ["Deployment", "Controlled, approval first"], ["Rollback", "Revert or Cloudflare rollback"],
+            ["Benchmarks recorded", String(t.improvement.benchmarks)]];
+          ENGINE_ROWS.improvement = [["Experience records", String(t.improvement.experience)],
+            ["Benchmarks", String(t.improvement.benchmarks)], ["Proposals", String(t.improvement.proposals)],
+            ["Safe optimisation", "Low risk auto, rest approval"]];
+          ENGINE_ROWS.learning = [["Active learnings", `${t.learning.active} of ${t.learning.total}`],
+            ["By system", by(t.learning.bySystem)],
+            ["Confirmed / inferred", `${t.learning.confirmed} / ${t.learning.inferred}`],
+            ["Memory entries", `${t.memory.total} (${t.memory.disabled} disabled)`],
+            ["Secrets", "Never learned or stored"]];
+          ENGINE_ROWS.infra = [["Persistence", t.persistence],
+            ["Drive", t.storage.driveConfigured ? (t.storage.driveOauthBlocked ? "Configured, OAuth blocked" : "Configured") : "Not configured"],
+            ["Backup records", t.storage.backupRecords == null ? "Unknown" : String(t.storage.backupRecords)],
+            ["Last backup", t.storage.lastBackupAt || "Unknown - none recorded"],
+            ["Drive queue", by(t.storage.driveQueue)],
+            ["Files indexed", String(t.storage.filesIndexed)],
+            ["Devices", t.devices.length ? t.devices.map(d => `${d.name} ${d.online ? "online" : "offline"}`).join(", ") : "None paired"]];
+          ENGINE_ROWS.security = [["Admin configured", t.security.adminConfigured ? "Yes" : "No - fail closed"],
+            ["Active sessions", String(t.security.activeSessions)],
+            ["Approvals", "One-time, detail-bound, expiring"],
+            ["Secrets", "Worker secrets only, never shown"]];
+          ENGINE_ROWS.audit = t.audit.length
+            ? t.audit.slice(0, 12).map(x => [x.event, `${x.at || ""} ${x.detail || ""}`.trim()])
+            : [["Audit log", "Empty - no events recorded"]];
+          ENGINE_ROWS.emergency = [["Execution", t.overview.stopped ? "Stopped" : "Running"],
+            ["Emergency stop", "Pauses execution, keeps checkpoints"],
+            ["Revoke sessions", "Step-up required"], ["Lock Engine Room", "Sign out"]];
+        }
+        if (r.status === "fulfilled") routerData = r.value;
+        const pending = a.status === "fulfilled" && Array.isArray(a.value)
+          ? a.value.filter(x => x.status === "pending").length : null;
+        if (routerData) {
+          ENGINE_ROWS.providers = routerData.providers.map(p => [p.id, statusLabel(p)]);
+          ENGINE_ROWS.overview = [
+            ["Providers", `${routerData.providers.filter(p => p.keyConfigured && !p.ownerDisabled).length} enabled (live)`],
+            ["Operating cost", "Rs 0"],
+            ["Needs attention", pending == null ? "Unknown" : `${pending} approval${pending === 1 ? "" : "s"} waiting`],
+            ["Session", "Authenticated"]];
+        }
+        if (rel.status === "fulfilled" && rel.value?.health)
+          ENGINE_ROWS.overview.push(["Reliability", "Live status loaded"]);
+        show(ctx.engineTab || "overview");
+      }).catch(() => {});
+    const themeBtn = el.querySelector("#engineTheme");
+    themeBtn.onclick = () => {
+      theme = theme === "dark" ? "light" : "dark";
+      root.dataset.theme = theme;
+      // theme stays in RAM only
+      themeBtn.setAttribute("aria-pressed", String(theme === "dark"));
+      themeBtn.textContent = `${theme === "dark" ? "Light" : "Dark"} Engine Room`;
+    };
+    el.querySelector("#lockEngine").onclick = async () => {
+      await ctx.logout();
+      ctx.onSessionChanged?.(false);
+      ctx.open("memory");
+    };
+    ctx.bindControls(el);
+  }
+});

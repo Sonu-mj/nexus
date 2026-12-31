@@ -64,16 +64,17 @@ export function cookieOf(request, name = SESSION_COOKIE) {
   }
   return "";
 }
-// Same-origin (Pages single-origin) sessions are SameSite=Strict. The legacy
-// cross-origin GitHub Pages rollback surface cannot receive Strict cookies,
-// so only a cross-origin Origin gets SameSite=None; CSRF header still applies
-// to every cookie-authenticated mutation either way.
+// Same-origin Worker/Pages sessions are SameSite=Lax so the cookie survives
+// PWA restarts and top-level navigation on Android/iOS/desktop. The legacy
+// cross-origin GitHub Pages rollback surface cannot receive Lax cookies
+// cross-site, so only a cross-origin Origin gets SameSite=None; CSRF header
+// still applies to every cookie-authenticated mutation either way.
 export function cookieSameSite(request) {
   try {
     const origin = request?.headers?.get?.("Origin") || "";
-    if (!origin) return "Strict";
-    return new URL(origin).host === new URL(request.url).host ? "Strict" : "None";
-  } catch { return "Strict"; }
+    if (!origin) return "Lax";
+    return new URL(origin).host === new URL(request.url).host ? "Lax" : "None";
+  } catch { return "Lax"; }
 }
 export function sessionCookie(token, ttlDays, request) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ttlDays * 86400}; HttpOnly; Secure; SameSite=${cookieSameSite(request)}`;

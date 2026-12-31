@@ -92,7 +92,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 </main><footer style="padding:0 20px 24px"><small>Personal use only. <a href="privacy.html" style="color:#9db8ff">Privacy Policy</a> - <a href="terms.html" style="color:#9db8ff">Terms of Use</a></small></footer><script>
 const $=id=>document.getElementById(id);
 let local={tasks:JSON.parse(localStorage.getItem('nexus_tasks')||'[]'),memory:JSON.parse(localStorage.getItem('nexus_memory')||'[]')};
-const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){return localStorage.getItem('nexus_api')||DEFAULT_API}
+const DEFAULT_API='https://nexus-api.crazzyjadu.workers.dev';function apiBase(){return location.hostname.endsWith('.workers.dev')?'':(localStorage.getItem('nexus_api')||DEFAULT_API)}
 function headers(){const t=localStorage.getItem('nexus_session');return{'content-type':'application/json','x-nexus-request':'1',...(t?{authorization:'Bearer '+t}:{})}}
 async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,credentials:'include',headers:{...headers(),...(opt.headers||{})}});if(r.status===401){localStorage.removeItem('nexus_session');authState()}if(!r.ok)throw new Error(await r.text());return r.json()}
 function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());loadAll()}

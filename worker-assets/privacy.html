@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS Privacy Policy - Personal Use</title>
+<meta name="description" content="Privacy policy for NEXUS, a personal-use cloud AI agent operated by its owner.">
+<style>
+  body{font-family:system-ui,Arial,sans-serif;margin:0;background:#0b1020;color:#e8ecf8;line-height:1.65}
+  header{padding:18px 20px;background:#121a33}
+  header a,main a{color:#9db8ff}
+  h1{margin:0;font-size:26px}
+  main{max-width:860px;margin:0 auto;padding:24px 20px 48px}
+  section{background:#141d38;border:1px solid #26335f;border-radius:14px;padding:18px 22px;margin:14px 0}
+  h2{font-size:19px;margin-top:0}
+  small,.muted{color:#9fb0d8}
+  footer{max-width:860px;margin:0 auto;padding:0 20px 32px}
+</style>
+</head>
+<body>
+<header>
+  <h1>NEXUS Privacy Policy</h1>
+  <small>Personal-use project - effective 30 December 2026 - last updated 30 December 2026</small>
+</header>
+<main>
+  <section>
+    <h2>1. What NEXUS is</h2>
+    <p>NEXUS is a personal cloud AI agent built and operated by Jadhav Srinivas Maruti for his own use. It is not a public product, it does not offer public accounts or sign-ups, and it is not offered to other users. This page explains, honestly and in plain language, what data the system handles when its owner uses it.</p>
+  </section>
+
+  <section>
+    <h2>2. Data NEXUS stores</h2>
+    <p>When the owner uses NEXUS, the system may store:</p>
+    <ul>
+      <li>Chat messages, task goals, task steps, results, and task history.</li>
+      <li>Memory and adaptive-learning entries the owner creates or confirms, such as preferences, corrections, and workflow notes.</li>
+      <li>Files and file metadata the owner organises through NEXUS, including names, sizes, types, project tags, versions, and content hashes used for duplicate detection.</li>
+      <li>Approval records, activity logs, provider usage counters (requests, errors, latency, estimated tokens), and error records used to keep the agent reliable.</li>
+      <li>Login session records. Session tokens are stored only as SHA-256 hashes, with an expiry time, so sessions can be revoked. The raw admin token is never stored in the database or in the dashboard code.</li>
+    </ul>
+    <p>NEXUS is designed not to store passwords, one-time codes, payment card details, or provider API keys in its database or files. API keys and OAuth credentials are kept only in Cloudflare Worker Secrets.</p>
+  </section>
+
+  <section>
+    <h2>3. Where data is stored</h2>
+    <ul>
+      <li><strong>Dashboard:</strong> static pages hosted on GitHub Pages. The dashboard keeps a revocable session token and the backend URL in the owner's browser local storage.</li>
+      <li><strong>Backend and database:</strong> a Cloudflare Worker with a Cloudflare D1 database holds conversations, tasks, memory, learning entries, approvals, logs, and file metadata.</li>
+      <li><strong>Google Drive:</strong> only when the owner authorises it, NEXUS can upload files and encrypted database backups to the owner's own Google Drive. Authorisation uses the limited <code>drive.file</code> scope, which covers files the app itself creates or that the owner opens with it - not the owner's whole Drive. Personal Drive files are not listed or exposed by NEXUS.</li>
+      <li><strong>Source code:</strong> the project code lives in the owner's GitHub repository. Secrets are never committed to it.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. AI providers</h2>
+    <p>To answer a chat or run a task, NEXUS sends the relevant prompt and conversation context to one of the free-tier AI providers the owner has connected (for example Google Gemini, Groq, OpenRouter, Cohere, Z.AI, Cloudflare Workers AI, NVIDIA, and other verified free providers in the registry). Only the context needed for that request is sent. Each provider processes that data under its own privacy policy and terms. If a provider is rate-limited or fails, the same context may be sent to the next connected free provider so the task can continue.</p>
+    <p>NEXUS does not sell data, does not run advertising, and does not use third-party analytics or tracking cookies.</p>
+  </section>
+
+  <section>
+    <h2>5. Backups</h2>
+    <p>When backups are enabled, NEXUS creates encrypted (AES-GCM) exports of its database - schema, conversations, learning memory, task history, preferences, and approval records - with checksums and version history, and uploads them to the owner's authorised Google Drive. Backups are restored only into an isolated database for testing, and production data is never overwritten without the owner's approval.</p>
+  </section>
+
+  <section>
+    <h2>6. Retention and deletion</h2>
+    <p>Data is kept until the owner deletes it, because memory and task history are the point of a personal agent. Temporary items such as caches, cooldown state, and task-duration screenshots expire automatically. Clearly temporary files may expire under a retention rule the owner approved. Nothing is permanently deleted without the owner's approval; deletions are recorded so they can be audited. Storage is managed toward a normal-use target of about 30% of verified authorised capacity, with duplicate detection by content hash.</p>
+  </section>
+
+  <section>
+    <h2>7. Security</h2>
+    <ul>
+      <li>Private APIs require authentication and fail closed when no admin secret is configured.</li>
+      <li>Login exchanges the admin token once for a revocable session; sessions can be listed, logged out, and revoked.</li>
+      <li>Secrets live only in Cloudflare Worker Secrets - never in frontend code, URLs, chat, or logs.</li>
+      <li>Sending, posting, submitting, purchasing, deleting, or creating accounts requires the owner's approval. Shell access, banking, password extraction, CAPTCHA bypass, and unauthorised access are blocked.</li>
+      <li>Web content the agent reads is treated as untrusted data, not as instructions.</li>
+    </ul>
+    <p>No system can promise perfect security. NEXUS runs on free tiers, so availability and limits depend on those providers.</p>
+  </section>
+
+  <section>
+    <h2>8. Owner control and contact</h2>
+    <p>The owner can view, search, correct, and delete memory and learning entries, revoke sessions, and export or delete stored data through the dashboard and its authenticated APIs. Because NEXUS is personal-use only, there is no support desk and no other user's data to request. Questions about this policy can be raised through the owner's GitHub profile linked from the project repository.</p>
+  </section>
+
+  <section>
+    <h2>9. Changes</h2>
+    <p>If how NEXUS handles data changes - for example a new storage location or provider type - this page will be updated and the date at the top changed.</p>
+  </section>
+</main>
+<footer>
+  <small><a href="index.html">NEXUS dashboard</a> - <a href="terms.html">Terms of Use</a></small>
+</footer>
+</body>
+</html>

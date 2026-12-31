@@ -1,0 +1,35 @@
+{
+  "name": "NEXUS Companion",
+  "version": "2.0.0",
+  "downloadUrl": "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
+  "notes": "Protocol v2: Set-of-Mark element indexing + declarative playbooks, compatibility heartbeat, verified signed updater (Update-Nexus.ps1). Cloud workflows/models need no reload; extension update only for new action/permission. Pairing token kept.",
+  "releasedAt": "2026-12-31",
+  "costRs": 0,
+  "channel": "github-pages",
+  "protocolVersion": 2,
+  "actionLibraryVersion": "2.0.0",
+  "files": [
+    "manifest.json",
+    "background.js",
+    "popup.html",
+    "popup.js",
+    "README.md"
+  ],
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "optionalPermissions": [
+    "notifications"
+  ],
+  "hostPermissions": [
+    "https://nexus-api.crazzyjadu.workers.dev/*",
+    "https://sonu-mj.github.io/*",
+    "https://mail.google.com/*"
+  ],
+  "sha256": "09fe6b86bd749382446f2b005d70fea403c93d21f5ad999f59834a7dfa672f54",
+  "signature": "2JZpfB0eQDJSSHyBQWQ+ghcMQj2dLoyhjjwW5PqW7JG9SAA82/Va6T1yn45QT03EsmSB1hG9lAHz4XykVV6Rig=="
+}

@@ -3,7 +3,7 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v9-phone-ram-auth";
+const CACHE = "nexus-shell-v10-same-origin";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
   "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./apple-touch-icon.png", "./privacy.html", "./terms.html",

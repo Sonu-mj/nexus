@@ -1,5 +1,21 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 same-origin Workers Static Assets (mocked; live pending deploy)
+Frontend now serves from https://nexus-api.crazzyjadu.workers.dev/ via
+Workers Static Assets (Free plan, Rs 0). Grill fix: assets directory is
+tracked allowlisted worker-assets/ (built by scripts/build-pages.mjs),
+never repo root, so tests/src/worker/docs are not published; byte-match
+test guards drift because Workers Builds runs only wrangler deploy.
+run_worker_first covers /api/*, /chat, /health, /models; static bypasses
+Worker. api.js uses relative URLs on workers.dev/pages.dev. GitHub Pages
+root redirects to Worker origin preserving search/hash; legacy.html stays.
+Same-origin session cookie HttpOnly Secure SameSite=Lax Path=/ (PWA
+restart persistence), cross-origin rollback None, CSRF header unchanged,
+401 fail-closed. QR pair payload points to Worker origin. Device jobs
+brain-notify dispatched/queued; offline note honest. SW v10.
+Evidence: mocked tests/same-origin.test.js, full suite 317/317.
+Live UI/health and owner phone login to verify after deploy.
+
 ## 1 Jan 2027 phone cross-site auth RAM fallback (mocked; owner phone unverified)
 Laptop worked but phone did not after the CORS fix. Root cause: the
 GitHub Pages frontend calls workers.dev cross-site and login/pair-redeem

@@ -2841,7 +2841,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "phone-ram-auth-2027-01-01", features: { routerTest: true, chatStorage: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "same-origin-2027-01-01", features: { routerTest: true, chatStorage: true, staticAssets: Boolean(env.ASSETS), workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2850,7 +2850,7 @@ export default {
           .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
         note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", build: "phone-ram-auth-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", build: "same-origin-2027-01-01", features: { routerTest: true, staticAssets: Boolean(env.ASSETS) }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
@@ -3057,10 +3057,8 @@ export default {
             [row.id,row.code_hash,0,row.expires_at,row.created_at]);
           await logEvent(env,"pair_code_minted",row.id); // id only, never the code
           const origin = request.headers.get("Origin") || "";
-          const base = origin === "https://sonu-mj.github.io"
-            ? "https://sonu-mj.github.io/nexus/"
-            : /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin)
-              ? origin + "/" : "https://sonu-mj.github.io/nexus/";
+          const base = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(pages|workers)\.dev$/.test(origin)
+            ? origin + "/" : "https://nexus-api.crazzyjadu.workers.dev/";
           return json(request,{ok:true,code,expiresAt:row.expires_at,ttlSec:60,
             qrPayload: base + "?pair=" + code,
             note:"single-use, expires in 60 seconds; anyone who sees it can pair one device"});
@@ -3752,6 +3750,7 @@ export default {
           const job={id:uid("job"),...v.job,status:"queued",attempts:0,deviceId:null,leaseUntil:null,createdAt:nowIso()};
           await saveDeviceJob(env,job); await logEvent(env,"device_job_queued",job.id+" "+job.action);
           const sel=selectDevice(await listDevices(env),{capability:job.capability});
+          await brainNotify(env,{type:"device",id:job.id,status:sel.device?"dispatched":"queued",label:"laptop "+job.action});
           return json(request,{ok:true,job,deviceOnline:Boolean(sel.device),note:sel.device?"laptop Chrome online; extension polls every minute":"Queued for Laptop (offline) - will run when online; cloud tools still run immediately from any device"},201); }
         if (request.method==="POST" && !seg[2]) { const token=newSessionToken(); const hash=await sessionHash(token);
           const norm=normalizeDevice(body.kind||"chrome-extension", Array.isArray(body.capabilities)?body.capabilities:["dom","accessibility","screenshot","click","type","scroll","navigate","extract"]);
@@ -4784,6 +4783,12 @@ export default {
         attempts, usage: providerStatus(env) }, 503);
     }
 
+    // Same-origin Static Assets fallback (mocked/local + SPA navigation).
+    // In production run_worker_first keeps /api/*, /chat, /health, /models
+    // in Worker code and static files bypass the Worker entirely.
+    if (env.ASSETS && ["GET","HEAD"].includes(request.method)
+        && !url.pathname.startsWith("/api/") && url.pathname !== "/chat")
+      return env.ASSETS.fetch(request);
     return json(request, { ok: false, error: "not found", routes: ["GET /health","GET /models","POST /chat","GET|POST /api/tasks","GET|POST /api/memory","GET|POST /api/conversations","GET /api/tools","POST /api/tools/run","GET|POST /api/workflows","GET /api/approvals","GET /api/improve/status"] }, 404);
   },
   async scheduled(event, env, ctx) { // daily discovery/report/compaction; bounded, no chat model calls

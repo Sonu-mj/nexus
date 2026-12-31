@@ -16,10 +16,20 @@ AI_GATEWAY_UNIFIED_BILLING = "0"
 # plain var; private key is Worker secret VAPID_PRIVATE_KEY only.
 # Generate once locally: node scripts/generate-vapid.mjs
 VAPID_PUBLIC_KEY = "BJQHsYI9WN7TjKrrHVidsO7u8sTV2A9I04cEZphWe-7-xe5zSH3Ha2MlZwgtbLm1FlcZNDJPFb1BYMtSwUB2hBc"
-VAPID_SUBJECT = "https://sonu-mj.github.io/nexus/"
+VAPID_SUBJECT = "https://nexus-api.crazzyjadu.workers.dev/"
 # Free plan only. Do NOT enable Workers Paid.
 # Secrets (set via dashboard/wrangler secret, never commit):
 # GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY
+
+# Same-origin frontend (Workers Static Assets, Free plan). worker-assets/
+# is an allowlisted tracked copy built by scripts/build-pages.mjs; never
+# point this at the repo root or internals would be published. Static
+# requests do not invoke the Worker; API/chat/health/models run Worker-first.
+[assets]
+directory = "./worker-assets"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/chat", "/health", "/models"]
 
 # Cloudflare Workers AI (free 10,000 Neurons/day). Required for env.AI in worker-single.js.
 [ai]

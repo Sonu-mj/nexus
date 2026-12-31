@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEXUS Demo App - full-stack proof</title><style>
+body{font-family:system-ui,Arial,sans-serif;margin:0;background:#0b1020;color:#e8ecf8;padding:20px}
+.card{max-width:640px;margin:auto;background:#141d38;border:1px solid #26335f;border-radius:14px;padding:20px}
+input{width:70%;padding:10px;border-radius:8px;border:1px solid #33427a;background:#0b1020;color:#fff}
+button{background:#4f7cff;color:#fff;border:0;padding:10px 14px;border-radius:8px;cursor:pointer}
+li{padding:8px 0;border-bottom:1px solid #26335f}.done{text-decoration:line-through;color:#9fb0d8}small{color:#9fb0d8}
+</style></head><body><div class="card"><h1>NEXUS Demo App</h1>
+<p><small>Real full-stack proof built by NEXUS dev module: frontend GitHub Pages free, backend Cloudflare Worker free, data D1/memory. Zero rupees.</small></p>
+<p id="status">checking backend...</p>
+<input id="title" placeholder="New task, e.g. Learn SQL joins"><button onclick="add()">Add</button>
+<ul id="list"></ul><p><small>API: nexus-api.crazzyjadu.workers.dev/api/demo/items</small></p></div>
+<script>
+const API='https://nexus-api.crazzyjadu.workers.dev/api/demo/items';
+async function load(){try{const d=await (await fetch(API)).json();
+ document.getElementById('status').textContent='Backend live, persistence: '+d.persistence+', items: '+d.items.length;
+ document.getElementById('list').innerHTML=d.items.map(i=>'<li class="'+(i.done?'done':'')+'">'+i.title.replace(/</g,'&lt;')+' <button onclick="toggle(\''+i.id+'\')">toggle</button></li>').join('')||'<li>No items yet, add one</li>';
+}catch(e){document.getElementById('status').textContent='Backend unreachable: '+e.message}}
+async function add(){const t=document.getElementById('title').value.trim();if(!t)return;
+ await fetch(API,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:t})});
+ document.getElementById('title').value='';load();}
+async function toggle(id){await fetch(API+'/'+id,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});load();}
+load();
+</script></body></html>
