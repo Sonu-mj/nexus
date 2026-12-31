@@ -67,23 +67,17 @@ registerWorkspace({
         <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
       </nav></div>`;
     el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => ctx.open(b.dataset.open));
+    ctx.live.health().then(h => {
+      const note = el.querySelector("#homeNote");
+      if (note && h && h.ok) note.textContent = ctx.hasSession()
+        ? "Live backend connected. Rs 0 guard on."
+        : "Backend available. Log in from My space for live data.";
+    }).catch(() => {});
     el.querySelector("#homeHistory").onclick = () => ctx.openHistory();
     const file = el.querySelector("#homeFile");
     el.querySelector("#homeAttach").onclick = () => file.click();
     file.onchange = () => { el.querySelector("#homeAttachName").textContent = file.files[0] ? file.files[0].name : ""; };
-    const mic = el.querySelector("#homeMic");
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { mic.disabled = true; mic.title = "Voice input is not supported in this browser"; }
-    else mic.onclick = () => {
-      const r = new SR(), orb = el.querySelector("#homeOrb"), wave = el.querySelector("#homeWave");
-      const note = el.querySelector("#homeNote");
-      r.onstart = () => { orb.dataset.state = "listening"; wave.hidden = false; note.textContent = "Listening... speak now."; };
-      const settle = () => { orb.dataset.state = "idle"; wave.hidden = true;
-        note.textContent = "Prototype home - sample status, no backend connected."; };
-      r.onresult = e => { el.querySelector("#homeInput").value = e.results[0][0].transcript; };
-      r.onend = settle; r.onerror = settle;
-      r.start();
-    };
+    el.querySelector("#homeMic").onclick = () => ctx.openVoice();
     el.querySelector("#homeComposer").onsubmit = e => {
       e.preventDefault();
       const text = el.querySelector("#homeInput").value.trim();
@@ -238,11 +232,27 @@ registerWorkspace({
       { id: "t1", group: "approval", title: "Send your internship application email",
         desc: "Draft is ready with your resume attached. Nothing is sent until you approve it.",
         when: "Waiting since today, 8:40 PM", target: "chat", openLabel: "Review draft",
-        actions: ["approve", "reject"] },
+        actions: ["approve", "reject"],
+        approval: { heading: "Ready to send?", icon: "➤",
+          intro: "Your internship outreach email is ready.",
+          targetLabel: "Recipient", target: "careers@example.com",
+          title: "Data Science Internship - Introduction",
+          preview: "Hi, I'm Jadhav Srinivas Maruti, a data science student interested in...",
+          full: "Hi, I'm Jadhav Srinivas Maruti, a data science student interested in your internship. My resume is attached. (Sample full message - prototype only.)",
+          consequence: "Approving sends this exact email once, to this recipient only. It cannot be unsent.",
+          confirm: "Approve & send" } },
       { id: "t2", group: "approval", title: "Deploy the expense tracker update",
         desc: "Tests pass. Deployment always waits for your approval first.",
         when: "Waiting since today, 7:15 PM", target: "dev", openLabel: "Review project",
-        actions: ["approve", "reject"] },
+        actions: ["approve", "reject"],
+        approval: { heading: "Ready to deploy?", icon: "⬆",
+          intro: "The expense tracker update passed its tests.",
+          targetLabel: "Target", target: "Expense tracker (sample project)",
+          title: "Deploy update",
+          preview: "Preview, files and tests were reviewed in the workspace.",
+          full: "Deployment replaces the live sample preview. Rollback stays available. (Prototype only.)",
+          consequence: "Approving deploys this exact version once. Rollback is available afterwards.",
+          confirm: "Approve & deploy" } },
       { id: "t3", group: "running", title: "Searching your inbox for NEXUS",
         desc: "Read-only in your paired Chrome. Step 4 of 5: collecting sender, subject and date.",
         when: "Started 2 minutes ago", target: "browser", openLabel: "Open browser task",
@@ -327,6 +337,9 @@ registerWorkspace({
         <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
       </nav>
       ${controls(ctx)}
+      <div class="sheet-scrim" id="approvalScrim" hidden></div>
+      <section class="approval-sheet" id="approvalSheet" role="dialog" aria-modal="true"
+        aria-labelledby="approvalHeading" hidden></section>
     </div>`;
 
     const groupsEl = el.querySelector("#activityGroups");
@@ -374,7 +387,17 @@ registerWorkspace({
     const act = (id, action) => {
       const t = tasks.find(x => x.id === id);
       if (!t) return;
+      if (t.liveId && ctx.hasSession() && action !== "approve") {
+        const call = t.liveApproval
+          ? ctx.live.decide(t.liveId, action === "reject" ? "rejected" : "approved")
+          : ctx.live.taskAction(t.liveId,
+              { pause: "pause", resume: "resume", stop: "cancel", retry: "run" }[action] || "pause");
+        call.then(() => { note.text = `Done: ${t.title}.`; ctx.open("activity"); })
+          .catch(e => { note.text = `Failed: ${e.message}`; renderGroups(); });
+        return;
+      }
       const done = text => { note.text = `${text} (Prototype action only - nothing was sent or changed.)`; renderGroups(); };
+      if (action === "approve" && t.approval) return openApproval(t);
       if (action === "approve") { t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
         t.desc = "Approved by you. NEXUS is carrying it out now."; t.when = "Approved just now"; return done(`Approved: ${t.title}.`); }
       if (action === "reject") { t.group = "completed"; t.pill = "Rejected by you"; t.actions = [];
@@ -394,14 +417,165 @@ registerWorkspace({
         return done(`Retrying: ${t.title}.`); }
       if (action === "dismiss") { tasks.splice(tasks.indexOf(t), 1); return done(`Dismissed: ${t.title}.`); }
     };
+    // Approval sheet: exact action, target and consequence before anything
+    // consequential. Production binds approval to these exact details,
+    // one-time; editing anything requires a fresh approval.
+    const sheet = el.querySelector("#approvalSheet");
+    const sheetScrim = el.querySelector("#approvalScrim");
+    const closeSheet = () => { sheet.hidden = true; sheetScrim.hidden = true; };
+    const openApproval = t => {
+      const a = t.approval;
+      sheet.innerHTML = `
+        <div class="sheet-head">
+          <span class="sheet-icon" aria-hidden="true">${a.icon}</span>
+          <button class="icon-btn" id="sheetClose" aria-label="Close approval">✕</button>
+        </div>
+        <h2 id="approvalHeading">${a.heading}</h2>
+        <p class="lede">${a.intro}</p>
+        <div class="sheet-detail">
+          <small>${a.targetLabel}</small>
+          <strong>${a.target}</strong>
+          <hr>
+          <strong>${a.title}</strong>
+          <p>${a.preview}</p>
+          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message ↗</button>
+          <p id="sheetFull" hidden>${a.full}</p>
+        </div>
+        <p class="fine">${a.consequence} Approval is bound to these exact details and used once.</p>
+        <div class="sheet-actions">
+          <button class="quiet-btn sheet-edit" id="sheetEdit">Edit first</button>
+          <button class="primary-btn sheet-confirm" id="sheetConfirm">${a.confirm}</button>
+        </div>
+        <p class="fine">Prototype sheet - confirming changes only this page.</p>`;
+      sheet.hidden = false; sheetScrim.hidden = false;
+      sheet.querySelector("#sheetConfirm").focus();
+      sheet.querySelector("#sheetClose").onclick = closeSheet;
+      sheetScrim.onclick = closeSheet;
+      sheet.querySelector("#sheetEdit").onclick = () => { closeSheet(); ctx.open(t.target); };
+      sheet.querySelector("#sheetReview").onclick = e => {
+        const full = sheet.querySelector("#sheetFull");
+        full.hidden = !full.hidden;
+        e.target.setAttribute("aria-expanded", String(!full.hidden));
+      };
+      sheet.querySelector("#sheetConfirm").onclick = () => {
+        closeSheet();
+        t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Approved by you, exactly as shown. NEXUS is carrying it out now.";
+        t.when = "Approved just now";
+        if (t.liveApproval && ctx.hasSession()) {
+          ctx.live.decide(t.liveId, "approved")
+            .then(() => { note.text = `Approved: ${t.title}.`; renderGroups(); })
+            .catch(e => { note.text = `Approval failed: ${e.message}`; renderGroups(); });
+        } else {
+          note.text = `Approved: ${t.title}. (Prototype action only - nothing was sent or changed.)`;
+          renderGroups();
+        }
+      };
+    };
     el.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => {
       filter = b.dataset.filter;
-      el.querySelectorAll("[data-filter]").forEach(x =>
+      // Approval sheet: exact action, target and consequence before anything
+    // consequential. Production binds approval to these exact details,
+    // one-time; editing anything requires a fresh approval.
+    const sheet = el.querySelector("#approvalSheet");
+    const sheetScrim = el.querySelector("#approvalScrim");
+    const closeSheet = () => { sheet.hidden = true; sheetScrim.hidden = true; };
+    const openApproval = t => {
+      const a = t.approval;
+      sheet.innerHTML = `
+        <div class="sheet-head">
+          <span class="sheet-icon" aria-hidden="true">${a.icon}</span>
+          <button class="icon-btn" id="sheetClose" aria-label="Close approval">✕</button>
+        </div>
+        <h2 id="approvalHeading">${a.heading}</h2>
+        <p class="lede">${a.intro}</p>
+        <div class="sheet-detail">
+          <small>${a.targetLabel}</small>
+          <strong>${a.target}</strong>
+          <hr>
+          <strong>${a.title}</strong>
+          <p>${a.preview}</p>
+          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message ↗</button>
+          <p id="sheetFull" hidden>${a.full}</p>
+        </div>
+        <p class="fine">${a.consequence} Approval is bound to these exact details and used once.</p>
+        <div class="sheet-actions">
+          <button class="quiet-btn sheet-edit" id="sheetEdit">Edit first</button>
+          <button class="primary-btn sheet-confirm" id="sheetConfirm">${a.confirm}</button>
+        </div>
+        <p class="fine">Prototype sheet - confirming changes only this page.</p>`;
+      sheet.hidden = false; sheetScrim.hidden = false;
+      sheet.querySelector("#sheetConfirm").focus();
+      sheet.querySelector("#sheetClose").onclick = closeSheet;
+      sheetScrim.onclick = closeSheet;
+      sheet.querySelector("#sheetEdit").onclick = () => { closeSheet(); ctx.open(t.target); };
+      sheet.querySelector("#sheetReview").onclick = e => {
+        const full = sheet.querySelector("#sheetFull");
+        full.hidden = !full.hidden;
+        e.target.setAttribute("aria-expanded", String(!full.hidden));
+      };
+      sheet.querySelector("#sheetConfirm").onclick = () => {
+        closeSheet();
+        t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Approved by you, exactly as shown. NEXUS is carrying it out now.";
+        t.when = "Approved just now";
+        if (t.liveApproval && ctx.hasSession()) {
+          ctx.live.decide(t.liveId, "approved")
+            .then(() => { note.text = `Approved: ${t.title}.`; renderGroups(); })
+            .catch(e => { note.text = `Approval failed: ${e.message}`; renderGroups(); });
+        } else {
+          note.text = `Approved: ${t.title}. (Prototype action only - nothing was sent or changed.)`;
+          renderGroups();
+        }
+      };
+    };
+    el.querySelectorAll("[data-filter]").forEach(x =>
         x.setAttribute("aria-selected", String(x.dataset.filter === filter)));
       renderGroups();
     });
     el.querySelector("#activitySearch").oninput = e => { query = e.target.value.trim().toLowerCase(); renderGroups(); };
     renderGroups();
+    // Live mode: real tasks, approvals and schedules replace sample rows.
+    if (ctx.hasSession()) {
+      Promise.allSettled([ctx.live.tasks(), ctx.live.approvals(), ctx.live.schedules()])
+        .then(([t, a, sc]) => {
+          const liveTasks = [];
+          const groupOf = st => ({ waiting_approval: "approval", running: "running",
+            queued: "waiting", paused: "waiting", checkpoint: "waiting",
+            completed: "completed", cancelled: "completed", failed: "failed" }[st] || "waiting");
+          if (t.status === "fulfilled" && Array.isArray(t.value))
+            for (const x of t.value.slice(0, 30)) liveTasks.push({
+              id: x.id, liveId: x.id, group: groupOf(x.status),
+              title: String(x.goal || "Task").slice(0, 90),
+              desc: x.result ? String(x.result).slice(0, 160) : `Status: ${x.status}.`,
+              when: x.createdAt || "", target: "chat", openLabel: "Open conversation",
+              actions: x.status === "running" ? ["pause", "stop"]
+                : ["paused", "checkpoint", "queued"].includes(x.status) ? ["resume", "stop"] : [] });
+          if (a.status === "fulfilled" && Array.isArray(a.value))
+            for (const x of a.value.filter(v => v.status === "pending")) liveTasks.unshift({
+              id: x.id, liveId: x.id, liveApproval: true, group: "approval",
+              title: `Approve: ${x.action}`, desc: String(x.detail || "").slice(0, 180),
+              when: x.at || "", target: "chat", openLabel: "Review",
+              actions: ["approve", "reject"],
+              approval: { heading: "Ready?", icon: "➤", intro: "Exact action awaiting your decision.",
+                targetLabel: "Action", target: x.action, title: x.action,
+                preview: String(x.detail || "").slice(0, 180),
+                full: String(x.detail || ""),
+                consequence: "Approving authorises this exact action once.",
+                confirm: "Approve" } });
+          if (sc.status === "fulfilled" && sc.value.schedules)
+            for (const x of sc.value.schedules) liveTasks.push({
+              id: x.id, group: "scheduled", title: x.name || x.goal || "Scheduled task",
+              desc: x.enabled === false ? "Paused schedule." : "Active schedule.",
+              when: x.nextRunAt ? `Next: ${x.nextRunAt}` : "", target: "activity",
+              openLabel: "Open activity", actions: [] });
+          if (liveTasks.length) {
+            tasks.splice(0, tasks.length, ...liveTasks);
+            note.text = "Live data from your NEXUS backend.";
+            renderGroups();
+          }
+        }).catch(() => {});
+    }
     ctx.bindControls(el);
   }
 });
@@ -454,8 +628,16 @@ registerWorkspace({
         ["Android", "Interface only"], ["Offline tasks", "Queue and resume"]]);
       if (id === "privacy") return plain([["Memory", "Visible, editable, removable"],
         ["Secrets", "Never learned or shown"], ["Sensitive screens", "Paused for you"]]);
-      if (id === "security") return plain([["Admin session", "Revocable"], ["Approvals", "One-time, scoped"],
-        ["Engine Room", "Separately protected"]]);
+      if (id === "security") return plain([["Admin session", ctx.hasSession() ? "Live session active" : "Not logged in"],
+        ["Approvals", "One-time, scoped"], ["Engine Room", "Separately protected"]]) + `
+        <form id="liveLogin" class="memory-edit">
+          <label class="sr" for="adminToken">Admin token</label>
+          <input id="adminToken" type="password" autocomplete="current-password"
+            placeholder="Admin token (exchanged once, never stored)">
+          <button class="primary-btn" type="submit">${ctx.hasSession() ? "Re-login" : "Log in live"}</button>
+          ${ctx.hasSession() ? `<button class="quiet-btn" type="button" id="liveLogout">Log out</button>` : ""}
+        </form>
+        <p class="fine">Same revocable session as the production dashboard. Token stays out of storage.</p>`;
       if (id === "preferences") return `<div class="list">${[
         ["Short replies", "Brief status first"], ["Approval first", "Before sending or submitting"],
         ["Daily report", "9:00 AM"]].map(([t, d]) => `
@@ -510,6 +692,39 @@ registerWorkspace({
       });
     };
     renderRows();
+    // Delegated so the login form works whenever the Security row opens.
+    el.addEventListener("submit", async e => {
+      if (e.target.id !== "liveLogin") return;
+      e.preventDefault();
+      const input = el.querySelector("#adminToken");
+      try {
+        await ctx.login(input.value.trim());
+        input.value = "";
+        note.text = "Logged in. Live data is on.";
+        loadLiveMemory();
+      } catch (err) { note.text = `Login failed: ${err.message}`; }
+      renderRows();
+    });
+    el.addEventListener("click", async e => {
+      if (e.target.id !== "liveLogout") return;
+      await ctx.logout();
+      note.text = "Logged out. Session revoked.";
+      renderRows();
+    });
+    const loadLiveMemory = () => {
+      if (!ctx.hasSession()) return;
+      ctx.live.memory("").then(rows => {
+        const list = Array.isArray(rows) ? rows : rows.results || rows.memory || [];
+        if (list.length) {
+          memories = list.slice(0, 20).map(m => ({
+            text: m.text || m.content || String(m), source: "Live backend",
+            confidence: "Saved", on: true, liveId: m.id }));
+          note.text = "Live memory from your NEXUS backend.";
+          renderRows();
+        }
+      }).catch(() => {});
+    };
+    loadLiveMemory();
     ctx.bindControls(el);
   }
 });
@@ -665,6 +880,17 @@ registerWorkspace({
     };
     el.querySelectorAll("[data-section]").forEach(b => b.onclick = () => show(b.dataset.section));
     show("overview");
+    // Live provider/model data replaces sample rows when available.
+    ctx.live.models().then(m => {
+      const providers = m.providers || m.providerStatus || [];
+      if (Array.isArray(providers) && providers.length) {
+        ENGINE_ROWS.providers = providers.map(x => [
+          x.name || x.id || x.provider,
+          x.health || x.connection || (x.keyConfigured ? "Connected" : "Not connected")]);
+        ENGINE_ROWS.overview = [["Providers", `${providers.length} registered (live)`],
+          ["Operating cost", "Rs 0"], ["Session", ctx.hasSession() ? "Live" : "Sample mode"]];
+      }
+    }).catch(() => {});
     const themeBtn = el.querySelector("#engineTheme");
     themeBtn.onclick = () => {
       theme = theme === "dark" ? "light" : "dark";

@@ -43,9 +43,9 @@ test("workspaces share ivory forest charcoal language and execution states", () 
     assert.match(workspaces, new RegExp(`id: "${id}"`));
   for (const state of ["Verified", "Working", "Waiting", "Needs you"])
     assert.match(workspaces, new RegExp(state));
-  assert.match(read("index.html"), /PROTOTYPE/);
-  assert.match(read("index.html"), /no backend connected/);
-  assert.match(read("app.js"), /Prototype reply only/);
+  assert.match(read("index.html"), /DESIGN BRANCH/);
+  assert.match(read("index.html"), /sample data until you log in/);
+  assert.match(read("app.js"), /log in from My space/);
   for (const src of [read("app.js"), workspaces])
     assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|WebSocket/);
 });
@@ -134,10 +134,46 @@ test("visual quality: depth, expressive orb, real-state waveform", () => {
   assert.match(css, /drawer-in/);
   // Waveform exists but starts hidden; only listening reveals it.
   assert.match(workspaces, /id="homeWave" hidden/);
-  assert.match(workspaces, /wave\.hidden = false/);
-  assert.match(workspaces, /Listening\.\.\. speak now/);
+  assert.match(workspaces, /ctx\.openVoice/);
+  assert.match(read("app.js"), /I'm listening/);
   assert.match(read("DESIGN.md"), /Animation always reflects a real state/);
   // Home layout proportions preserved.
   assert.match(css, /\.home\{background:#f4f1ea/);
   assert.match(workspaces, /I'm here\. What's next\?/);
+});
+
+test("voice interface and approval sheet match references", () => {
+  const html = read("index.html"), app = read("app.js"),
+    workspaces = read("workspaces.js"), css = read("styles.css");
+  assert.match(html, /voiceOverlay/);
+  assert.match(html, /I'm listening\./);
+  assert.match(app, /interimResults/);
+  assert.match(app, /Voice is not supported here/);
+  assert.match(workspaces, /ctx\.openVoice\(\)/);
+  assert.match(css, /\.voice-orb \.ring/);
+  assert.match(css, /\.voice-mic\{width:78px/);
+  // Approval sheet: exact action, target, consequence, bound one-time.
+  assert.match(workspaces, /Ready to send\?/);
+  assert.match(workspaces, /careers@example\.com/);
+  assert.match(workspaces, /Approve & send/);
+  assert.match(workspaces, /Edit first/);
+  assert.match(workspaces, /bound to these exact details and used once/);
+  assert.match(css, /\.approval-sheet\{position:fixed/);
+  // Interaction system basics.
+  assert.match(css, /min-height:44px/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
+});
+
+test("live integration wiring stays on design branch, Rs 0", () => {
+  const api = read("api.js");
+  assert.match(api, /nexus_session/);
+  assert.match(api, /\/api\/auth\/login/);
+  assert.match(api, /never stored|Admin token is exchanged once/);
+  for (const path of ["/api/tasks", "/api/approvals", "/api/memory",
+    "/api/conversations", "/models", "/chat"])
+    assert.match(api, new RegExp(path.replace(/\//g, "\\/")));
+  assert.match(read("INTEGRATION.md"), /Rollback/);
+  assert.match(read("INTEGRATION.md"), /Limitations/);
+  assert.match(read("INTEGRATION.md"), /Nothing here is deployed/);
 });

@@ -33,6 +33,8 @@ const shots = [
   ["desktop-history-drawer.png", "?view=home&mode=inline&history=open", { width: 1440, height: 950 }],
   ["mobile-history.png", "?view=home&mode=inline&history=open", { width: 390, height: 844 }],
   ["mobile-split-memory.png", "?view=memory&mode=split", { width: 390, height: 844 }],
+  ["desktop-voice.png", "?view=home&mode=inline&voice=open", { width: 1100, height: 850 }],
+  ["mobile-voice.png", "?view=home&mode=inline&voice=open", { width: 390, height: 844 }],
   ["mobile-inline-home.png", "?view=home&mode=inline", { width: 390, height: 844 }]
 ];
 const browser = await chromium.launch({
@@ -58,6 +60,12 @@ for (const [name, query, viewport] of shots) {
     continue;
   }
   await page.screenshot({ path: join(root, "screenshots", name) });
+  if (name === "desktop-split-activity.png") {
+    await page.click('[data-action="approve"]');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(root, "screenshots", "desktop-approval-sheet.png") });
+    console.log("wrote desktop-approval-sheet.png");
+  }
   await page.close();
   console.log("wrote", name);
 }

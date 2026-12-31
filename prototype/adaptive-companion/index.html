@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<div class="banner" role="note">PROTOTYPE - sample data - no backend connected - production dashboard unchanged</div>
+<div class="banner" role="note">DESIGN BRANCH - sample data until you log in - production dashboard unchanged</div>
 <main id="shell" class="shell mode-inline">
   <section id="conversationSlot" class="conversation-slot" aria-label="Persistent conversation"></section>
   <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
@@ -30,6 +30,25 @@
   <div id="historyList"></div>
   <p class="fine">Prototype sample history. Opening a conversation restores its workspace.</p>
 </aside>
+<section id="voiceOverlay" class="voice-overlay" aria-label="Voice interface" hidden>
+  <div class="voice-top"><strong>NEXUS</strong>
+    <button type="button" class="icon-btn" id="voiceClose" aria-label="Close voice">✕</button></div>
+  <div class="voice-center">
+    <div class="voice-orb" id="voiceOrb" data-state="idle" aria-hidden="true">
+      <span class="ring r1"></span><span class="ring r2"></span>
+      <span class="core"><i></i></span>
+    </div>
+    <h2 id="voiceState">I'm listening.</h2>
+    <div class="waveform voice-wave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <p class="voice-transcript" id="voiceTranscript" aria-live="polite"></p>
+    <p class="fine" id="voiceNote">Prototype voice - sample transcript, no backend connected.</p>
+  </div>
+  <div class="voice-controls">
+    <button type="button" class="voice-round" id="voiceKeyboard" aria-label="Type instead">⌨</button>
+    <button type="button" class="voice-mic" id="voiceMic" aria-label="Start or stop listening">🎤</button>
+    <button type="button" class="voice-round" id="voiceStop" aria-label="Stop">■</button>
+  </div>
+</section>
 <template id="conversationTemplate">
   <div class="conversation">
     <div class="conversation-head">

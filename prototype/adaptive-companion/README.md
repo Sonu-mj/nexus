@@ -3,6 +3,10 @@
 Separate design branch: `design/adaptive-companion-prototype`.
 This prototype does **not** replace or deploy the production dashboard.
 Production authentication, device pairing, data and backend are untouched.
+Live backend integration is wired on this branch only (see
+`INTEGRATION.md`): log in from My space > Security to replace sample data
+with real tasks, approvals, memory, history and providers. Logged out,
+everything is labelled sample data.
 
 ## Run locally
 

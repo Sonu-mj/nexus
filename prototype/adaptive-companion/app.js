@@ -1,5 +1,6 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
+import { api, live, login, logout, hasSession } from "./api.js";
 
 const params = new URLSearchParams(location.search);
 const state = {
@@ -33,11 +34,24 @@ function renderMessages() {
     `<div class="msg ${m.role}"><small>${m.role === "user" ? "You" : "NEXUS"}</small>${escapeHtml(m.text)}</div>`).join("");
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
-function send(text) {
+async function send(text) {
   const clean = text.trim();
   if (!clean) return;
   state.messages.push({ role: "user", text: clean });
-  state.messages.push({ role: "assistant", text: "Prototype reply only - no backend is connected, so nothing was executed." });
+  if (!hasSession()) {
+    state.messages.push({ role: "assistant", text: "Prototype reply only - log in from My space to use the live backend. Nothing was executed." });
+    renderMessages(); return;
+  }
+  state.messages.push({ role: "assistant", text: "Working..." });
+  renderMessages();
+  try {
+    const r = await live.chat(clean);
+    state.messages[state.messages.length - 1] =
+      { role: "assistant", text: r.text || r.reply || "Done." };
+  } catch (e) {
+    state.messages[state.messages.length - 1] =
+      { role: "assistant", text: `Live request failed: ${e.message}. Nothing was charged; Rs 0 guard stays on.` };
+  }
   renderMessages();
 }
 conversationNode.querySelector("#composer").addEventListener("submit", e => {
@@ -51,7 +65,7 @@ conversationNode.querySelectorAll("[data-prompt]").forEach(b =>
   b.addEventListener("click", () => { send(b.dataset.prompt); ctx.open(b.dataset.open); }));
 
 const ctx = {
-  send,
+  send, api, live, login, logout, hasSession,
   get mode() { return state.mode; },
   get engineUnlocked() { return state.engineUnlocked; },
   open(id) {
@@ -64,6 +78,7 @@ const ctx = {
   setMode(mode) { if (MODES.includes(mode)) { state.mode = mode; render(); } },
   toggleConversation() { state.conversationVisible = !state.conversationVisible; render(); },
   openHistory() { openHistory(); },
+  openVoice() { openVoice(); },
   unlockEngine() {
     state.engineUnlocked = true;
     sessionStorage.setItem("nexus-prototype-engine", "unlocked");
@@ -169,10 +184,22 @@ function renderHistory() {
   });
   drawer.querySelector("#toggleArchived").onclick = () => { showArchived = !showArchived; renderHistory(); };
 }
+async function loadLiveHistory() {
+  if (!hasSession()) return;
+  try {
+    const rows = await live.conversations();
+    if (Array.isArray(rows) && rows.length) {
+      historyItems = rows.map(r => ({ title: r.title || "Conversation",
+        group: "Earlier", target: "chat", liveId: r.id }));
+      historyNote.text = "Live conversations from your NEXUS backend.";
+      renderHistory();
+    }
+  } catch {}
+}
 function openHistory() {
   drawer.hidden = false; scrim.hidden = false;
   document.body.classList.add("drawer-open");
-  renderHistory();
+  renderHistory(); loadLiveHistory();
   document.querySelector("#historySearch").focus();
 }
 function closeHistory() {
@@ -186,5 +213,73 @@ document.querySelector("#historySearch").addEventListener("input", e => {
   historyQuery = e.target.value.trim().toLowerCase(); renderHistory();
 });
 if (params.get("history") === "open") openHistory();
+
+// Voice interface: orb rings, waveform and transcript reflect the actual
+// recognition state. Unsupported browsers say so instead of faking it.
+const voiceOverlay = document.querySelector("#voiceOverlay");
+const voiceOrb = document.querySelector("#voiceOrb");
+const voiceState = document.querySelector("#voiceState");
+const voiceTranscript = document.querySelector("#voiceTranscript");
+const voiceNote = document.querySelector("#voiceNote");
+let recognition = null, voiceTranscriptText = "";
+function setVoice(state, label) {
+  voiceOrb.dataset.state = state;
+  voiceState.textContent = label;
+  document.querySelector("#voiceWave").classList.toggle("is-live", state === "listening");
+}
+function stopVoice(label = "Tap the mic to talk.") {
+  if (recognition) { try { recognition.stop(); } catch {} recognition = null; }
+  setVoice("idle", label);
+}
+function openVoice(sample = false) {
+  voiceOverlay.hidden = false;
+  document.body.classList.add("drawer-open");
+  if (sample) {
+    setVoice("listening", "I'm listening.");
+    voiceTranscript.textContent = "\u201CFind some project ideas for my data science portfolio...\u201D";
+    return;
+  }
+  startVoice();
+}
+function closeVoice() {
+  stopVoice();
+  voiceOverlay.hidden = true;
+  document.body.classList.remove("drawer-open");
+}
+function startVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    setVoice("idle", "Voice is not supported here.");
+    voiceTranscript.textContent = "";
+    voiceNote.textContent = "This browser has no speech recognition. Use the keyboard instead.";
+    return;
+  }
+  recognition = new SR();
+  recognition.interimResults = true;
+  recognition.onstart = () => setVoice("listening", "I'm listening.");
+  recognition.onresult = e => {
+    voiceTranscriptText = [...e.results].map(r => r[0].transcript).join("");
+    voiceTranscript.textContent = `\u201C${voiceTranscriptText}\u201D`;
+  };
+  recognition.onend = () => { recognition = null; setVoice("idle", voiceTranscriptText ? "Got it." : "Tap the mic to talk."); };
+  recognition.onerror = () => { recognition = null; setVoice("idle", "I could not hear that."); };
+  recognition.start();
+}
+document.querySelector("#voiceClose").addEventListener("click", closeVoice);
+document.querySelector("#voiceStop").addEventListener("click", () => stopVoice("Stopped."));
+document.querySelector("#voiceMic").addEventListener("click", () =>
+  recognition ? stopVoice("Got it.") : startVoice());
+document.querySelector("#voiceKeyboard").addEventListener("click", () => {
+  const text = voiceTranscriptText;
+  closeVoice();
+  ctx.open("chat");
+  const input = conversationNode.querySelector("#composerInput");
+  if (text) input.value = text;
+  input.focus();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !voiceOverlay.hidden) closeVoice();
+});
+if (params.get("voice") === "open") openVoice(true);
 renderMessages();
 render();
