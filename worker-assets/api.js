@@ -396,6 +396,10 @@ export const live = {
     { method: "POST", body: JSON.stringify({ provider, model }) }),
   session: () => api("/api/auth/session"),
   devices: () => api("/api/devices"),
+  // Mint a Chrome-extension device token. Returned ONCE by the server
+  // (only its hash is stored); caller keeps it in RAM only, never storage.
+  pairChromeExtension: () => api("/api/devices", { method: "POST",
+    body: JSON.stringify({ name: "Chrome laptop", kind: "chrome-extension" }) }),
   filesRecent: () => api("/api/files/recent"),
   filesStatus: () => api("/api/files/status"),
   models: () => api("/models?compact=1&limit=24"),

@@ -12,6 +12,7 @@ button{background:#2b4bff;color:#fff;cursor:pointer} .ghost{background:#1a2140}
 #log{white-space:pre-wrap;font-size:11px;max-height:220px;overflow:auto;background:#111833;border-radius:8px;padding:8px}
 #approval{display:none;border:1px solid #b45309;border-radius:8px;padding:8px;margin:6px 0}
 #status{font-size:12px;color:#9fb0e8;min-height:16px}
+.statusline{font-size:12px;color:#ffd479;min-height:16px;margin:2px 0 6px}
 </style></head><body>
 <h3>NEXUS Auto-Browse <small id="ver"></small></h3>
 <div id="status"></div>
@@ -23,11 +24,13 @@ button{background:#2b4bff;color:#fff;cursor:pointer} .ghost{background:#1a2140}
 <h4>Tabs to include</h4>
 <div id="tabs"></div>
 <button id="hostperm" class="ghost">Allow reading all sites (optional permission)</button>
+<div id="permstatus" class="statusline" aria-live="polite"></div>
 <div id="hostpermstate" style="font-size:11px"></div>
 
 <h4>Goal</h4>
 <textarea id="goal" placeholder="What should NEXUS do in the selected tabs?"></textarea>
 <button id="send">Send to NEXUS</button>
+<div id="sendstatus" class="statusline" aria-live="polite"></div>
 <div id="includelabel" style="font-size:12px"></div>
 
 <h4>Live Task Control</h4>

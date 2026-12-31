@@ -11,10 +11,10 @@ export const EXTENSION_MANIFEST_URL =
 export const EXTENSION_DOWNLOAD_URL =
   "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip";
 export const LATEST_EXTENSION = {
-  version: "2.1.0",
+  version: "2.1.1",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
-  notes: "Auto-Browse v2.1: Side Panel, multi-tab read, epoch-fenced ref actions, safety firewall. Pairing kept; reload unpacked extension.",
+  notes: "Auto-Browse v2.1.1: status now shows next to Send/permission buttons; pair from My Space > Devices if pairing was lost. Reload unpacked extension.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());

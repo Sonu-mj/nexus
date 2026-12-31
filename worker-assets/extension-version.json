@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "Auto-Browse v2.1: Side Panel, multi-tab read, epoch-fenced ref actions, safety firewall. Pairing kept; reload unpacked extension.",
+  "notes": "Auto-Browse v2.1.1: status now shows next to Send/permission buttons; pair from My Space > Devices if pairing was lost. Reload unpacked extension.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.1.0",
+  "actionLibraryVersion": "2.1.1",
   "files": [
     "manifest.json",
     "background.js",
@@ -33,6 +33,6 @@
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
-  "sha256": "a875ebaf5859c3124c03d1135bc59ddc8461c9f917a4a3602413f344f9dc8708",
-  "signature": "I/UctiAlSFEM/2O0+DRQYA47u4SbKBuQ4gE6uY7/HHeEgmFJnXX6Lqh/yBQaULmxrxhBbcj/QgGzaoX+wxSrng=="
+  "sha256": "6ce07d37a68a7bad2c9b9785df7bcc2f1305e4c410b9034a6970c227430657db",
+  "signature": "gnpWKN8ljO9iU63GDixfhTXEuMigSY0g2iyPNQKq8UevubXZ9YNlBtkRjtHiUqb6F3cNC7uDmnRb+RZxHIhRWA=="
 }

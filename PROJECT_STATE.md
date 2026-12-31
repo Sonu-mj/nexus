@@ -1,5 +1,14 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Extension pairing UX fix v2.1.1 (mocked; owner re-pair unverified)
+My Space > Devices now mints a Chrome-extension device token
+(POST /api/devices, session-authenticated), shown once in a copyable
+read-only field, RAM only, never web storage/D1/logs; 401 says sign
+in first. Side panel status mirrors under Send and permission
+buttons (top line was off-screen when scrolled). Extension 2.1.1,
+signed zip rebuilt, LATEST_EXTENSION updated. Evidence mocked
+tests/pairing-ux.test.js, suite 393/393.
+
 ## 1 Jan 2027 Deep Research & Artifact Studio (mocked; live sources unverified)
 Decompose/dedupe/citation validation, DOCX/XLSX/CSV/MD/HTML slides
 pure JS, sandboxed preview, honest Drive queue. Evidence mocked

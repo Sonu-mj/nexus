@@ -559,6 +559,8 @@ registerWorkspace({
     let profile = null, proposals = [], entities = [], styleProfile = null;
     let golden = [], goldenDrive = "pending";
     let pushState = null, pairState = null, sessionRows = [];
+    // Chrome-extension device token: RAM only, shown once, never stored.
+    let extToken = "", extPairBusy = false, extPairError = "";
     let chatStorage = null, flushResult = null;
     // Autopilot state is RAM-only, zero-local: null = not loaded yet.
     let autopilotJobs = null, autopilotRuns = null;
@@ -760,7 +762,28 @@ registerWorkspace({
       if (id === "devices") {
         const supported = ctx.pushSupported ? ctx.pushSupported() : false;
         const on = Boolean(pushState?.thisDevice);
-        return plain([["Chrome laptop", "Paired, extension v2"],
+        return `<div class="list-item">
+            <strong>Pair Chrome extension</strong>
+            <small>Fresh extension install lost its pairing? Mint a new device
+            token here. It is shown once only - the server keeps just a hash,
+            and this page never saves it.</small>
+            ${extToken ? `<label class="fine">Device token (copy now, shown once)
+              <input id="extTokenField" readonly value="${escapeHtml(extToken)}"
+                autocomplete="off" spellcheck="false"></label>
+              <div class="task-actions">
+                <button class="primary-btn" id="extTokenCopy">Copy token</button>
+                <button class="quiet-btn" id="extTokenHide">Hide token</button>
+              </div>
+              <small>Next: click the NEXUS Companion icon in Chrome, paste this
+              into the token box, then press Save pairing + heartbeat.</small>`
+            : `<div class="task-actions">
+                <button class="primary-btn" id="extPairMint"
+                  ${!ctx.hasSession() || extPairBusy ? "disabled" : ""}>
+                  ${extPairBusy ? "Minting..." : "Pair Chrome extension"}</button>
+              </div>
+              ${!ctx.hasSession() ? `<small>Sign in first, then mint the token.</small>` : ""}`}
+            ${extPairError ? `<p class="fine">${escapeHtml(extPairError)}</p>` : ""}
+          </div>` + plain([["Chrome laptop", "Extension v2.1"],
           ["Phone / tablet", "Install via Add to Home Screen"],
           ["Offline laptop work", "Queued for Laptop (offline) - will run when online"],
           ["Cloud tools", "Run immediately from any device"]]) + `
@@ -1499,6 +1522,40 @@ registerWorkspace({
           styleProfile = (await ctx.live.saveStyleProfile({ reset: true })).style;
           note.text = "Learned style reset. It will re-learn from new messages.";
         } catch (err) { note.text = `Reset failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "extPairMint") {
+        if (!ctx.hasSession()) {
+          extPairError = "Sign in first, then mint the token.";
+          renderRows(); return;
+        }
+        extPairBusy = true; extPairError = ""; renderRows();
+        try {
+          const r = await ctx.live.pairChromeExtension();
+          if (!r?.deviceToken) throw new Error("server returned no token");
+          extToken = String(r.deviceToken); // RAM only, never persisted
+          note.text = "Device token ready below - copy it now, it is shown once.";
+        } catch (err) {
+          extToken = "";
+          extPairError = err.status === 401
+            ? "Session expired (401). Sign in again, then mint the token."
+            : `Could not mint token: ${err.message}`;
+        }
+        extPairBusy = false; renderRows(); return;
+      }
+      if (e.target.id === "extTokenCopy") {
+        const field = el.querySelector("#extTokenField");
+        try {
+          await navigator.clipboard.writeText(extToken);
+          note.text = "Token copied. Paste it in the extension popup token box.";
+        } catch {
+          field?.select();
+          note.text = "Copy blocked by the browser - token selected, press Ctrl+C.";
+        }
+        renderRows(); return;
+      }
+      if (e.target.id === "extTokenHide") {
+        extToken = ""; note.text = "Token hidden. Mint a new one if you still need it.";
         renderRows(); return;
       }
       if (e.target.id === "pushToggle") {

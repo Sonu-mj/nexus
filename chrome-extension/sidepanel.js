@@ -1,4 +1,4 @@
-// NEXUS Auto-Browse side panel (v2.1.0).
+// NEXUS Auto-Browse side panel (v2.1.1).
 // Pairing (api/token) is read from chrome.storage.local and never written
 // here. Transient UI state (selected tabs) lives in chrome.storage.session
 // only. No page-storage APIs are used anywhere in this extension.
@@ -6,7 +6,10 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const status = (m) => { $("status").textContent = m || ""; };
+// Status mirrors next to Send and the permission button too: the top
+// line is off-screen when scrolled down, which read as "nothing reacts".
+const status = (m) => { for (const id of ["status", "sendstatus", "permstatus"]) {
+  const n = $(id); if (n) n.textContent = m || ""; } };
 
 $("ver").textContent = "v" + chrome.runtime.getManifest().version;
 
