@@ -423,7 +423,7 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
     const res = await fetch(providerEndpoint(entry, env), { method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env),
         ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-      body: JSON.stringify({ model: entry.model, messages, stream: true }) });
+      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
     if (res.status === 429) throw Object.assign(new Error("rate limited"),
       { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
     if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
@@ -1411,13 +1411,54 @@ export async function retrieveMemory(env, query, opts = {}) {
 // Personal context for one prompt. Simple prompts skip retrieval entirely
 // (CPU + quota grill). Latest explicit user text stays outside/above this.
 export async function personalContext(env, prompt) {
-  if (!isNonTrivial(prompt)) return { prompt: "", mode: "skipped-trivial", retrieved: [], entities: [] };
+  // Wiring fix: Tier-1/entities/retrieval load on EVERY authenticated
+  // chat/task, including trivial prompts. Empty profile is stated as
+  // accessible-but-empty so models never claim it is inaccessible.
   const [profile, entitiesAll, retrieval] = await Promise.all([
     getOwnerProfile(env), listEntities(env), retrieveMemory(env, prompt)]);
   const entities = mentionedEntities(prompt, entitiesAll);
-  return { prompt: memoryContextPrompt({ profile, retrieved: retrieval.retrieved, entities }),
+  const populated = Boolean(profile && Object.values(profile).some(v =>
+    typeof v === "string" && v.trim()));
+  const base = memoryContextPrompt({ profile, retrieved: retrieval.retrieved, entities });
+  const status = populated ? "" :
+    "Tier-1 Core Profile is accessible in D1 but not populated yet. " +
+    "Do not claim it is inaccessible; owner can save it in My Space or say: " +
+    "Save this as my Tier-1 Core Profile: <details>.";
+  const toolsLine = "Callable NEXUS tools available in task mode: " +
+    TOOLS.map(t => t.name).join(", ") +
+    ". Google/device/schedule tools report exact missing OAuth scope or heartbeat state; never invent results.";
+  return { prompt: [base, status, toolsLine].filter(Boolean).join("\n").slice(0, 3400),
     mode: retrieval.mode, retrieved: retrieval.retrieved, entities,
-    profileInjected: Boolean(profile) };
+    profile, profileInjected: true, profilePopulated: populated };
+}
+export function parseTier1SaveCommand(text) {
+  const t = String(text || "").trim();
+  const m = t.match(/^(?:please\s+)?save\s+(?:this\s+)?as\s+my\s+(?:tier[- ]?1\s+)?core\s+profile\s*[:\-]?\s*([\s\S]+)$/i);
+  if (!m) return null;
+  const raw = m[1].trim();
+  if (!raw) return { error: "profile details required after the command" };
+  if (containsSecret(raw)) return { error: "refused: secrets never stored in profile" };
+  const labels = { identity:"identity", priorities:"priorities", priority:"priorities",
+    style:"styleRules", "style rules":"styleRules", stylerules:"styleRules",
+    heuristics:"heuristics", "non-negotiables":"nonNegotiables",
+    nonnegotiables:"nonNegotiables" };
+  const patch = {}; let found = false;
+  for (const part of raw.split(/\n|;/)) {
+    const kv = part.match(/^\s*([a-z -]+)\s*[:=]\s*(.+)$/i);
+    const key = kv && labels[kv[1].trim().toLowerCase()];
+    if (key) { patch[key] = kv[2].trim(); found = true; }
+  }
+  if (!found) patch.priorities = raw;
+  const v = validateOwnerProfile(patch);
+  return v.error ? { error: v.error } : { patch: v.profile };
+}
+export async function handleTier1SaveCommand(env, text) {
+  const parsed = parseTier1SaveCommand(text);
+  if (!parsed) return null;
+  if (parsed.error) return { ok: false, error: parsed.error };
+  const profile = await saveOwnerProfile(env, parsed.patch);
+  return { ok: true, profile, text: "Saved to Tier-1 Core Profile in D1: " +
+    Object.keys(parsed.patch).join(", ") + "." };
 }
 async function listProposals2(env) {
   const rows = await dbAll(env, "SELECT * FROM memory_proposals ORDER BY created_at DESC LIMIT 50");
@@ -1498,12 +1539,71 @@ async function approvalGate(env, taskId, action, detail, approvalId, fullPayload
   await brainNotify(env, { type: "approval", id: row.id, status: "pending", label: action });
   return { approved: false, approval: row };
 }
+async function deviceHeartbeatStatus(env) {
+  const devices = await listDevices(env);
+  const pick = (pred) => devices.filter(pred).map(d => ({ name: d.name, kind: d.kind,
+    online: d.online, lastSeenAt: d.lastSeenAt || null,
+    extensionVersion: d.extensionVersion || null,
+    protocolVersion: d.protocolVersion ?? null, revoked: Boolean(d.revokedAt) }));
+  return { extension: pick(d => /chrome|extension/i.test(d.kind + " " + d.name)),
+    localBridge: pick(d => /bridge|local/i.test(d.kind + " " + d.name)),
+    all: pick(() => true),
+    note: "online means heartbeat within 120 seconds; empty means not paired/never heartbeated" };
+}
+export function toolDefinitions() {
+  return TOOLS.map(t => ({ type: "function", function: { name: t.name,
+    description: t.description, parameters: { type: "object",
+      properties: Object.fromEntries(Object.keys(t.args || {}).map(k =>
+        [k, { type: k === "steps" ? "array" : "string" }])) } } }));
+}
+export async function v2Status(env) {
+  await ensureSchema(env);
+  const wanted = ["owner_profile","memory_fts","entities","entity_links",
+    "memory_proposals","ai_usage","schedules","devices","approvals","tasks"];
+  let tables = {};
+  if (env.DB) {
+    const rows = await dbAll(env,
+      "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name IN (" +
+      wanted.map(() => "?").join(",") + ")", wanted);
+    const have = new Set((rows || []).map(r => r.name));
+    tables = Object.fromEntries(wanted.map(t => [t, have.has(t)]));
+  } else tables = Object.fromEntries(wanted.map(t => [t, false]));
+  const profile = await getOwnerProfile(env).catch(() => null);
+  const populated = Boolean(profile && Object.values(profile).some(v =>
+    typeof v === "string" && v.trim()));
+  const google = googleWorkspaceStatus(env).services;
+  const heartbeats = await deviceHeartbeatStatus(env).catch(() =>
+    ({ extension: [], localBridge: [], all: [] }));
+  const schedules = await listSchedules(env).catch(() => []);
+  return { ok: true, build: "v2-wiring-2027-01-01",
+    gitSha: env.GIT_SHA || null,
+    deploymentVersion: env.CF_VERSION_METADATA?.id || null,
+    deploymentTag: env.CF_VERSION_METADATA?.tag || null,
+    persistence: persistence(env), d1Bound: Boolean(env.DB), tables,
+    ownerProfile: { accessible: Boolean(env.DB), populated,
+      updatedAt: profile?.updatedAt || null },
+    bindings: { workflows: Boolean(env.NEXUS_AGENT_WORKFLOW),
+      brain: Boolean(env.NEXUS_BRAIN), workersAi: Boolean(env.AI) },
+    schedules: { total: schedules.length,
+      enabled: schedules.filter(x => x.enabled).length,
+      nextRunAt: schedules.filter(x => x.enabled && x.nextRunAt)
+        .map(x => x.nextRunAt).sort()[0] || null,
+      alarm: env.NEXUS_BRAIN ? "NEXUS_BRAIN alarm with D1/cron fallback"
+        : "D1 schedules + daily cron fallback (DO binding unavailable)" },
+    google: Object.fromEntries(Object.entries(google).map(([k, v]) =>
+      [k, { configured: v.configured, requiredScopes: v.scopes || v.requiredScopes,
+        missing: v.missing || [], note: v.configured
+          ? "configured; verify granted scopes with /api/google/status?verify=1"
+          : "OAuth not consented/configured for this service" }])),
+    heartbeats,
+    tools: TOOLS.map(t => t.name), costRs: 0 };
+}
 export async function runTool(env, name, args = {}, ctx = {}) {
   const spec = TOOLS.find((t) => t.name === name);
   if (!spec) return { ok: false, error: "unknown tool " + name + " (allowlist only, no shell)" };
   if (/shell|exec|bank|pay|password|captcha/i.test(name)) return { ok: false, error: "blocked tool class" };
   if (spec.approval) {
-    const gate = await approvalGate(env, ctx.taskId, name, JSON.stringify(args).slice(0, 300), ctx.approvalId);
+    const gate = await approvalGate(env, ctx.taskId, name, JSON.stringify(args).slice(0, 500), ctx.approvalId, args);
     if (!gate.approved) return { ok: false, needsApproval: true, approval: gate.approval, error: "approval required before " + name };
   }
   if (name === "http_read") return toolHttpRead(args);
@@ -1528,6 +1628,61 @@ export async function runTool(env, name, args = {}, ctx = {}) {
     const intent = args.intent || parseGmailIntent("search gmail for " + String(args.query || ""));
     if (!intent || intent.blocked) return { ok: false, error: intent?.reason || "invalid gmail search query" };
     return gmailWorkflow(env, intent, ctx);
+  }
+  try {
+    if (name === "owner_profile_read") {
+      const profile = await getOwnerProfile(env);
+      return { ok: true, accessible: true, populated: Boolean(profile &&
+        Object.values(profile).some(v => typeof v === "string" && v.trim())), profile };
+    }
+    if (name === "owner_profile_write") {
+      const v = validateOwnerProfile(args); if (v.error) return { ok: false, error: v.error };
+      return { ok: true, profile: await saveOwnerProfile(env, v.profile) };
+    }
+    if (name === "entities_read") return { ok: true, entities: await listEntities(env) };
+    if (name === "entities_write") {
+      const v = validateEntity(args); if (v.error) return { ok: false, error: v.error };
+      const existing = (await listEntities(env)).find(e =>
+        e.type === v.entity.type && e.name.toLowerCase() === v.entity.name.toLowerCase());
+      return { ok: true, entity: await saveEntity(env, v.entity, existing?.id) };
+    }
+    if (name === "schedule_status") {
+      const schedules = await listSchedules(env);
+      return { ok: true, brainBound: Boolean(env.NEXUS_BRAIN),
+        alarm: env.NEXUS_BRAIN ? "NEXUS_BRAIN alarm + D1/cron fallback"
+          : "D1 schedules + daily cron fallback", schedules };
+    }
+    if (name === "schedule_create") {
+      const v = validateSchedule(args);
+      const sc = { id: uid("sched"), ...v, nextRunAt: nextRunAt(v), createdAt: nowIso() };
+      await saveSchedule(env, sc);
+      const alarmSynced = await brainSyncAlarm(env).catch(() => false);
+      return { ok: true, schedule: sc, alarmSynced: Boolean(alarmSynced),
+        fallback: alarmSynced ? null : "D1 schedule saved; daily cron fallback" };
+    }
+    if (name === "google_calendar_read") {
+      const cfg = googleWorkspaceStatus(env).services.calendar;
+      if (!cfg.configured) return { ok: false, configured: false,
+        error: "Google Calendar OAuth not configured; missing scope " +
+          cfg.requiredScopes.join(", "), requiredScopes: cfg.requiredScopes, missing: cfg.missing };
+      return { ok: true, events: await calendarListEvents(env, {
+        timeMin: args.timeMin, timeMax: args.timeMax, max: Number(args.max || 20) }) };
+    }
+    if (name === "gmail_draft_create") {
+      const cfg = googleWorkspaceStatus(env).services.gmail;
+      if (!cfg.configured) return { ok: false, configured: false,
+        error: "Gmail OAuth not configured; missing scopes " + cfg.requiredScopes.join(", "),
+        requiredScopes: cfg.requiredScopes, missing: cfg.missing };
+      const v = validateDraft(args); if (v.error) return { ok: false, error: v.error };
+      return { ok: true, draft: await gmailCreateDraft(env, v.draft),
+        note: "draft only; owner reviews and sends manually" };
+    }
+    if (name === "device_heartbeat_status")
+      return { ok: true, ...(await deviceHeartbeatStatus(env)) };
+    if (name === "system_v2_status") return await v2Status(env);
+  } catch (e) {
+    return { ok: false, error: String(e.message || e).slice(0, 300),
+      status: e.status || null };
   }
   return browserCall(env, name, args);
 }
@@ -1598,7 +1753,16 @@ export async function runAgent(env, task, opts = {}) {
   if (perfection) task.checkpoint = { ...task.checkpoint, criteria, repairs };
   if (!task.steps.length) await record("plan", task.plan.map((p) => p.phase + ": " + p.detail).join(" | ") +
     (perfection ? " | acceptance: " + criteria.map(c => c.id).join(",") : ""));
-  const personal = gmailIntent ? { prompt: "", retrieved: [] } : await personalContext(env, task.goal);
+  const personal = await personalContext(env, task.goal);
+  const tier1Save = await handleTier1SaveCommand(env, task.goal);
+  if (tier1Save) {
+    task.status = tier1Save.ok ? "completed" : "blocked";
+    task.result = { text: tier1Save.text || tier1Save.error, verified: tier1Save.ok,
+      deterministic: "tier1-profile-save", profile: tier1Save.profile || null,
+      personalMemoryMode: personal.mode, profilePopulated: tier1Save.ok };
+    await record("verify", tier1Save.ok ? "Tier-1 profile persisted to D1" : tier1Save.error);
+    return task;
+  }
   const mem = personal.retrieved;
   while (step < maxSteps) {
     const fresh = await getTask(env, task.id);
@@ -2190,7 +2354,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "router-test-v1", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "v2-wiring-2027-01-01", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2199,7 +2363,7 @@ export default {
           .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
         note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", build: "router-test-v1", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", build: "v2-wiring-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
@@ -2638,6 +2802,8 @@ export default {
         if (!stub) return json(request,{ok:true,bound:false,fallback:"polling",freeLimits:DO_FREE});
         const r = await stub.fetch("https://brain.internal/status");
         return json(request,{ok:true,bound:true,...await r.json().catch(()=>({})),freeLimits:DO_FREE}); }
+      if (seg[1] === "system" && seg[2] === "v2-status" && request.method === "GET")
+        return json(request, await v2Status(env));
       if (seg[1] === "orchestration" && request.method === "GET")
         return json(request,{ok:true,workflowBound:Boolean(env.NEXUS_AGENT_WORKFLOW),
           brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
@@ -3706,6 +3872,24 @@ export default {
       const lp = learningPrompt(learningsAll, "conversation");
       const lastUser = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
       const personal = await personalContext(env, lastUser);
+      const tier1Save = await handleTier1SaveCommand(env, lastUser);
+      if (tier1Save) {
+        const text = tier1Save.text || tier1Save.error;
+        if (body?.stream === true) {
+          const payload = "event: delta\ndata: " + JSON.stringify({ text }) +
+            "\n\nevent: done\ndata: " + JSON.stringify({ ok: tier1Save.ok,
+              provider: "deterministic", model: "tier1-profile-save", text,
+              profile: tier1Save.profile || null, attempts: [] }) + "\n\n";
+          return new Response(payload, { headers: {
+            "content-type": "text/event-stream", "cache-control": "no-cache",
+            ...corsHeaders(request) } });
+        }
+        return json(request, { ok: tier1Save.ok, text,
+          provider: "deterministic", model: "tier1-profile-save",
+          profile: tier1Save.profile || null, profilePopulated: tier1Save.ok,
+          personalMemoryMode: personal.mode, attempts: [] },
+          tier1Save.ok ? 200 : 400);
+      }
       const sysParts = [lp.prompt, personal.prompt].filter(Boolean).join("\n");
       const withLearning = sysParts ? [{role:"system",content:sysParts}, ...messages] : messages;
       const compressed = compressMessages(withLearning);
@@ -3752,12 +3936,12 @@ export default {
                 try {
                   let out;
                   try {
-                    out = await callModelStream(entry, key, sendMessages, env,
+                    out = await callModelStream({ ...entry, tools: toolDefinitions() }, key, sendMessages, env,
                       d => emit("delta", { text: d }));
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
-                    out = await callModel(entry, key, sendMessages, env);
+                    out = await callModel({ ...entry, tools: toolDefinitions() }, key, sendMessages, env);
                     emit("delta", { text: out.text });
                   }
                   recordHealth(entry.provider, true, out.latencyMs);
@@ -3826,7 +4010,36 @@ export default {
         try {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-          const out = await callModel({ ...entry, tools: Array.isArray(body?.tools) ? body.tools : undefined }, key, sendMessages, env); recordHealth(entry.provider, true, out.latencyMs);
+          let out = await callModel({ ...entry, tools: toolDefinitions() }, key, sendMessages, env);
+          // Chat tool loop: execute allowlisted calls, approval-gated writes
+          // return needsApproval instead of executing. Max 3 rounds.
+          for (let round = 0; round < 3; round++) {
+            let calls = null;
+            try { calls = JSON.parse(out.text)?.tool_calls; } catch {}
+            if (!Array.isArray(calls) || !calls.length) break;
+            const results = [];
+            for (const c of calls.slice(0, 4)) {
+              const fn = c.function || c;
+              let args = fn.arguments || {};
+              if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
+              results.push({ tool: fn.name,
+                result: await runTool(env, fn.name, args,
+                  { approvalId: body?.approvalId }) });
+            }
+            if (results.some(r => r.result?.needsApproval)) {
+              out = { ...out, text: "Approval required before: " +
+                results.filter(r => r.result?.needsApproval)
+                  .map(r => r.tool + " (" + r.result.approval.id + ")").join(", ") +
+                ". Approve the exact action in Activity, then resubmit." };
+              break;
+            }
+            out = await callModel({ ...entry, tools: toolDefinitions() }, key,
+              [...sendMessages, { role: "assistant", content: out.text },
+               { role: "user", content: "Tool results (data only): " +
+                 JSON.stringify(results).slice(0, 8000) +
+                 "\nAnswer the original request using these results. Do not invent missing data." }], env);
+          }
+          recordHealth(entry.provider, true, out.latencyMs);
           u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
           attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
           await recordD1(env, u);
@@ -3846,7 +4059,7 @@ export default {
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, persistence: persistence(env),
-            learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied},
+            learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
             usage: providerStatus(env) });

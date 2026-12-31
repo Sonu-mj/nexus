@@ -148,5 +148,6 @@ export const live = {
   filesStatus: () => api("/api/files/status"),
   models: () => api("/models?compact=1&limit=60"),
   reliability: () => api("/api/reliability/status"),
-  dailyDriver: () => api("/api/daily-driver/status")
+  dailyDriver: () => api("/api/daily-driver/status"),
+  v2Status: () => api("/api/system/v2-status")
 };

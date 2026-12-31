@@ -122,7 +122,7 @@ test('phase2: profile/entities/proposals APIs authenticated (memory fallback moc
   const ctx = await personalContext(env(), 'plan Europe masters applications with deadlines');
   assert.match(ctx.prompt, /Europe masters|data science student/);
   const trivial = await personalContext(env(), 'hi');
-  assert.equal(trivial.mode, 'skipped-trivial'); assert.equal(trivial.prompt, '');
+  assert.equal(trivial.profileInjected, true); assert.match(trivial.prompt, /Tier-1|data science/);
 });
 
 test('phase2: role routing tiers', () => {

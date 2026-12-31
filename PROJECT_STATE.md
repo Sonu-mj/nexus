@@ -424,3 +424,9 @@ Pending live owner checks: merge/deploy decision; Workflow/DO/Pages live
 behaviour; Google OAuth per-service consent + secrets; extension v2 reload;
 local-bridge pairing; provider post-rotation retests (freemodel/nabh/
 meldport ready, dreamprompting disabled); authenticated click-through.
+
+
+## 2027-01-01 v2 live wiring fix (mocked tests; live pending deploy verification)
+- Root cause: Tier-1 profile was skipped for trivial prompts and empty profile was silent; chat did not pass tool definitions; Google Calendar/Gmail OAuth secrets are not configured live; extension v2/local bridge have no current heartbeat. Live health showed Workflows+Brain bindings true, Drive configured, Google services configured:false.
+- Fix: personalContext always loads profile/entities/FTS retrieval for authenticated chat/tasks and states accessible-but-empty profile; deterministic "Save this as my Tier-1 Core Profile: ..." persists to D1 in chat and tasks; tool registry adds profile/entities/schedule/Google calendar/Gmail draft/device heartbeat/system status with approval-gated writes; chat passes tool definitions and executes allowlisted tool calls (max 3 rounds); GET /api/system/v2-status (auth) reports build/gitSha/deployment version, D1 v2 tables, profile populated, bindings, Google required scopes/missing config, schedules, extension/bridge heartbeats.
+- Evidence: mocked integration tests in tests/v2-wiring.test.js; full suite 286/286 before deploy. Live Google/extension/bridge remain unverified until owner OAuth consent, extension reload, bridge start.

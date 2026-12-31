@@ -53,8 +53,9 @@ test('simulated 429 fallback preserves context, no real request to simulated pro
     assert.equal(typeof out.latencyMs, 'number');
     // only zai got a real (mocked) HTTP call, with full conversation preserved
     assert.equal(seen.length, 1); assert.ok(seen[0].url.includes('z.ai'));
-    assert.equal(seen[0].body.messages.length, 3);
-    assert.equal(seen[0].body.messages[0].content, 'first');
+    assert.ok(seen[0].body.messages.length >= 4);
+    assert.match(seen[0].body.messages[0].content, /Tier-1|Callable NEXUS tools/);
+    assert.ok(seen[0].body.messages.some(m => m.content === 'first'));
     assert.ok(out.usage.find(p => p.id === 'zai').models.some(m => m.usage.success >= 1));
   } finally { globalThis.fetch = realFetch; }
 });
