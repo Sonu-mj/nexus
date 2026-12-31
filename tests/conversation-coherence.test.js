@@ -75,7 +75,7 @@ test('coherence e2e: exact 3 turns, persistence, payloads, provider switch', asy
     replies[0] = '1. Ready.'; call = 0;
     const ok = await (await worker.fetch(req('/chat', 'POST',
       { prompt: 'okay', conversationId: id, provider: 'groq' }), env(), {})).json();
-    assert.equal(ok.text, 'Ready.');
+    assert.equal(ok.text, 'Got it.'); // casual ack short-circuit
   } finally { globalThis.fetch = real; }
 });
 

@@ -556,7 +556,7 @@ registerWorkspace({
       { text: "Continue with Google for provider sign-in", source: "Your corrections", confidence: "Learned", on: true }
     ];
     const note = { text: "" };
-    let profile = null, proposals = [], entities = [];
+    let profile = null, proposals = [], entities = [], styleProfile = null;
     let pushState = null, pairState = null, sessionRows = [];
     let chatStorage = null, flushResult = null;
     const rows = [
@@ -566,6 +566,7 @@ registerWorkspace({
       ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
       ["files", "Files", "Drive backup verified, restore tested"],
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
+      ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
@@ -706,6 +707,36 @@ registerWorkspace({
           ${ctx.hasSession() ? `<button class="quiet-btn" type="button" id="liveLogout">Log out</button>` : ""}
         </form>
         <p class="fine">Same revocable session as the production dashboard. Token stays out of storage.</p>`;
+      if (id === "style") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to inspect your learned style profile. Nothing sample is saved.</p>`;
+        const st = styleProfile;
+        if (!st) return `<p class="fine">Loading learned style from the backend...</p>`;
+        const pct = v => Math.round((v || 0) * 100) + "%";
+        return plain([
+          ["Messages observed", String(st.userMessages ?? 0)],
+          ["Average length", `${st.avgWords ?? 0} words`],
+          ["Short messages", pct(st.shortRatio)],
+          ["Casual tone", pct(st.casualRatio)],
+          ["Hinglish mix", pct(st.hinglishRatio)],
+          ["Brevity preference", pct(st.ownerTweaks?.brevityPreference ?? st.brevityPreference)],
+          ["Filler aversion", pct(st.ownerTweaks?.fillerAversion ?? st.fillerAversion)],
+          ["Regenerates / edits / copies",
+            `${st.signals?.regenerate ?? 0} / ${st.signals?.edit ?? 0} / ${st.signals?.copy ?? 0}`],
+          ["Reflection", st.reflectionSource || "deterministic"],
+          ["Drive sync", st.driveStatus || "pending"]]) +
+          (st.block ? `<p class="fine">${escapeHtml(st.block)}</p>` : "") +
+          `<form id="styleForm" class="memory-edit">
+            <label class="fine">Brevity (0-1)
+              <input name="brevityPreference" type="number" min="0" max="1" step="0.05"
+                value="${st.ownerTweaks?.brevityPreference ?? st.brevityPreference ?? 0.5}"></label>
+            <label class="fine">Filler aversion (0-1)
+              <input name="fillerAversion" type="number" min="0" max="1" step="0.05"
+                value="${st.ownerTweaks?.fillerAversion ?? st.fillerAversion ?? 0.5}"></label>
+            <button class="primary-btn" type="submit">Save style tweaks</button>
+            <button class="quiet-btn" type="button" id="styleReset">Reset learned style</button>
+          </form>
+          <p class="fine">Learned passively, no extra model quota per message. Explicit Core Profile rules and corrections always override inferred style. Drive shows synced only after Drive confirms.</p>`;
+      }
       if (id === "preferences") return plain(ctx.hasSession()
         ? [["Learned preferences", "See Memory + Engine Room learning"],
            ["Approval first", "Before sending or submitting"],
@@ -779,6 +810,17 @@ registerWorkspace({
     renderRows();
     // Delegated so the login form works whenever the Security row opens.
     el.addEventListener("submit", async e => {
+      if (e.target.id === "styleForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        try {
+          styleProfile = (await ctx.live.saveStyleProfile({
+            brevityPreference: Number(data.brevityPreference),
+            fillerAversion: Number(data.fillerAversion) })).style;
+          note.text = "Style tweaks saved to D1.";
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id === "profileForm" || e.target.id === "entityForm") {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(e.target).entries());
@@ -820,6 +862,13 @@ registerWorkspace({
       renderRows();
     });
     el.addEventListener("click", async e => {
+      if (e.target.id === "styleReset") {
+        try {
+          styleProfile = (await ctx.live.saveStyleProfile({ reset: true })).style;
+          note.text = "Learned style reset. It will re-learn from new messages.";
+        } catch (err) { note.text = `Reset failed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id === "pushToggle") {
         try {
           if (pushState?.thisDevice) { await ctx.disablePush(); note.text = "Notifications off on this device."; }
@@ -896,8 +945,10 @@ registerWorkspace({
       loadPushState();
       ctx.live.chatStorageStatus().then(st => { chatStorage = st; renderRows(); })
         .catch(() => {});
-      Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities()])
-        .then(([pr, pp, en]) => {
+      Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities(),
+        ctx.live.styleProfile()])
+        .then(([pr, pp, en, st]) => {
+          if (st.status === "fulfilled") styleProfile = st.value.style;
           if (pr.status === "fulfilled") profile = pr.value.profile;
           if (pp.status === "fulfilled") proposals = pp.value.proposals || [];
           if (en.status === "fulfilled") entities = en.value.entities || [];

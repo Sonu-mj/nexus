@@ -100,7 +100,7 @@ export function routingReason(taskType, complexity, cap) {
 // ---- Deferred Drive queue (pure logic; Worker persists in D1/memory) ----
 // Drive OAuth is temporarily deferred by user order; integrations stay, and
 // Drive-dependent work queues safely instead of failing or being dropped.
-export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify", "chat_thread", "chat_manifest"];
+export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify", "chat_thread", "chat_manifest", "style_profile"];
 const SECRET_NAME_RE = /(\.env$|\.pem$|\.key$|api[-_]?key|secret|password|credential|token)/i;
 export const DRIVE_QUEUE_MAX_CONTENT_B64 = 262144; // 256KB; larger = metadata only
 
@@ -122,6 +122,11 @@ export function sanitizeDriveQueuePayload(op, body = {}) {
     else payload.needsPayload = true; // metadata kept; content re-supplied after OAuth
   }
   if (op === "verify" && !payload.fileId) throw new Error("verify queue item needs fileId");
+  if (op === "style_profile") {
+    // Revision only: the profile body is read from D1 at process time
+    // and uploaded AES-GCM encrypted, never plaintext in the queue.
+    payload.revision = Math.max(0, Number(body.revision) || 0);
+  }
   if (op === "chat_thread" || op === "chat_manifest") {
     // IDs + revision only: chat bodies never enter the queue payload;
     // the bundle is built from D1 hot cache at process time.
@@ -140,6 +145,7 @@ export function driveQueueDedupeKey(op, payload, day = new Date().toISOString().
   if (op === "upload") return `upload:${payload.sha256 || payload.name}`;
   if (op === "chat_thread") return `chat_thread:${payload.conversationId}`;
   if (op === "chat_manifest") return "chat_manifest";
+  if (op === "style_profile") return "style_profile";
   return `verify:${payload.fileId}`;
 }
 

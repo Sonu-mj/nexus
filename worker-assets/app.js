@@ -135,7 +135,7 @@ const attribution = m => {
   return `<div class="msg-meta">${escapeHtml(parts.join(" · "))}${fb ? ` · ${escapeHtml(fb)}` : ""}</div>`;
 };
 
-const mapBackendMessage = m => ({ role: m.role, text: m.content,
+const mapBackendMessage = m => ({ id: m.id || null, role: m.role, text: m.content,
   meta: m.role === "assistant" && m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
 function renderMessages(stick = false) {
   if (hasSession()) {
@@ -158,6 +158,10 @@ function renderMessages(stick = false) {
     const actions = m.status === "working" ? "" : `<div class="msg-actions">
       <button type="button" data-msg-action="copy" data-i="${i}" aria-label="Copy message">${icon("copy", 15)} Copy</button>
       ${m.role === "assistant" ? `<button type="button" data-msg-action="regenerate" data-i="${i}">${icon("refresh", 15)} Regenerate</button>` : ""}
+      ${m.versions?.length > 1 ? `<span class="version-toggle">
+        <button type="button" data-version="-1" data-i="${i}" aria-label="Previous version">&lt;</button>
+        <span>${(m.versionIndex ?? m.versions.length - 1) + 1}/${m.versions.length}</span>
+        <button type="button" data-version="1" data-i="${i}" aria-label="Next version">&gt;</button></span>` : ""}
       ${m.role === "user" ? `<button type="button" data-msg-action="edit" data-i="${i}">${icon("edit", 15)} Edit prompt</button>` : ""}
     </div>`;
     return `<div class="msg ${m.role}"><div class="msg-body">${body}</div>${attribution(m)}${actions}</div>`;
@@ -173,14 +177,27 @@ function renderMessages(stick = false) {
   messagesEl.querySelectorAll("[data-msg-action]").forEach(b => b.onclick = async () => {
     const i = Number(b.dataset.i), m = msgs[i];
     if (b.dataset.msgAction === "copy") {
-      try { await navigator.clipboard.writeText(m.text); toast("Copied."); }
-      catch { toast("Copy failed in this browser."); }
+      try { await navigator.clipboard.writeText(m.text); toast("Copied.");
+        if (m.role === "assistant" && hasSession())
+          live.feedbackSignal({ type: "copy", reply: m.text }).catch(() => {});
+      } catch { toast("Copy failed in this browser."); }
     }
-    if (b.dataset.msgAction === "edit") prefillComposer(m.text);
-    if (b.dataset.msgAction === "regenerate") {
-      const prevUser = [...msgs.slice(0, i)].reverse().find(x => x.role === "user");
-      if (prevUser) send(prevUser.text);
+    if (b.dataset.msgAction === "edit") {
+      pendingEditOriginal = m.text; prefillComposer(m.text);
     }
+    if (b.dataset.msgAction === "regenerate") regenerateMessage(i);
+  });
+  messagesEl.querySelectorAll("[data-version]").forEach(b => b.onclick = () => {
+    const m = msgs[Number(b.dataset.i)];
+    if (!m?.versions?.length) return;
+    const next = Math.max(0, Math.min(m.versions.length - 1,
+      (m.versionIndex ?? m.versions.length - 1) + Number(b.dataset.version)));
+    m.versionIndex = next;
+    m.text = m.versions[next].content;
+    if (m.versions[next].provider)
+      m.meta = { ...(m.meta || {}), provider: m.versions[next].provider,
+        model: m.versions[next].model };
+    renderMessages();
   });
   if (stick || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
   updateScrollBottom();
@@ -217,6 +234,7 @@ scrollBottomBtn.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight
 // Per-request reply slots (companion-core): concurrent sends completing
 // out of order can never overwrite each other.
 let abortCurrent = null;
+let pendingEditOriginal = null;
 async function send(text, attachment = null) {
   await ensureSession(); // never emit Sign in needed while boot probe runs
   let thread = activeThread();
@@ -253,7 +271,12 @@ async function send(text, attachment = null) {
     const sender = createSender({ messages: thread.messages, chat: live.chat,
       chatStream: live.chatStream, vision: live.vision, hasSession,
       render: () => { renderMessages(true); } });
+    const editSignal = pendingEditOriginal && clean &&
+      pendingEditOriginal.trim() !== clean
+      ? { original: pendingEditOriginal, edited: clean } : undefined;
+    pendingEditOriginal = null;
     return await sender(text, attachments, {
+      editSignal,
       fileIds: attachments.map(a => a.fileId).filter(Boolean),
       attachments: attachments.filter(a => !a.imageDataUrl).map(a => ({
         fileId: a.fileId || undefined, name: a.name, type: a.type,
@@ -275,6 +298,43 @@ async function send(text, attachment = null) {
       .find(m => m.meta?.sync)?.meta;
     if (lastMeta?.sync) thread.sync = lastMeta.sync;
     renderMessages(true); renderRailHistory(); pollSyncBadge();
+  }
+}
+
+// Regenerate replaces the assistant reply in place (version toggle
+// keeps the old one). Never re-sends the user bubble as a new message.
+async function regenerateMessage(i) {
+  await ensureSession();
+  const thread = activeThread();
+  const slot = thread.messages[i];
+  if (!slot || slot.role !== "assistant" || slot.status === "working") return;
+  const prevUser = [...thread.messages.slice(0, i)].reverse()
+    .find(x => x.role === "user");
+  if (!prevUser) return;
+  const ctrl = new AbortController();
+  abortCurrent = ctrl;
+  state.running++; updateActionButton();
+  try {
+    const sender = createSender({ messages: thread.messages, chat: live.chat,
+      chatStream: live.chatStream, vision: live.vision, hasSession,
+      render: () => { renderMessages(true); } });
+    const upto = thread.messages.slice(0, i)
+      .filter(m => m.text && m.status !== "working");
+    return await sender(prevUser.text, [], {
+      regenerate: true, skipCache: true, regenerateSlot: slot,
+      targetMessageId: slot.id || undefined,
+      previousReply: slot.text,
+      previousProvider: slot.meta?.provider || undefined,
+      previousModel: slot.meta?.model || undefined,
+      provider: state.model.provider || undefined,
+      model: state.model.model || undefined,
+      conversationId: incognitoThread ? undefined : (thread.liveId || undefined),
+      messages: upto.map(m => ({ role: m.role, content: m.text })),
+      signal: ctrl.signal });
+  } finally {
+    state.running = Math.max(0, state.running - 1);
+    if (abortCurrent === ctrl) abortCurrent = null;
+    renderMessages(true); pollSyncBadge();
   }
 }
 
@@ -674,8 +734,8 @@ divider.addEventListener("keydown", e => {
 
 // ---- Hero ----
 const hour = new Date().getHours();
-$("#heroGreeting").textContent = hour < 12 ? "Good morning. What's next?"
-  : hour < 17 ? "Good afternoon. What's next?" : "Good evening. What's next?";
+$("#heroGreeting").textContent = hour < 12 ? "Good morning."
+  : hour < 17 ? "Good afternoon." : "Good evening.";
 const suggestion = $("#suggestionPill");
 suggestion.innerHTML = `${icon("sparkles", 16)} Find some project ideas for my data science portfolio`;
 suggestion.onclick = () => prefillComposer("Find some project ideas for my data science portfolio");

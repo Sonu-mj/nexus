@@ -1,5 +1,37 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 regenerate + anti-filler + passive style (mocked + local Chromium)
+Live mobile failures fixed: (1) Regenerate duplicated the user bubble
+and returned near-identical same-model replies. Now POST /chat
+regenerate:true + targetMessageId resolves the user turn from D1/RAM,
+never re-inserts it, replaces the assistant row in place
+(message_versions keeps prior replies, frontend < 1/2 > toggle),
+strictly bypasses semantic cache lookup+store (skipCache), injects the
+rejected reply as a negative constraint, rotates to the next ranked
+free provider/model (rejected last-resort), temperature 0.9, and
+records implicit negative signal (style profile + benchmark +
+experience). Same-ms message ordering fixed via rowid. (2) Robotic
+filler: persona forbids generic closing questions, stripFiller guard
+on chat replies, casual acks ("good," -> "Sorted.") deterministic
+zero-quota short-circuit, hero greeting de-fillered. (3) Passive
+Style Fingerprint src/memory/style-profiler.js: deterministic per-turn
+analysis (length/brevity, casual/formal, Hinglish/Hindi mix,
+punctuation/directness, filler aversion), implicit regenerate/edit/
+copy/confirm signals, D1 owner_style_profile + encrypted Drive sync
+via drive_queue style_profile op (honest queued/synced status), one
+bounded free reflection every 10 user messages + nightly compaction
+(deterministic fallback labelled), ~120-token block injected after
+explicit Tier-1 in chat/task prompts (explicit always wins), My Space
+Memory/Style inspect/tweak/reset, authenticated /api/style-profile +
+/api/feedback/signal fail-closed. (4) Mobile header: provider pill
+nowrap/flex-shrink:0 compact, title min-width:0 ellipsis, color-scheme
+meta + theme-color light #E9ECEF / dark #131314. SW v15.
+Evidence: mocked tests/regenerate-style.test.js (5 tests, fake D1 =
+in-memory SQLite, fake provider fetch), full suite 342/342, secret
+scan zero, release-check exit 0, local Chromium 390x844 + 1280x800
+pill single-line zero overflow (screenshot checked). Live reflection,
+live Drive style sync, owner phone click-through: unverified.
+
 ## 1 Jan 2027 file/document/ZIP upload (mocked + local Chromium; live Drive unverified)
 Composer + popover: Attach image / file-doc / ZIP, multi-file max 5,
 drag-and-drop, chips (name/type badge/size/honest state/remove), RAM only

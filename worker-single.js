@@ -31,6 +31,7 @@ import { driveFindByAppProperty } from "./src/limitations.js";
 import { validateFileMeta, verifyMagic, parseZipDirectory, guardZipEntries, kindOf, chunkText, MAX_ATTACHMENTS, MAX_EXTRACTED_CHARS } from "./src/file-parser.js";
 import { encryptFileBytes, decryptFileBytes, fileProviderGate, geminiPdfBody, buildAttachedContext, PDF_CAPABLE_KINDS, sha256HexBytes as fileSha256 } from "./src/file-upload.js";
 import { mergeConversationHistory, extractExplicitFacts, mergeIdentityFacts, asksAboutProfile, PERSONA_PROMPT, denumberCasual, HISTORY_LIMIT } from "./src/conversation.js";
+import { defaultStyleProfile, updateStyleProfile, applyImplicitSignal, styleBlock, publicStyleProfile, validateStylePatch, reflectionDue, reflectionPrompt, sanitizeReflection, casualAckReply, stripFiller, hasFiller } from "./src/memory/style-profiler.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
 // working (mocked evidence) while Wrangler/Workers resolve the real module.
@@ -312,7 +313,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     if (p.kind === "workersai") {
       if (!env?.AI) throw Object.assign(new Error("env.AI binding missing - add [ai] binding=AI in wrangler.toml"), { status: 503, latencyMs: 0 });
       const out = await Promise.race([
-        env.AI.run(entry.model, { messages }),
+        env.AI.run(entry.model, { messages, ...(entry.temperature != null ? { temperature: entry.temperature } : {}) }),
         new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504 })), TIMEOUT_MS)),
       ]);
       const text = typeof out === "string" ? out : (out?.choices?.[0]?.message?.content || out?.response || out?.result?.response || "");
@@ -327,7 +328,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       if (key) { // gen.pollinations.ai: auth required, spends Quest/paid balance - only with user-configured key
         const r = await fetch("https://gen.pollinations.ai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-          body: JSON.stringify({ model: entry.model, messages }) });
+          body: JSON.stringify({ model: entry.model, messages, ...(entry.temperature != null ? { temperature: entry.temperature } : {}) }) });
         if (r.status === 402 || r.status === 429) throw Object.assign(new Error("pollinations balance/rate limit"), { status: 429, retryAfter: Number(r.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
         if (!r.ok) throw Object.assign(new Error("provider HTTP " + r.status), { status: r.status, latencyMs: Date.now() - started });
         const data = await r.json(); const text = data?.choices?.[0]?.message?.content || "";
@@ -363,7 +364,9 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify(entry.pdfBase64 ? geminiPdfBody(text, entry.pdfBase64)
-          : entry.image ? visionMessages("gemini", text, entry.image) : { contents: [{ parts: [{ text }] }] }),
+          : entry.image ? visionMessages("gemini", text, entry.image)
+          : { contents: [{ parts: [{ text }] }],
+              ...(entry.temperature != null ? { generationConfig: { temperature: entry.temperature } } : {}) }),
       });
     } else if (p.kind === "responses") {
       // OpenAI Responses format (aclide): no Chat Completions endpoint.
@@ -372,7 +375,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-        body: JSON.stringify({ model: entry.model, input, max_output_tokens: 8192, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
+        body: JSON.stringify({ model: entry.model, input, max_output_tokens: 8192, ...(entry.temperature != null ? { temperature: entry.temperature } : {}), ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     } else {
       res = await fetch(providerEndpoint(entry, env), {
@@ -380,6 +383,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env), ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
         body: JSON.stringify({ model: entry.model,
           messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
+          ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
           ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
@@ -437,7 +441,7 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
     const res = await fetch(providerEndpoint(entry, env), { method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env),
         ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
+      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.temperature != null ? { temperature: entry.temperature } : {}), ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
     if (res.status === 429) throw Object.assign(new Error("rate limited"),
       { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
     if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
@@ -560,7 +564,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [] };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -665,6 +669,10 @@ async function ensureSchemaOnce(env) {
     "CREATE TABLE IF NOT EXISTS file_chunks(id TEXT PRIMARY KEY,file_id TEXT,idx INTEGER,text TEXT,created_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_file_chunks_file ON file_chunks(file_id,idx)",
     "CREATE INDEX IF NOT EXISTS idx_file_conversation ON file_index(conversation_id,status)",
+    // Passive style fingerprint + regenerate message versions.
+    "CREATE TABLE IF NOT EXISTS owner_style_profile(id INTEGER PRIMARY KEY,profile TEXT,drive_status TEXT,revision INTEGER,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS message_versions(id TEXT PRIMARY KEY,message_id TEXT,conversation_id TEXT,version INTEGER,content TEXT,provider TEXT,model TEXT,created_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_message_versions_msg ON message_versions(message_id,version)",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -1365,7 +1373,7 @@ async function reconcileBrowserTask(env, task) {
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
   const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
-  const cacheCheck = (opts.image || opts.noFallback || opts.hasFiles || opts.pdfBase64) ? { ok:false } : cacheable(messages, opts); // explicit test never cache-served
+  const cacheCheck = (opts.image || opts.noFallback || opts.hasFiles || opts.pdfBase64 || opts.skipCache || opts.regenerate) ? { ok:false } : cacheable(messages, opts); // explicit test/regenerate never cache-served
   if (cacheCheck.ok && !containsSecret(promptOnly)) {
     const hit = cacheLookup(await cacheEntries(env), promptOnly);
     if (hit) { cacheHits++; await dbRun(env,"UPDATE semantic_cache SET hits=hits+1 WHERE id=?",[hit.entry.id]);
@@ -1396,6 +1404,11 @@ export async function modelChat(env, messages, opts = {}) {
   }
   if (opts.pdfBase64) ranked = ranked.filter(e => PDF_CAPABLE_KINDS.has(PROVIDERS[e.provider].kind));
   if (opts.hasFiles) ranked = ranked.filter(e => fileProviderGate(e.provider).allowed);
+  if (opts.excludeProviderModel) { // regenerate rotation: next free model first
+    const ex = opts.excludeProviderModel;
+    const rotated = ranked.filter(e => !(e.provider === ex.provider && e.model === ex.model));
+    if (rotated.length) ranked = [...rotated, ...ranked.filter(e => e.provider === ex.provider && e.model === ex.model)];
+  }
   const simulate429 = new Set(opts.simulate?.rateLimitProviders || []);
   const attempts = []; const startedAll = Date.now();
   for (const entry of ranked) {
@@ -1409,7 +1422,7 @@ export async function modelChat(env, messages, opts = {}) {
     u.requests++; u.lastUsedAt = nowIso();
     try {
       if (simulate429.has(entry.provider)) throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-      const out = await callModel({ ...entry, tools: opts.tools, image: opts.image, pdfBase64: opts.pdfBase64 }, key, compressed.messages, env);
+      const out = await callModel({ ...entry, tools: opts.tools, image: opts.image, pdfBase64: opts.pdfBase64, temperature: opts.temperature }, key, compressed.messages, env);
       recordHealth(entry.provider, true, out.latencyMs);
       u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
@@ -1418,7 +1431,7 @@ export async function modelChat(env, messages, opts = {}) {
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       const structured = validateStructured(out.text, opts.schema);
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
-      if (!opts.image && !opts.noFallback && !opts.hasFiles && !opts.pdfBase64) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
+      if (!opts.image && !opts.noFallback && !opts.hasFiles && !opts.pdfBase64 && !opts.skipCache && !opts.regenerate) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, explicit: Boolean(opts.noFallback), fallback: !opts.noFallback, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
         verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text, role: opts.role || "worker",
@@ -1515,6 +1528,70 @@ async function saveOwnerProfile(env, patch) {
   await dbRun(env, "INSERT INTO owner_profile(id,identity,priorities,style_rules,heuristics,non_negotiables,updated_at) VALUES(1,?,?,?,?,?,?) " +
     "ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,priorities=excluded.priorities,style_rules=excluded.style_rules,heuristics=excluded.heuristics,non_negotiables=excluded.non_negotiables,updated_at=excluded.updated_at",
     [next.identity, next.priorities, next.styleRules, next.heuristics, next.nonNegotiables, next.updatedAt]);
+  return next;
+}
+// ---- Passive style fingerprint (deterministic, Rs 0) ----
+// D1 owner_style_profile is the hot copy; an encrypted copy syncs to
+// Drive through drive_queue (honest status, never claimed early).
+async function getStyleProfile(env) {
+  const rows = await dbAll(env, "SELECT * FROM owner_style_profile WHERE id=1");
+  if (rows?.[0]) {
+    try { return { profile: { ...defaultStyleProfile(),
+        ...JSON.parse(rows[0].profile || "{}") },
+      driveStatus: rows[0].drive_status || "pending",
+      revision: Number(rows[0].revision) || 0 }; }
+    catch { /* corrupt JSON falls back to deterministic defaults */ }
+  }
+  if (memStore.styleProfile) return memStore.styleProfile;
+  return { profile: defaultStyleProfile(), driveStatus: "pending", revision: 0 };
+}
+async function saveStyleProfile(env, profile, { queueDrive = true } = {}) {
+  const cur = await getStyleProfile(env);
+  const revision = (cur.revision || 0) + 1;
+  const rec = { profile, driveStatus: queueDrive ? "queued" : cur.driveStatus,
+    revision };
+  memStore.styleProfile = rec;
+  await dbRun(env,
+    "INSERT INTO owner_style_profile(id,profile,drive_status,revision,updated_at) VALUES(1,?,?,?,?) " +
+    "ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,drive_status=excluded.drive_status,revision=excluded.revision,updated_at=excluded.updated_at",
+    [JSON.stringify(profile), rec.driveStatus, revision, nowIso()]);
+  if (queueDrive) await enqueueDrive(env, "style_profile", { revision },
+    backupKeyOk(env.NEXUS_BACKUP_KEY) ? "style profile sync queued"
+      : "blocked: NEXUS_BACKUP_KEY missing, plaintext never uploaded")
+    .catch(() => {});
+  return rec;
+}
+// One bounded free-tier reflection every STYLE_REFLECTION_EVERY user
+// messages (and nightly compaction). Provider failure = deterministic
+// block stays, honestly labelled; never a paid call.
+async function maybeReflectStyle(env, profile) {
+  if (!reflectionDue(profile)) return profile;
+  let block = "";
+  try {
+    const out = await modelChat(env,
+      [{ role: "system", content: "Reply with only the requested note." },
+       { role: "user", content: reflectionPrompt(profile) }],
+      { taskType: "fast", skipCache: true });
+    if (out.ok) block = sanitizeReflection(out.text);
+  } catch { /* deterministic fallback below */ }
+  const next = { ...profile, lastReflectionAt: profile.userMessages,
+    reflectionBlock: block || profile.reflectionBlock || "",
+    reflectionSource: block ? "free-reflection" : "deterministic" };
+  await saveStyleProfile(env, next);
+  return next;
+}
+async function observeOwnerStyle(env, text) {
+  const cur = await getStyleProfile(env);
+  let next = updateStyleProfile(cur.profile, text);
+  if (next.userMessages === cur.profile.userMessages) return cur.profile;
+  await saveStyleProfile(env, next);
+  if (reflectionDue(next)) next = await maybeReflectStyle(env, next);
+  return next;
+}
+async function recordStyleSignal(env, signal) {
+  const cur = await getStyleProfile(env);
+  const next = applyImplicitSignal(cur.profile, signal);
+  await saveStyleProfile(env, next);
   return next;
 }
 async function ftsSync(env, sourceType, sourceId, text, tags = "") {
@@ -1626,8 +1703,9 @@ export async function personalContext(env, prompt) {
   // Wiring fix: Tier-1/entities/retrieval load on EVERY authenticated
   // chat/task, including trivial prompts. Empty profile is stated as
   // accessible-but-empty so models never claim it is inaccessible.
-  const [profile, entitiesAll, retrieval] = await Promise.all([
-    getOwnerProfile(env), listEntities(env), retrieveMemory(env, prompt)]);
+  const [profile, entitiesAll, retrieval, styleRec] = await Promise.all([
+    getOwnerProfile(env), listEntities(env), retrieveMemory(env, prompt),
+    getStyleProfile(env)]);
   const entities = mentionedEntities(prompt, entitiesAll);
   const populated = Boolean(profile && Object.values(profile).some(v =>
     typeof v === "string" && v.trim()));
@@ -1636,9 +1714,13 @@ export async function personalContext(env, prompt) {
     "Tier-1 Core Profile is accessible in D1 but not populated yet. " +
     "Do not claim it is inaccessible; owner can save it in My Space or say: " +
     "Save this as my Tier-1 Core Profile: <details>.";
-  return { prompt: [base, status].filter(Boolean).join("\n").slice(0, 3400),
+  // Inferred style goes AFTER explicit Tier-1 and says so: explicit
+  // rules/corrections always win over passive adaptation.
+  const style = styleBlock(styleRec.profile, profile);
+  return { prompt: [base, status, style].filter(Boolean).join("\n").slice(0, 3900),
     mode: retrieval.mode, retrieved: retrieval.retrieved, entities,
-    profile, profileInjected: true, profilePopulated: populated };
+    profile, profileInjected: true, profilePopulated: populated,
+    styleProfile: styleRec.profile, styleInjected: Boolean(style) };
 }
 export function parseTier1SaveCommand(text) {
   const t = String(text || "").trim();
@@ -1727,7 +1809,18 @@ export async function runMemoryCompaction(env) {
       if (await embedAndStore(env, "memory", r.id, r.text)) backfilled++;
     }
   }
-  return { staged, backfilled, scanned: msgs.length, autoApplied: false };
+  // Nightly style reflection: one bounded free call if due, else the
+  // deterministic block stands. Never auto-applies memory proposals.
+  let styleReflection = "not-due";
+  try {
+    const rec = await getStyleProfile(env);
+    if (reflectionDue(rec.profile)) {
+      const next = await maybeReflectStyle(env, rec.profile);
+      styleReflection = next.reflectionSource;
+    }
+  } catch { styleReflection = "deterministic-fallback"; }
+  return { staged, backfilled, scanned: msgs.length, autoApplied: false,
+    styleReflection };
 }
 
 async function browserCall(env, action, args) {
@@ -2566,7 +2659,7 @@ async function enqueueDrive(env, op, body = {}, reason = "deferred") {
   const dedupeKey = driveQueueDedupeKey(op, payload);
   const all = await listDriveQueue(env);
   const existing = all.find(q=>q.dedupeKey===dedupeKey && ["queued","needs_payload"].includes(q.status));
-  if (existing && (op === "chat_thread" || op === "chat_manifest")) {
+  if (existing && (op === "chat_thread" || op === "chat_manifest" || op === "style_profile")) {
     // Coalesce: rapid turns update the queued payload to the latest
     // revision; one upload carries the newest state.
     existing.payload = { ...existing.payload, ...payload,
@@ -2576,7 +2669,7 @@ async function enqueueDrive(env, op, body = {}, reason = "deferred") {
     return { queued:true, deduped:true, coalesced:true, item:existing };
   }
   if (existing) return { queued:true, deduped:true, item:existing };
-  const stale = (op === "chat_thread" || op === "chat_manifest")
+  const stale = (op === "chat_thread" || op === "chat_manifest" || op === "style_profile")
     ? all.find(q=>q.dedupeKey===dedupeKey) : null;
   if (stale) { // revive done/dead-letter chat item (dedupe_key UNIQUE)
     stale.payload = payload; stale.status = "queued"; stale.attempts = 0;
@@ -2655,7 +2748,9 @@ async function saveConvFields(env, id, fields) {
 }
 async function messagesForConv(env, id) {
   const rows = await dbAll(env,
-    "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, id", [id]);
+    // rowid = insertion order; created_at ties (same ms) with random
+    // ids would otherwise scramble user/assistant order.
+    "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid", [id]);
   if (rows) return rows.map(r => ({ id:r.id, role:r.role, content:r.content,
     provider:r.provider, model:r.model, at:r.created_at }));
   return memStore.messages.filter(m => m.conversationId === id)
@@ -2875,8 +2970,28 @@ async function flushChatStorage(env) {
     deferred:Boolean(processedRun.deferred),
     reason:processedRun.reason || null, counts:status.counts };
 }
+async function processStyleProfileSync(env, item) {
+  const rec = await getStyleProfile(env);
+  const bundle = await encryptBackup({ createdAt: nowIso(),
+    kind: "owner-style-profile", revision: rec.revision,
+    profile: rec.profile }, env.NEXUS_BACKUP_KEY);
+  const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+  const up = await driveUpload(env, {
+    name: "nexus-style-profile-" + rec.revision + "-" +
+      bundle.checksum.slice(0, 8) + ".json.enc",
+    bytes, mimeType: "application/json", project: "nexus-style" });
+  // Honest: synced only now that Drive confirmed the upload.
+  const stillCurrent = (Number(item.payload?.revision) || 0) >= rec.revision;
+  memStore.styleProfile = { ...rec,
+    driveStatus: stillCurrent ? "synced" : "queued" };
+  await dbRun(env,
+    "UPDATE owner_style_profile SET drive_status=? WHERE id=1",
+    [stillCurrent ? "synced" : "queued"]);
+  return { synced: stillCurrent ? 1 : 0, driveFileId: up.file.id,
+    revision: rec.revision };
+}
 async function persistChatTurn(env, ctx, conversationId, messages,
-    assistantText, provider, model) {
+    assistantText, provider, model, opts = {}) {
   let row = await getConvRow(env, conversationId);
   if (!row) {
     const c = { id:conversationId, title:"Conversation",
@@ -2885,6 +3000,39 @@ async function persistChatTurn(env, ctx, conversationId, messages,
     await dbRun(env,
       "INSERT OR IGNORE INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
       [c.id, c.title, c.createdAt, c.updatedAt]);
+  }
+  if (opts.regenerateTargetId) {
+    // Regenerate: replace the target assistant row IN PLACE. The user
+    // message is never re-inserted; prior reply kept as a version.
+    const existing = await messagesForConv(env, conversationId);
+    const target = existing.find(m => m.id === opts.regenerateTargetId &&
+      m.role === "assistant") ||
+      [...existing].reverse().find(m => m.role === "assistant");
+    if (target) {
+      const priorVersions = await messageVersionsFor(env, target.id);
+      const versions = priorVersions.length ? priorVersions
+        : [{ version: 1, content: target.content,
+            provider: target.provider, model: target.model }];
+      if (!priorVersions.length)
+        await saveMessageVersion(env, target, conversationId, 1,
+          target.content, target.provider, target.model);
+      const nextVersion = Math.max(...versions.map(v => v.version)) + 1;
+      await saveMessageVersion(env, target, conversationId, nextVersion,
+        assistantText, provider, model);
+      const mem = memStore.messages.find(m => m.id === target.id);
+      if (mem) { mem.content = assistantText; mem.provider = provider;
+        mem.model = model; }
+      await dbRun(env,
+        "UPDATE messages SET content=?,provider=?,model=? WHERE id=?",
+        [assistantText, provider, model, target.id]);
+      chatHotCache.invalidate("conv:");
+      const sync = await bumpAndQueueChatSync(env, ctx, conversationId);
+      return { ...(sync || {}), messageId: target.id,
+        version: nextVersion,
+        versions: [...versions,
+          { version: nextVersion, content: assistantText, provider, model }],
+        regenerated: true };
+    }
   }
   // Duplicate fix: only the latest user message + assistant reply are
   // inserted per turn, never the whole history again.
@@ -2902,7 +3050,31 @@ async function persistChatTurn(env, ctx, conversationId, messages,
        provider, model, msgRow.at]);
   }
   chatHotCache.invalidate("conv:");
-  return bumpAndQueueChatSync(env, ctx, conversationId);
+  const sync = await bumpAndQueueChatSync(env, ctx, conversationId);
+  const assistantRow = [...memStore.messages].reverse()
+    .find(m => m.conversationId === conversationId && m.role === "assistant");
+  return { ...(sync || {}), messageId: assistantRow?.id || null };
+}
+async function messageVersionsFor(env, messageId) {
+  const rows = await dbAll(env,
+    "SELECT * FROM message_versions WHERE message_id=? ORDER BY version",
+    [messageId]);
+  if (rows) return rows.map(r => ({ version: r.version, content: r.content,
+    provider: r.provider, model: r.model, at: r.created_at }));
+  return memStore.messageVersions.filter(v => v.messageId === messageId)
+    .map(v => ({ version: v.version, content: v.content,
+      provider: v.provider, model: v.model, at: v.at }));
+}
+async function saveMessageVersion(env, target, conversationId, version,
+    content, provider, model) {
+  const row = { id: uid("msgv"), messageId: target.id, conversationId,
+    version, content, provider, model, at: nowIso() };
+  memStore.messageVersions.push(row);
+  await dbRun(env,
+    "INSERT INTO message_versions(id,message_id,conversation_id,version,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?,?)",
+    [row.id, row.messageId, conversationId, version, content, provider,
+     model, row.at]);
+  return row;
 }
 async function processDriveQueue(env, opts = {}) {
   const force = opts.force === true; // auth-only manual override: bypass backoff, never bypass OAuth/config gates
@@ -2914,7 +3086,7 @@ async function processDriveQueue(env, opts = {}) {
   const ops = Array.isArray(opts.ops) ? opts.ops : null;
   const limit = Math.max(1, Math.min(20, Number(opts.limit) || 5));
   for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!ops || ops.includes(q.op)) && (force || !q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,limit)) {
-    if ((item.op === "chat_thread" || item.op === "chat_manifest") &&
+    if ((item.op === "chat_thread" || item.op === "chat_manifest" || item.op === "style_profile") &&
         !backupKeyOk(env.NEXUS_BACKUP_KEY)) {
       blocked++; // no attempt burned, never plaintext
       results.push({id:item.id,op:item.op,status:"blocked",
@@ -2927,6 +3099,7 @@ async function processDriveQueue(env, opts = {}) {
       if (item.op==="backup") out = await runBackup(env);
       else if (item.op==="chat_thread") out = await processChatThread(env, item);
       else if (item.op==="chat_manifest") out = await processChatManifest(env, item);
+      else if (item.op==="style_profile") out = await processStyleProfileSync(env, item);
       else if (item.op==="upload") out = await driveUpload(env,{name:item.payload.name,bytes:unb64(item.payload.contentBase64),mimeType:item.payload.mimeType||mimeFor(item.payload.name),folderId:item.payload.folderId,project:item.payload.project});
       else out = await driveVerify(env,item.payload.fileId,item.payload.sha256);
       item.status="done"; item.lastError=null; item.nextRetryAt=null;
@@ -3661,6 +3834,50 @@ export default {
           return json(request,{ok:true,profile:await saveOwnerProfile(env,v.profile),persistence:persistence(env)}); }
         return json(request,{ok:false,error:"unknown profile route"},404);
       }
+      if (seg[1] === "style-profile") {
+        const tier1 = await getOwnerProfile(env);
+        if (request.method === "GET" && !seg[2]) {
+          const rec = await getStyleProfile(env);
+          return json(request, { ok:true,
+            style: publicStyleProfile(rec.profile, { tier1,
+              meta: { driveStatus: rec.driveStatus,
+                revision: rec.revision } }),
+            persistence: persistence(env),
+            note: "Inferred passively; explicit Tier-1 rules and corrections override it. Drive status is honest: synced only after Drive confirms." });
+        }
+        if ((request.method === "PUT" || request.method === "PATCH") && !seg[2]) {
+          const v = validateStylePatch(body);
+          if (v.error) return json(request,{ok:false,error:v.error},400);
+          const rec = await getStyleProfile(env);
+          const next = v.reset ? defaultStyleProfile()
+            : { ...rec.profile,
+                ownerTweaks: { ...(rec.profile.ownerTweaks || {}), ...v.tweaks } };
+          const saved = await saveStyleProfile(env, next);
+          await logEvent(env, "style_profile_updated",
+            v.reset ? "reset" : Object.keys(v.tweaks).join(","));
+          return json(request, { ok:true,
+            style: publicStyleProfile(saved.profile, { tier1,
+              meta: { driveStatus: saved.driveStatus,
+                revision: saved.revision } }),
+            persistence: persistence(env) });
+        }
+        return json(request,{ok:false,error:"unknown style-profile route",
+          routes:["GET /api/style-profile","PUT /api/style-profile"]},404);
+      }
+      if (seg[1] === "feedback" && seg[2] === "signal" && request.method === "POST") {
+        // Implicit signals from the UI: copy / edit / confirm.
+        // Regenerate is recorded inside POST /chat itself.
+        const type = ["copy","edit","confirm"].includes(body.type)
+          ? body.type : null;
+        if (!type) return json(request,{ok:false,
+          error:"type must be copy|edit|confirm"},400);
+        const next = await recordStyleSignal(env, { type,
+          reply: String(body.reply || "").slice(0, 4000),
+          original: String(body.original || "").slice(0, 2000),
+          edited: String(body.edited || "").slice(0, 2000) });
+        return json(request,{ok:true, signals: next.signals,
+          note:"implicit style signal recorded; no content stored beyond aggregates"});
+      }
       if (seg[1] === "entities") {
         if (request.method === "GET" && !seg[2]) {
           const links = await dbAll(env,"SELECT * FROM entity_links ORDER BY created_at DESC LIMIT 100");
@@ -3897,6 +4114,7 @@ export default {
           const task = { id: uid("task"), goal: String(body.goal).slice(0,2000), status:"queued", layer:"agent",
             steps: [], checkpoint:{}, result:null, maxSteps: Math.min(body.maxSteps||8,12), createdAt: nowIso() };
           await saveTask(env, task); await logEvent(env,"task_created",task.goal.slice(0,100));
+          await observeOwnerStyle(env, task.goal);
           if (body.autoRun === false) return json(request,{ok:true,task,persistence:persistence(env)});
           if (!body.simulate && body.useWorkflow !== false) {
             const wf = await startAgentWorkflow(env, task,
@@ -4802,17 +5020,101 @@ export default {
             .map((m) => ({ role: m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user", content: m.content.slice(0, MAX_PROMPT_CHARS) }))
         : [];
       const storedHistory = await loadConversationHistory(env, body?.conversationId);
-      const messages = mergeConversationHistory(storedHistory, incoming,
+      let messages = mergeConversationHistory(storedHistory, incoming,
         prompt.slice(0, MAX_PROMPT_CHARS));
+      // Regenerate: replace the target assistant reply in place. The
+      // user turn is resolved from stored history / client RAM and is
+      // NEVER re-inserted as a new message.
+      const regenerate = body?.regenerate === true;
+      const skipCache = regenerate || body?.skipCache === true;
+      let regenTarget = null, previousReply = "", rotatedFrom = null;
+      if (regenerate) {
+        previousReply = String(body?.previousReply || "").slice(0, 8000);
+        if (body?.conversationId) {
+          const stored = await messagesForConv(env, body.conversationId);
+          regenTarget = stored.find(m => m.id === body?.targetMessageId &&
+              m.role === "assistant") ||
+            [...stored].reverse().find(m => m.role === "assistant") || null;
+          if (regenTarget) {
+            const idx = stored.indexOf(regenTarget);
+            const prior = stored.slice(0, idx);
+            const lastUserIdx = prior.map(m => m.role).lastIndexOf("user");
+            messages = prior.slice(0, lastUserIdx + 1)
+              .map(m => ({ role: m.role, content: m.content }));
+            previousReply = previousReply || regenTarget.content || "";
+            rotatedFrom = { provider: regenTarget.provider || body?.previousProvider || null,
+              model: regenTarget.model || body?.previousModel || null };
+          }
+        }
+        if (!regenTarget) {
+          // RAM/incognito thread: drop the trailing assistant reply
+          // being regenerated so context ends at the user turn.
+          const trimmed = [...messages];
+          while (trimmed.length && trimmed[trimmed.length - 1].role === "assistant") {
+            if (!previousReply) previousReply = trimmed[trimmed.length - 1].content;
+            trimmed.pop();
+          }
+          messages = trimmed;
+          rotatedFrom = { provider: body?.previousProvider || null,
+            model: body?.previousModel || null };
+        }
+        if (!messages.some(m => m.role === "user"))
+          return json(request, { ok: false,
+            error: "regenerate needs a previous user message" }, 400);
+        // Implicit negative signal: this reply/model/style failed.
+        await recordStyleSignal(env, { type: "regenerate", previousReply,
+          provider: rotatedFrom?.provider, model: rotatedFrom?.model });
+        if (rotatedFrom?.provider)
+          await recordBenchmark(env, { provider: rotatedFrom.provider,
+            model: rotatedFrom.model, taskType: "quality", dimension: "quality",
+            score: 1, ok: false, verified: true });
+        await recordExperience(env, { kind: "feedback",
+          task: messages.filter(m => m.role === "user").slice(-1)[0]?.content || "",
+          detail: "regenerate: previous reply rejected" +
+            (rotatedFrom?.provider ? " (" + rotatedFrom.provider + "/" + rotatedFrom.model + ")" : ""),
+          provider: rotatedFrom?.provider, model: rotatedFrom?.model,
+          verified: true });
+      }
       if (!messages.length) return json(request, { ok: false, error: "prompt or messages required" }, 400);
 
       await ensureSchema(env);
+      const lastUserEarly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
+      if (!regenerate) {
+        // Passive style adaptation: every owner turn, deterministic.
+        await observeOwnerStyle(env, lastUserEarly);
+        if (body?.editSignal?.original && body?.editSignal?.edited)
+          await recordStyleSignal(env, { type: "edit",
+            original: String(body.editSignal.original).slice(0, 2000),
+            edited: String(body.editSignal.edited).slice(0, 2000) });
+      }
       const learnedNow = await learnFromMessage(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "", {context:"conversation"});
       const learningsAll = await listLearnings(env);
       const lp = learningPrompt(learningsAll, "conversation");
       const lastUser = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
       const factCapture = await captureExplicitFacts(env, lastUser);
       const personal = await personalContext(env, lastUser);
+      const ack = !regenerate && !body?.attachments?.length && !body?.fileIds?.length
+        ? casualAckReply(lastUser) : null;
+      if (ack) {
+        // Casual acknowledgement: crisp human ack, zero provider quota,
+        // zero filler question. Positive confirmation reinforces style.
+        await recordStyleSignal(env, { type: "confirm" });
+        let sync = null;
+        if (body?.conversationId) sync = await persistChatTurn(env, ctx,
+          body.conversationId, messages, ack, "deterministic", "casual-ack");
+        if (body?.stream === true) {
+          const payload = "event: delta\ndata: " + JSON.stringify({ text: ack }) +
+            "\n\nevent: done\ndata: " + JSON.stringify({ ok: true,
+              provider: "deterministic", model: "casual-ack", text: ack,
+              messageId: sync?.messageId || null, sync, attempts: [] }) + "\n\n";
+          return new Response(payload, { headers: {
+            "content-type": "text/event-stream", "cache-control": "no-cache",
+            ...corsHeaders(request) } });
+        }
+        return json(request, { ok: true, text: ack, provider: "deterministic",
+          model: "casual-ack", messageId: sync?.messageId || null, sync,
+          attempts: [] });
+      }
       const tier1Save = await handleTier1SaveCommand(env, lastUser);
       if (tier1Save) {
         const text = tier1Save.text || tier1Save.error;
@@ -4883,7 +5185,11 @@ export default {
       const pdfFile = attachedFiles.find(f => f.kind === "pdf" && f.pdfBase64);
       const pdfUnreadable = attachedFiles.find(f => f.kind === "pdf" && !f.pdfBase64);
       const attachedCtx = buildAttachedContext(attachedFiles);
-      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt,
+      const regenNote = regenerate
+        ? "The user regenerated your previous reply because it was not satisfactory. Produce a noticeably better, different response without repeating the same phrasing." +
+          (previousReply ? "\nRejected previous reply (do not repeat it): " + previousReply.slice(0, 1500) : "")
+        : "";
+      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
         attachedCtx.systemNote,
         pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
       ].filter(Boolean).join("\n");
@@ -4917,6 +5223,15 @@ export default {
       }
       if (pdfFile) ranked = ranked.filter(e => PDF_CAPABLE_KINDS.has(PROVIDERS[e.provider].kind));
       if (hasFiles) ranked = ranked.filter(e => fileProviderGate(e.provider).allowed);
+      if (regenerate && rotatedFrom?.provider && !body?.model) {
+        // Rotate to the next highest-ranked free provider/model; the
+        // rejected one stays only as last-resort fallback.
+        const isRejected = e => e.provider === rotatedFrom.provider &&
+          (!rotatedFrom.model || e.model === rotatedFrom.model);
+        const rotated = ranked.filter(e => !isRejected(e));
+        if (rotated.length) ranked = [...rotated, ...ranked.filter(isRejected)];
+      }
+      const regenTemperature = regenerate ? 0.9 : undefined;
       if (body?.stream === true) {
         // SSE: real deltas for OpenAI-compatible providers; honest
         // single-response fallback for others. 429 failover is surfaced
@@ -4941,13 +5256,13 @@ export default {
                 try {
                   let out;
                   try {
-                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile.pdfBase64 }, key, sendMessages, env)
-                      : await callModelStream({ ...entry, tools: toolDefinitions() }, key, sendMessages, env,
+                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
+                      : await callModelStream({ ...entry, tools: toolDefinitions(), temperature: regenTemperature }, key, sendMessages, env,
                       d => emit("delta", { text: d }));
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
-                    out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64 }, key, sendMessages, env);
+                    out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
                     emit("delta", { text: out.text });
                   }
                   if (pdfFile && out.text) emit("delta", { text: out.text });
@@ -4957,17 +5272,22 @@ export default {
                   attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
                   await recordD1(env, u);
                   await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-                  out = { ...out, text: denumberCasual(out.text, lastUser) };
+                  out = { ...out, text: stripFiller(denumberCasual(out.text, lastUser)) };
                   let sync = null;
                   if (body?.conversationId) {
                     sync = await persistChatTurn(env, ctx, body.conversationId,
-                      messages, out.text, entry.provider, entry.model);
+                      messages, out.text, entry.provider, entry.model,
+                      regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {});
                     await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
                   }
                   emit("done", { ok: true, provider: entry.provider, model: entry.model,
                     servedModel: out.servedModel, text: out.text, streamed: Boolean(out.streamed),
                     latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll,
-                    conversationId: body?.conversationId || null, sync, attempts });
+                    conversationId: body?.conversationId || null, sync, attempts,
+                    regenerate, cacheBypassed: skipCache, rotatedFrom,
+                    targetMessageId: regenTarget?.id || body?.targetMessageId || null,
+                    messageId: sync?.messageId || null,
+                    version: sync?.version || null, versions: sync?.versions || null });
                   controller.close(); return;
                 } catch (err) {
                   recordHealth(entry.provider, false, err.latencyMs || 0);
@@ -4995,7 +5315,7 @@ export default {
         return new Response(stream, { headers: { "content-type": "text/event-stream",
           "cache-control": "no-cache", ...corsHeaders(request) } });
       }
-      if (!hasFiles && !body?.conversationId && !body?.tools && !body?.schema && !body?.model) {
+      if (!hasFiles && !body?.conversationId && !body?.tools && !body?.schema && !body?.model && !skipCache) {
         const cc = cacheable(messages, body||{});
         if (cc.ok && !containsSecret(chatText)) { const hit = cacheLookup(await cacheEntries(env), chatText);
           if (hit) { cacheHits++; return json(request,{ok:true,cached:true,similarity:hit.similarity,provider:hit.entry.provider,
@@ -5017,7 +5337,7 @@ export default {
         try {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-          let out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64 }, key, sendMessages, env);
+          let out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64, temperature: regenTemperature }, key, sendMessages, env);
           // Chat tool loop: execute allowlisted calls, approval-gated writes
           // return needsApproval instead of executing. Max 3 rounds.
           for (let round = 0; round < 3; round++) {
@@ -5053,7 +5373,7 @@ export default {
           await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
           await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
           const enforced0 = enforceLearnings(out.text, learningsAll, "conversation");
-          const enforced = { ...enforced0, text: denumberCasual(enforced0.text, lastUser) };
+          const enforced = { ...enforced0, text: stripFiller(denumberCasual(enforced0.text, lastUser)) };
           await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
           await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
           const structured = validateStructured(enforced.text, body?.schema);
@@ -5061,15 +5381,20 @@ export default {
           let sync = null;
           if (body?.conversationId) {
             sync = await persistChatTurn(env, ctx, body.conversationId,
-              messages, enforced.text, entry.provider, entry.model);
+              messages, enforced.text, entry.provider, entry.model,
+              regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {});
             await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
           }
-          if (!hasFiles && !body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
+          if (!hasFiles && !body?.conversationId && !skipCache) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, sync, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, factCapture:{saved:factCapture.saved,facts:factCapture.facts}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
+            regenerate, cacheBypassed: skipCache, rotatedFrom,
+            targetMessageId: regenTarget?.id || body?.targetMessageId || null,
+            messageId: sync?.messageId || null, version: sync?.version || null,
+            versions: sync?.versions || null,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
             usage: providerStatus(env) });
         } catch (err) {

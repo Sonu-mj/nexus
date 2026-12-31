@@ -50,16 +50,30 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
     }
     const label = attachments.length
       ? attachments.map(a => `[${a.imageDataUrl ? "Image" : "File"}: ${a.name || "attachment"}]`).join(" ") : "";
-    messages.push({ role: "user", text: clean ? (label ? clean + "\n" + label : clean) : label });
+    // Regenerate replaces the target assistant slot IN PLACE: the user
+    // bubble is never duplicated and the old reply stays as a version.
+    const regenSlot = opts.regenerateSlot || null;
+    if (!regenSlot)
+      messages.push({ role: "user", text: clean ? (label ? clean + "\n" + label : clean) : label });
     if (!hasSession()) {
-      messages.push({ role: "assistant", kind: "auth",
+      if (regenSlot) { regenSlot.kind = "auth"; regenSlot.status = "error";
+        regenSlot.text = "Sign in to use the live backend. Nothing was executed."; }
+      else messages.push({ role: "assistant", kind: "auth",
         text: "Sign in to use the live backend. Nothing was executed." });
       render();
       return true;
     }
-    const slot = { role: "assistant", text: "", status: "working",
+    const slot = regenSlot || { role: "assistant", text: "", status: "working",
       statusText: "Working...", meta: null };
-    messages.push(slot);
+    if (regenSlot) {
+      slot.versions = [...(slot.versions?.length ? slot.versions
+        : [{ version: 1, content: slot.text,
+            provider: slot.meta?.provider || null,
+            model: slot.meta?.model || null }])];
+      slot.versionIndex = slot.versions.length - 1;
+      slot.text = ""; slot.status = "working";
+      slot.statusText = "Regenerating..."; slot.kind = undefined;
+    } else messages.push(slot);
     render();
     const finish = r => {
       slot.text = r.text || r.reply || slot.text ||
@@ -69,6 +83,16 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
         latencyMs: r.latencyMs ?? r.totalLatencyMs ?? null,
         attempts: Array.isArray(r.attempts) ? r.attempts : [],
         cached: Boolean(r.cached), sync: r.sync || null };
+      if (r.messageId) slot.id = r.messageId;
+      if (Array.isArray(r.versions) && r.versions.length) {
+        slot.versions = r.versions;
+        slot.versionIndex = r.versions.length - 1;
+      } else if (regenSlot && slot.text) {
+        slot.versions = [...slot.versions,
+          { version: slot.versions.length + 1, content: slot.text,
+            provider: slot.meta.provider, model: slot.meta.model }];
+        slot.versionIndex = slot.versions.length - 1;
+      }
     };
     try {
       if (onlyImage) {
