@@ -1,4 +1,7 @@
 import { registerWorkspace } from "./registry.js";
+import { validateAttachment, readImageDataUrl, SUPPORTED_IMAGE_TYPES,
+  sumExpenses, formatRs, approvalCount, escapeHtml } from "./companion-core.js";
+import { icon } from "./icons.js";
 
 // All content below is clearly labelled prototype/sample data.
 // Nothing here calls a backend or simulates a real result as working.
@@ -21,7 +24,7 @@ const head = (eyebrow, title, sub, stateLabel, stateClass = "is-working") => `
 
 const controls = (ctx, extra = "") => `
   <div class="context-controls" aria-label="Workspace controls">
-    <button class="quiet-btn" data-open="home">← Home</button>
+    <button class="quiet-btn" data-open="home">${icon("home",16)} Home</button>
     ${ctx.mode === "full"
       ? `<button class="quiet-btn" data-mode="split">Exit full-screen</button>`
       : `<button class="quiet-btn" data-mode="full">Expand</button>`}
@@ -43,7 +46,7 @@ registerWorkspace({
     el.innerHTML = `<div class="home">
       <div class="home-top"><strong>NEXUS</strong>
         <span class="home-status"><span class="dot" aria-hidden="true"></span>Available
-        <button class="icon-btn" id="homeHistory" aria-label="History and activity" title="History">↺</button></span></div>
+        <button class="icon-btn" id="homeHistory" aria-label="History and activity" title="History">${icon("history")}</button></span></div>
       <div class="home-center">
         <div class="orb" id="homeOrb" data-state="idle" aria-hidden="true"><span></span></div>
         <div class="waveform" id="homeWave" hidden aria-hidden="true">${"<i></i>".repeat(9)}</div>
@@ -52,39 +55,80 @@ registerWorkspace({
           <label class="sr" for="homeInput">Ask NEXUS</label>
           <textarea id="homeInput" rows="2" placeholder="Ask, create, learn, or get something done..."></textarea>
           <div class="home-composer-row">
-            <span><button type="button" class="icon-btn" id="homeAttach" aria-label="Attach a file" title="Attach">📎</button>
+            <span><button type="button" class="icon-btn" id="homeAttach" aria-label="Attach image" title="Attach image (PNG, JPEG or WebP, max 1.5MB)">${icon("paperclip")}</button>
             <small id="homeAttachName"></small></span>
-            <span><button type="button" class="icon-btn" id="homeMic" aria-label="Voice input" title="Voice input">🎤</button>
-            <button type="submit" class="icon-btn send" aria-label="Send">↑</button></span>
+            <span><button type="button" class="icon-btn" id="homeMic" aria-label="Voice input" title="Voice input">${icon("mic")}</button>
+            <button type="submit" class="icon-btn send" id="homeSend" aria-label="Send" disabled>${icon("send",18)}</button></span>
           </div>
-          <input type="file" id="homeFile" class="sr" aria-label="Choose a file to attach">
+          <input type="file" id="homeFile" class="sr" accept="image/png,image/jpeg,image/webp" aria-label="Choose an image to attach">
         </form>
-        <p class="fine" id="homeNote">Prototype home - sample status, no backend connected.</p>
+        <p class="fine" id="homeNote" aria-live="polite"></p>
       </div>
-      <nav class="home-nav" aria-label="Home">
-        <button data-open="chat"><span aria-hidden="true">○</span>Talk</button>
-        <button data-open="activity"><span aria-hidden="true">≡</span>Activity</button>
-        <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
-      </nav></div>`;
+      </div>`;
     el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => ctx.open(b.dataset.open));
+    // Single resolved status state: nothing renders until health
+    // settles, so there is no prototype-to-backend text flash.
     ctx.live.health().then(h => {
       const note = el.querySelector("#homeNote");
-      if (note && h && h.ok) note.textContent = ctx.hasSession()
-        ? "Live backend connected. Rs 0 guard on."
-        : "Backend available. Log in from My space for live data.";
-    }).catch(() => {});
+      if (!note) return;
+      note.textContent = h && h.ok
+        ? (ctx.hasSession() ? "Live backend connected. Rs 0 guard on."
+          : "Backend available. Sign in from My space for live data.")
+        : "Backend unreachable right now.";
+    }).catch(() => {
+      const note = el.querySelector("#homeNote");
+      if (note) note.textContent = "Backend unreachable right now.";
+    });
     el.querySelector("#homeHistory").onclick = () => ctx.openHistory();
     const file = el.querySelector("#homeFile");
+    const attachName = el.querySelector("#homeAttachName");
+    const note = el.querySelector("#homeNote");
     el.querySelector("#homeAttach").onclick = () => file.click();
-    file.onchange = () => { el.querySelector("#homeAttachName").textContent = file.files[0] ? file.files[0].name : ""; };
-    el.querySelector("#homeMic").onclick = () => ctx.openVoice();
-    el.querySelector("#homeComposer").onsubmit = e => {
+    file.onchange = () => {
+      const f = file.files[0];
+      if (!f) { attachName.textContent = ""; return; }
+      const check = validateAttachment(f);
+      if (!check.ok) { file.value = ""; attachName.textContent = ""; note.textContent = check.error; return; }
+      attachName.textContent = f.name;
+      note.textContent = "Image ready. It is sent only when you press send.";
+    };
+    el.querySelector("#homeMic").onclick = () => {
+      if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        ctx.toast("Voice input is not supported in this browser. Type instead.");
+        return;
+      }
+      ctx.openVoice();
+    };
+    const homeInput = el.querySelector("#homeInput");
+    const homeSend = el.querySelector("#homeSend");
+    const syncHomeSend = () => {
+      const active = homeInput.value.trim().length > 0 || file.files.length > 0;
+      homeSend.disabled = !active;
+      homeSend.classList.toggle("is-active", active);
+    };
+    homeInput.addEventListener("input", () => {
+      homeInput.style.height = "auto";
+      homeInput.style.height = Math.min(homeInput.scrollHeight, 160) + "px";
+      syncHomeSend();
+    });
+    file.addEventListener("change", syncHomeSend);
+    el.querySelector("#homeComposer").onsubmit = async e => {
       e.preventDefault();
       const text = el.querySelector("#homeInput").value.trim();
-      if (!text) return;
+      const f = file.files[0];
+      if (!text && !f) return;
+      let attachment = null;
+      if (f) {
+        const check = validateAttachment(f);
+        if (!check.ok) { note.textContent = check.error; return; }
+        try {
+          attachment = { name: f.name, type: f.type, size: f.size,
+            imageDataUrl: await readImageDataUrl(f) };
+        } catch (err) { note.textContent = err.message; return; }
+      }
       const orb = el.querySelector("#homeOrb");
       if (orb) orb.dataset.state = "working";
-      ctx.send(text); ctx.open("chat");
+      ctx.send(text, attachment); ctx.open("chat");
     };
   }
 });
@@ -165,10 +209,10 @@ registerWorkspace({
     </div>`;
     const pane = el.querySelector("#devPane");
     const panes = {
-      preview: `<div class="app-preview">
-          <div class="preview-head"><strong>Expenses</strong><span>Rs 4,280 this month</span></div>
-          ${[["Groceries", "Rs 1,240"], ["Travel", "Rs 860"], ["Books", "Rs 540"]]
-            .map(([name, amount]) => `<div class="mail-row"><strong>${name}</strong><span></span><small>${amount}</small></div>`).join("")}
+      preview: (() => { const expenses = [["Groceries", 1240], ["Travel", 860], ["Books", 540]];
+        return `<div class="app-preview">
+          <div class="preview-head"><strong>Expenses</strong><span>${formatRs(sumExpenses(expenses))} this month</span></div>
+          ${expenses.map(([name, amount]) => `<div class="mail-row"><strong>${name}</strong><span></span><small>${formatRs(amount)}</small></div>`).join("")}`; })() + `
           <p class="fine">Sample preview only - nothing generated or deployed.</p></div>`,
       files: `<div class="list">${[["index.html", "Changed"], ["app.js", "Changed"], ["styles.css", "Unchanged"], ["tests/app.test.js", "New"]]
         .map(([f, s]) => `<div class="list-item row between"><code>${f}</code><span class="status">${s}</span></div>`).join("")}</div>`,
@@ -213,8 +257,14 @@ registerWorkspace({
           <small>Source placeholder - NEXUS project state</small></article>
       </div>
       <h2 class="section-title">Sources</h2>
-      <div class="list">${[["Official provider limits", "Queued"], ["NEXUS architecture notes", "Read"]]
-        .map(([s, state]) => `<div class="list-item row between"><span>${s} <small>(sample)</small></span><span class="status">${state}</span></div>`).join("")}</div>
+      <div class="list">${[
+          ["Official provider limits", "Queued",
+            "Sample source card. In live research this expands to the fetched page, its URL and the exact lines behind each finding."],
+          ["NEXUS architecture notes", "Read",
+            "Sample source card. Live mode links the project note that records the paired-laptop decision and its evidence."]]
+        .map(([s, state, detail]) => `<details class="list-item source-card">
+          <summary><span>${s} <small>(sample)</small></span><span class="status">${state}</span></summary>
+          <p class="fine">${detail}</p></details>`).join("")}</div>
       ${controls(ctx, `<button class="quiet-btn" data-open="activity">Save to activity</button>`)}
     </div>`;
     ctx.bindControls(el);
@@ -317,7 +367,7 @@ registerWorkspace({
     el.innerHTML = `<div class="workspace activity">
       ${head("Activity", "Everything NEXUS is doing", "Approvals first, then live work, waiting tasks, schedules and results. No job IDs or raw logs here.", "", "is-blocked")}
       <div class="activity-search">
-        <span aria-hidden="true">⌕</span>
+        <span aria-hidden="true">${icon("search",16)}</span>
         <label class="sr" for="activitySearch">Search task history</label>
         <input id="activitySearch" type="search" placeholder="Search tasks, results and history...">
       </div>
@@ -331,11 +381,6 @@ registerWorkspace({
       <p class="fine">Prototype sample tasks only - production history is not read here.
         Advanced workflow management, scheduling configuration, provider history and
         diagnostics stay in <button class="text-link" data-open="memory">Engine Room</button>.</p>
-      <nav class="home-nav activity-nav" aria-label="Companion">
-        <button data-open="chat"><span aria-hidden="true">○</span>Talk</button>
-        <button data-open="activity" aria-current="page"><span aria-hidden="true">≡</span>Activity</button>
-        <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
-      </nav>
       ${controls(ctx)}
       <div class="sheet-scrim" id="approvalScrim" hidden></div>
       <section class="approval-sheet" id="approvalSheet" role="dialog" aria-modal="true"
@@ -363,7 +408,7 @@ registerWorkspace({
       </article>`;
     };
     const renderGroups = () => {
-      const needsYou = tasks.filter(t => t.group === "approval").length;
+      const needsYou = approvalCount(tasks);
       const pill = el.querySelector(".head-side .state-pill");
       pill.innerHTML = `<span class="state-dot" aria-hidden="true"></span>${needsYou ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : "Nothing needs you"}`;
       pill.className = `state-pill ${needsYou ? "is-blocked" : "is-done"}`;
@@ -427,8 +472,8 @@ registerWorkspace({
       const a = t.approval;
       sheet.innerHTML = `
         <div class="sheet-head">
-          <span class="sheet-icon" aria-hidden="true">${a.icon}</span>
-          <button class="icon-btn" id="sheetClose" aria-label="Close approval">✕</button>
+          <span class="sheet-icon" aria-hidden="true">${icon("send",18)}</span>
+          <button class="icon-btn" id="sheetClose" aria-label="Close approval">${icon("x",18)}</button>
         </div>
         <h2 id="approvalHeading">${a.heading}</h2>
         <p class="lede">${a.intro}</p>
@@ -438,7 +483,7 @@ registerWorkspace({
           <hr>
           <strong>${a.title}</strong>
           <p>${a.preview}</p>
-          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message ↗</button>
+          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message</button>
           <p id="sheetFull" hidden>${a.full}</p>
         </div>
         <p class="fine">${a.consequence} Approval is bound to these exact details and used once.</p>
@@ -451,7 +496,29 @@ registerWorkspace({
       sheet.querySelector("#sheetConfirm").focus();
       sheet.querySelector("#sheetClose").onclick = closeSheet;
       sheetScrim.onclick = closeSheet;
-      sheet.querySelector("#sheetEdit").onclick = () => { closeSheet(); ctx.open(t.target); };
+      sheet.querySelector("#sheetEdit").onclick = () => {
+        // Inline draft editor: edit here, approval re-binds to the
+        // edited text. Never redirect to an empty chat.
+        const detail = sheet.querySelector(".sheet-detail");
+        detail.innerHTML = `<label class="sr" for="sheetEditText">Edit draft</label>
+          <textarea id="sheetEditText" rows="6">${a.full.replace(/</g, "&lt;")}</textarea>
+          <div class="task-actions">
+            <button class="primary-btn" id="sheetEditSave">Save draft</button>
+            <button class="quiet-btn" id="sheetEditCancel">Cancel</button>
+          </div>
+          <p class="fine">Saving updates the exact text approval will bind to. Nothing is sent yet.</p>`;
+        const area = detail.querySelector("#sheetEditText");
+        area.focus();
+        detail.querySelector("#sheetEditCancel").onclick = () => openApproval(t);
+        detail.querySelector("#sheetEditSave").onclick = () => {
+          const value = area.value.trim();
+          if (!value) { area.focus(); return; }
+          a.full = value;
+          a.preview = value.slice(0, 90) + (value.length > 90 ? "..." : "");
+          note.text = "Draft updated. Review it, then approve the exact edited text.";
+          openApproval(t);
+        };
+      };
       sheet.querySelector("#sheetReview").onclick = e => {
         const full = sheet.querySelector("#sheetFull");
         full.hidden = !full.hidden;
@@ -484,8 +551,8 @@ registerWorkspace({
       const a = t.approval;
       sheet.innerHTML = `
         <div class="sheet-head">
-          <span class="sheet-icon" aria-hidden="true">${a.icon}</span>
-          <button class="icon-btn" id="sheetClose" aria-label="Close approval">✕</button>
+          <span class="sheet-icon" aria-hidden="true">${icon("send",18)}</span>
+          <button class="icon-btn" id="sheetClose" aria-label="Close approval">${icon("x",18)}</button>
         </div>
         <h2 id="approvalHeading">${a.heading}</h2>
         <p class="lede">${a.intro}</p>
@@ -495,7 +562,7 @@ registerWorkspace({
           <hr>
           <strong>${a.title}</strong>
           <p>${a.preview}</p>
-          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message ↗</button>
+          <button class="text-link" id="sheetReview" aria-expanded="false">Review full message</button>
           <p id="sheetFull" hidden>${a.full}</p>
         </div>
         <p class="fine">${a.consequence} Approval is bound to these exact details and used once.</p>
@@ -508,7 +575,29 @@ registerWorkspace({
       sheet.querySelector("#sheetConfirm").focus();
       sheet.querySelector("#sheetClose").onclick = closeSheet;
       sheetScrim.onclick = closeSheet;
-      sheet.querySelector("#sheetEdit").onclick = () => { closeSheet(); ctx.open(t.target); };
+      sheet.querySelector("#sheetEdit").onclick = () => {
+        // Inline draft editor: edit here, approval re-binds to the
+        // edited text. Never redirect to an empty chat.
+        const detail = sheet.querySelector(".sheet-detail");
+        detail.innerHTML = `<label class="sr" for="sheetEditText">Edit draft</label>
+          <textarea id="sheetEditText" rows="6">${a.full.replace(/</g, "&lt;")}</textarea>
+          <div class="task-actions">
+            <button class="primary-btn" id="sheetEditSave">Save draft</button>
+            <button class="quiet-btn" id="sheetEditCancel">Cancel</button>
+          </div>
+          <p class="fine">Saving updates the exact text approval will bind to. Nothing is sent yet.</p>`;
+        const area = detail.querySelector("#sheetEditText");
+        area.focus();
+        detail.querySelector("#sheetEditCancel").onclick = () => openApproval(t);
+        detail.querySelector("#sheetEditSave").onclick = () => {
+          const value = area.value.trim();
+          if (!value) { area.focus(); return; }
+          a.full = value;
+          a.preview = value.slice(0, 90) + (value.length > 90 ? "..." : "");
+          note.text = "Draft updated. Review it, then approve the exact edited text.";
+          openApproval(t);
+        };
+      };
       sheet.querySelector("#sheetReview").onclick = e => {
         const full = sheet.querySelector("#sheetFull");
         full.hidden = !full.hidden;
@@ -607,13 +696,8 @@ registerWorkspace({
       <div class="list" id="spaceRows"></div>
       <button class="engine-entry" data-open="engine">
         <span><strong>Engine Room</strong><small>Providers, workflows, tools and infrastructure. Protected separately.</small></span>
-        <span aria-hidden="true">🔒</span>
+        <span aria-hidden="true">${icon("lock")}</span>
       </button>
-      <nav class="home-nav activity-nav" aria-label="Companion">
-        <button data-open="chat"><span aria-hidden="true">○</span>Talk</button>
-        <button data-open="activity"><span aria-hidden="true">≡</span>Activity</button>
-        <button data-open="memory" aria-current="page"><span aria-hidden="true">◎</span>My space</button>
-      </nav>
       ${controls(ctx)}
     </div>`;
     const list = el.querySelector("#spaceRows");
@@ -767,7 +851,7 @@ const ENGINE_GROUPS = [
 ];
 const ENGINE_ROWS = {
   overview: [["Companion", "Available - sample"], ["Daily operation", "Day 1 of 7 evaluation"],
-    ["Operating cost", "Rs 0"], ["Needs attention", "1 approval waiting"]],
+    ["Operating cost", "Rs 0"], ["Needs attention", "2 approvals waiting - sample"]],
   future: [["Voice companion", "Future - not built"], ["Android companion app", "Future - PWA is interface only"],
     ["More free providers", "Deferred by user"], ["Cloud browser capacity", "Optional, never a dependency"],
     ["Production companion UI", "After prototype approval"]],
@@ -803,105 +887,258 @@ const engineModule = id => ENGINE_GROUPS.flatMap(([, items]) => items).find(item
 
 registerWorkspace({
   id: "engine", label: "Engine Room", defaultMode: "full",
-  description: "Separately protected operations interface",
+  description: "Separately authenticated operations interface",
   render(el, ctx) {
-    if (!ctx.engineUnlocked) {
+    // Real auth: Engine Room requires the revocable admin session.
+    // The server enforces it on every /api/* call; this gate only
+    // avoids showing controls that would fail. No prototype unlock.
+    if (!ctx.hasSession()) {
       el.innerHTML = `<div class="workspace engine-gate">
         <div class="gate-card">
-          <span class="gate-lock" aria-hidden="true">🔒</span>
+          <span class="gate-lock" aria-hidden="true">${icon("lock", 26)}</span>
           <p class="eyebrow">Protected</p>
           <h1>Engine Room</h1>
-          <p class="lede">Overview, intelligence, execution, engineering, evolution and infrastructure live here, away from everyday conversation.</p>
-          <p class="fine">Production uses your existing NEXUS admin session, with step-up confirmation for security actions. This prototype lock connects to nothing and checks no password.</p>
+          <p class="lede">Providers, routing, workflows and infrastructure live here, behind your NEXUS admin session.</p>
+          <form id="engineLogin" class="memory-edit">
+            <label class="sr" for="engineToken">Admin token</label>
+            <input id="engineToken" type="password" autocomplete="current-password"
+              placeholder="Admin token (exchanged once, never stored)">
+            <button class="primary-btn" type="submit">Sign in</button>
+          </form>
+          <p class="fine" id="engineLoginNote" aria-live="polite">Same revocable session as the dashboard. Provider API keys stay in Worker secrets and are never shown here.</p>
           <div class="action-row">
-            <button class="primary-btn" id="unlockEngine">Unlock prototype</button>
             <button class="quiet-btn" data-open="memory">Back to My space</button>
           </div>
         </div>
       </div>`;
-      el.querySelector("#unlockEngine").onclick = () => ctx.unlockEngine();
+      el.querySelector("#engineLogin").onsubmit = async e => {
+        e.preventDefault();
+        const input = el.querySelector("#engineToken");
+        try {
+          await ctx.login(input.value.trim());
+          input.value = "";
+          ctx.open("engine");
+        } catch (err) {
+          el.querySelector("#engineLoginNote").textContent = `Sign in failed: ${err.message}`;
+        }
+      };
       ctx.bindControls(el);
       return;
     }
-    let theme = sessionStorage.getItem("nexus-engine-unlocked-theme") || "light";
-    let steppedUp = sessionStorage.getItem("nexus-engine-unlocked-stepup") === "yes";
+    let theme = sessionStorage.getItem("nexus-engine-theme") || "light";
     let stopped = false;
+    let routerData = null; // live /api/router/settings payload
     el.innerHTML = `<div class="workspace engine" data-theme="${theme}">
-      ${head("Engine Room", "Operations", "The machinery behind the companion. Sample data, Rs 0, nothing connected.", "Protected session", "is-done")}
+      ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done")}
       <div class="engine-layout">
         <nav class="engine-nav" aria-label="Engine Room sections">
           ${ENGINE_GROUPS.map(([group, items]) => `
             <p class="engine-group">${group}</p>
             ${items.map(([id, label, , sensitive]) =>
-              `<button data-section="${id}" aria-current="${id === "overview" ? "page" : "false"}">${label}${sensitive ? " 🔒" : ""}</button>`).join("")}`).join("")}
+              `<button data-section="${id}">${label}${sensitive ? ` ${icon("lock", 13)}` : ""}</button>`).join("")}`).join("")}
         </nav>
         <section class="engine-pane" id="enginePane" aria-live="polite"></section>
       </div>
       ${controls(ctx, `<button class="quiet-btn" id="engineTheme" aria-pressed="${theme === "dark"}">${theme === "dark" ? "Light" : "Dark"} Engine Room</button>
-        <button class="quiet-btn" id="lockEngine">Lock Engine Room</button>
+        <button class="quiet-btn" id="lockEngine">Sign out</button>
         <button class="quiet-btn" data-open="memory">My space</button>`)}
     </div>`;
     const root = el.querySelector(".engine");
     const pane = el.querySelector("#enginePane");
+    const rowsHtml = rows => `<div class="list">${rows.map(([name, state]) => `
+      <div class="list-item row between"><strong>${name}</strong><span class="status">${state}</span></div>`).join("")}</div>`;
+
+    const quotaMeter = p => {
+      const used = p.quotaLimit?.unit === "tokens" ? p.usage.tokensEst : p.usage.requests;
+      if (!p.quotaLimit) return `<small class="fine">Quota: ${escapeHtml(p.quota)} Reset: ${escapeHtml(p.quotaReset)}. Remaining unknown - not invented.</small>`;
+      const pct = Math.min(100, Math.round(used / p.quotaLimit.limit * 100));
+      return `<div class="quota-meter" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"
+          aria-label="${escapeHtml(p.id)} quota used">
+          <span style="width:${pct}%"></span></div>
+        <small class="fine">${used.toLocaleString("en-IN")} / ${p.quotaLimit.limit.toLocaleString("en-IN")} ${p.quotaLimit.unit} this ${p.quotaLimit.window} (observed usage, estimate) · resets ${escapeHtml(p.quotaReset)}</small>`;
+    };
+    const statusDot = p => p.disabled || p.ownerDisabled ? "is-off"
+      : p.health === "cooldown" ? "is-cooldown" : p.keyConfigured ? "is-ok" : "is-off";
+    const statusLabel = p => p.disabled ? "Disabled (provider)"
+      : p.ownerDisabled ? "Disabled by you"
+      : p.health === "cooldown" ? "Rate-limited / cooldown"
+      : p.keyConfigured ? "Healthy" : "Not connected";
+
+    const renderProviders = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Provider management</h2><p class="lede">Loading live providers...</p>`; return; }
+      pane.innerHTML = `<h2>Provider management</h2>
+        <p class="lede">Enable, disable and test verified-free providers. Keys live only in Worker secrets - never entered or shown in the browser.</p>
+        <div class="list">${routerData.providers.map(p => `
+          <article class="list-item provider-card" data-provider="${escapeHtml(p.id)}">
+            <div class="row between">
+              <strong><span class="status-dot ${statusDot(p)}" aria-hidden="true"></span>${escapeHtml(p.id)}</strong>
+              <span class="status">${statusLabel(p)}</span>
+            </div>
+            <small>${p.modelCount} free models · ${p.usage.requests} requests · ${p.usage.rateLimited} rate-limited · ${p.usage.errors} errors (observed)</small>
+            ${quotaMeter(p)}
+            <div class="task-actions">
+              <label class="switch-inline"><input type="checkbox" data-toggle-provider="${escapeHtml(p.id)}"
+                ${p.ownerDisabled ? "" : "checked"} ${p.disabled ? "disabled" : ""}
+                aria-label="Enable ${escapeHtml(p.id)}"> Enabled</label>
+              <button class="quiet-btn" data-test-provider="${escapeHtml(p.id)}"
+                ${p.disabled || !p.models.length ? "disabled" : ""}>Test connection</button>
+              <span class="fine" data-test-result="${escapeHtml(p.id)}" aria-live="polite"></span>
+            </div>
+            <label class="fine">API key <input type="password" disabled value="••••••••"
+              aria-label="${escapeHtml(p.id)} API key (stored in Worker secrets)"
+              title="Keys are stored only as Worker secrets"> <span>Worker secret only</span></label>
+          </article>`).join("")}</div>`;
+      pane.querySelectorAll("[data-toggle-provider]").forEach(input => input.onchange = async () => {
+        const id = input.dataset.toggleProvider;
+        const disabled = new Set(routerData.settings.disabled);
+        if (input.checked) disabled.delete(id); else disabled.add(id);
+        try {
+          const saved = await ctx.live.saveRouterSettings(
+            { ...routerData.settings, disabled: [...disabled] });
+          routerData.settings = saved.settings;
+          const p = routerData.providers.find(x => x.id === id);
+          if (p) p.ownerDisabled = !input.checked;
+          ctx.toast(`${id} ${input.checked ? "enabled" : "disabled"} for routing.`);
+          renderProviders();
+        } catch (e) { input.checked = !input.checked; ctx.toast(`Save failed: ${e.message}`); }
+      });
+      pane.querySelectorAll("[data-test-provider]").forEach(btn => btn.onclick = async () => {
+        const id = btn.dataset.testProvider;
+        const p = routerData.providers.find(x => x.id === id);
+        const out = pane.querySelector(`[data-test-result="${id}"]`);
+        btn.disabled = true; out.textContent = "Testing one free model...";
+        try {
+          const r = await ctx.live.testProvider(id, p.models[0].model);
+          out.textContent = r.ok ? `OK · ${r.latencyMs}ms · ${r.servedModel || r.model}`
+            : `Failed: ${r.error || "unknown"}`;
+        } catch (e) { out.textContent = `Failed: ${e.message}`; }
+        btn.disabled = false;
+      });
+    };
+
+    const renderRouting = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Model routing</h2><p class="lede">Loading routing settings...</p>`; return; }
+      const enabled = routerData.providers.filter(p => !p.disabled && !p.ownerDisabled).map(p => p.id);
+      const laneList = lane => {
+        const order = [...(routerData.settings.order[lane] || []).filter(id => enabled.includes(id)),
+          ...enabled.filter(id => !(routerData.settings.order[lane] || []).includes(id))];
+        return `<h3 class="section-title">${lane === "simple" ? "Simple tasks" : lane === "complex" ? "Complex tasks" : "Fallback"} priority</h3>
+          <ol class="fallback-chain" data-lane="${lane}">
+            ${order.map(id => `<li draggable="true" data-provider="${escapeHtml(id)}">
+              <span aria-hidden="true">⠿</span> ${escapeHtml(id)}</li>`).join("")}
+          </ol>`;
+      };
+      pane.innerHTML = `<h2>Model routing</h2>
+        <p class="lede">Drag to reorder provider priority per lane. Cooldown, key and zero-cost gates always win over this order. Auto routing still picks by task capability first.</p>
+        ${laneList("simple")}${laneList("complex")}${laneList("fallback")}
+        <p class="fine" id="routingNote" aria-live="polite"></p>`;
+      pane.querySelectorAll(".fallback-chain").forEach(list => {
+        let dragged = null;
+        list.querySelectorAll("li").forEach(li => {
+          li.addEventListener("dragstart", () => { dragged = li; li.classList.add("is-dragging"); });
+          li.addEventListener("dragend", async () => {
+            li.classList.remove("is-dragging");
+            const lane = list.dataset.lane;
+            const order = [...list.querySelectorAll("li")].map(x => x.dataset.provider);
+            try {
+              const saved = await ctx.live.saveRouterSettings({ ...routerData.settings,
+                order: { ...routerData.settings.order, [lane]: order } });
+              routerData.settings = saved.settings;
+              pane.querySelector("#routingNote").textContent = `${lane} priority saved.`;
+            } catch (e) {
+              pane.querySelector("#routingNote").textContent = `Save failed: ${e.message}`;
+            }
+          });
+          li.addEventListener("dragover", e => {
+            e.preventDefault();
+            if (!dragged || dragged === li) return;
+            const rect = li.getBoundingClientRect();
+            list.insertBefore(dragged, e.clientY < rect.top + rect.height / 2 ? li : li.nextSibling);
+          });
+        });
+      });
+    };
+
+    const renderHistory = () => {
+      if (!routerData) { pane.innerHTML = `<h2>Provider history</h2><p class="lede">Loading observed usage...</p>`; return; }
+      const rows = routerData.providers.flatMap(p => p.models
+        .filter(m => m.usage.requests > 0)
+        .map(m => [p.id, m]));
+      pane.innerHTML = `<h2>Provider history</h2>
+        <p class="lede">Observed usage from the router (estimates labelled). Unknown quotas stay unknown.</p>
+        ${rows.length ? `<div class="md-table"><table><thead><tr>
+          <th>Provider</th><th>Model</th><th>Requests</th><th>OK</th><th>429</th><th>Avg latency</th><th>State</th></tr></thead>
+          <tbody>${rows.map(([pid, m]) => `<tr><td>${escapeHtml(pid)}</td><td>${escapeHtml(m.model)}</td>
+            <td>${m.usage.requests}</td><td>${m.usage.success}</td><td>${m.usage.rateLimited}</td>
+            <td>${m.usage.avgLatencyMs != null ? m.usage.avgLatencyMs + "ms" : "-"}</td>
+            <td>${m.cooldown ? "Cooldown until " + escapeHtml(m.cooldownUntil || "") : "Ready"}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="fine">No provider calls observed in this isolate yet.</p>`}`;
+    };
+
     const show = id => {
+      if (!engineModule(id)) id = "overview";
+      ctx.setEngineTab(id); // tab state survives conversation drawer
+      el.querySelectorAll("[data-section]").forEach(b => {
+        const active = b.dataset.section === id;
+        b.classList.toggle("is-active", active);
+        if (active) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
+      });
       const [, label, sub, sensitive] = engineModule(id);
-      el.querySelectorAll("[data-section]").forEach(b =>
-        b.setAttribute("aria-current", String(b.dataset.section === id)));
-      if (sensitive && !steppedUp) {
-        pane.innerHTML = `<div class="gate-card stepup-card">
-          <span class="gate-lock" aria-hidden="true">🔒</span>
-          <p class="eyebrow">Step-up required</p>
-          <h2>${label}</h2>
-          <p class="lede">Security, audit and emergency controls need a fresh confirmation, even inside a protected session.</p>
-          <p class="fine">Prototype confirmation only. Production re-checks your admin session and records the action in the audit log.</p>
-          <div class="action-row"><button class="primary-btn" id="stepUp">Confirm step-up (prototype)</button></div>
-        </div>`;
-        pane.querySelector("#stepUp").onclick = () => {
-          steppedUp = true;
-          sessionStorage.setItem("nexus-engine-unlocked-stepup", "yes");
-          show(id);
-        };
-        return;
-      }
+      if (id === "providers") return renderProviders();
+      if (id === "routing") return renderRouting();
+      if (id === "history") return renderHistory();
       const emergency = id === "emergency" ? `
         <div class="result-card emergency-card">
-          <strong>${stopped ? "Execution stopped (prototype)" : "Execution running (prototype)"}</strong>
-          <p>${stopped ? "Tasks keep their checkpoints and can resume. Nothing was deleted." : "Stopping pauses new execution. Checkpoints, memory and approvals stay intact."}</p>
+          <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>
+          <p>${stopped ? "Stop sent to the backend. Checkpoints, memory and approvals stay intact." : "Stopping pauses new execution. Checkpoints, memory and approvals stay intact."}</p>
           <div class="action-row">
             <button class="${stopped ? "primary-btn" : "danger-btn"}" id="emergencyToggle">${stopped ? "Resume execution" : "Emergency stop"}</button>
           </div>
         </div>` : "";
       pane.innerHTML = `<h2>${label}</h2><p class="lede">${sub}</p>${emergency}
-        <div class="list">${ENGINE_ROWS[id].map(([name, state]) => `
-          <div class="list-item row between"><strong>${name}</strong><span class="status">${state}</span></div>`).join("")}</div>
-        <p class="fine">Prototype sample only. No provider, account or infrastructure is touched.</p>`;
+        ${rowsHtml(ENGINE_ROWS[id] || [])}
+        <p class="fine">${sensitive ? "Authenticated session required by the server for these controls." : "Live where wired; remaining rows are labelled sample until their endpoint is connected."}</p>`;
       const toggle = pane.querySelector("#emergencyToggle");
-      if (toggle) toggle.onclick = () => { stopped = !stopped; show(id); };
+      if (toggle) toggle.onclick = async () => {
+        try {
+          await ctx.api(stopped ? "/api/resume-all" : "/api/stop", { method: "POST", body: "{}" });
+          stopped = !stopped; show(id);
+        } catch (e) { ctx.toast(`Failed: ${e.message}`); }
+      };
     };
     el.querySelectorAll("[data-section]").forEach(b => b.onclick = () => show(b.dataset.section));
-    show("overview");
-    // Live provider/model data replaces sample rows when available.
-    ctx.live.models().then(m => {
-      const providers = m.providers || m.providerStatus || [];
-      if (Array.isArray(providers) && providers.length) {
-        ENGINE_ROWS.providers = providers.map(x => [
-          x.name || x.id || x.provider,
-          x.health || x.connection || (x.keyConfigured ? "Connected" : "Not connected")]);
-        ENGINE_ROWS.overview = [["Providers", `${providers.length} registered (live)`],
-          ["Operating cost", "Rs 0"], ["Session", ctx.hasSession() ? "Live" : "Sample mode"]];
-      }
-    }).catch(() => {});
+    show(ctx.engineTab || "overview");
+    // Live router data + overview counts from the same source as Activity.
+    Promise.allSettled([ctx.live.routerSettings(), ctx.live.approvals(), ctx.live.reliability()])
+      .then(([r, a, rel]) => {
+        if (r.status === "fulfilled") routerData = r.value;
+        const pending = a.status === "fulfilled" && Array.isArray(a.value)
+          ? a.value.filter(x => x.status === "pending").length : null;
+        if (routerData) {
+          ENGINE_ROWS.providers = routerData.providers.map(p => [p.id, statusLabel(p)]);
+          ENGINE_ROWS.overview = [
+            ["Providers", `${routerData.providers.filter(p => p.keyConfigured && !p.ownerDisabled).length} enabled (live)`],
+            ["Operating cost", "Rs 0"],
+            ["Needs attention", pending == null ? "Unknown" : `${pending} approval${pending === 1 ? "" : "s"} waiting`],
+            ["Session", "Authenticated"]];
+        }
+        if (rel.status === "fulfilled" && rel.value?.health)
+          ENGINE_ROWS.overview.push(["Reliability", "Live status loaded"]);
+        if (["providers", "routing", "history", "overview"].includes(ctx.engineTab))
+          show(ctx.engineTab);
+      }).catch(() => {});
     const themeBtn = el.querySelector("#engineTheme");
     themeBtn.onclick = () => {
       theme = theme === "dark" ? "light" : "dark";
       root.dataset.theme = theme;
-      sessionStorage.setItem("nexus-engine-unlocked-theme", theme);
+      sessionStorage.setItem("nexus-engine-theme", theme);
       themeBtn.setAttribute("aria-pressed", String(theme === "dark"));
       themeBtn.textContent = `${theme === "dark" ? "Light" : "Dark"} Engine Room`;
     };
-    el.querySelector("#lockEngine").onclick = () => {
-      sessionStorage.removeItem("nexus-engine-unlocked-stepup");
-      ctx.lockEngine();
+    el.querySelector("#lockEngine").onclick = async () => {
+      await ctx.logout();
+      ctx.open("memory");
     };
     ctx.bindControls(el);
   }

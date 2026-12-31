@@ -18,6 +18,7 @@ import { centralHealth, taskOutcome, retryBudget, dailySummary, evaluation7Day, 
 import { DAILY_DRIVER, freezeCheck, dailyImprovementReport, routingEvidence, verifiedTaskToSkill, sevenDayEvaluation } from "./src/daily-driver.js";
 import { DAILY_OPERATION, dailyJournal } from "./src/daily-operation.js";
 import { REMOVED_PROVIDERS, providerRemoved, backupKeyReport, classifyExecution, EXECUTION_AVAILABILITY, storageIntegrity, RELEASE_GATE } from "./src/stabilization.js";
+import { validateRouterSettings, emptyRouterSettings, laneFor, orderBoost, providerDisabledByOwner } from "./src/router-settings.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -273,6 +274,27 @@ export async function refreshRegistry(env, force = false) {
   return registry;
 }
 export function registryModels() { return registry.models; }
+// Owner routing preferences (authenticated Engine Room controls).
+// Loaded from D1, cached per isolate; can only disable/reorder
+// verified-free providers, never enable paid/removed routes.
+let routerSettings = emptyRouterSettings();
+let routerSettingsLoaded = false;
+async function loadRouterSettings(env, force = false) {
+  if (routerSettingsLoaded && !force) return routerSettings;
+  routerSettingsLoaded = true;
+  const rows = await dbAll(env, "SELECT settings FROM router_settings WHERE id=1");
+  if (rows?.[0]?.settings) {
+    try { routerSettings = validateRouterSettings(JSON.parse(rows[0].settings), Object.keys(PROVIDERS)); }
+    catch { routerSettings = emptyRouterSettings(); }
+  }
+  return routerSettings;
+}
+async function saveRouterSettings(env, settings) {
+  routerSettings = settings; routerSettingsLoaded = true;
+  await dbRun(env, "INSERT INTO router_settings(id,settings,updated_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings,updated_at=excluded.updated_at",
+    [JSON.stringify(settings), nowIso()]);
+  return settings;
+}
 function configured(env, provider) {
   const p = PROVIDERS[provider];
   if (p.disabled || providerRemoved(provider)) return false; // removed providers never configured
@@ -304,7 +326,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const w = WEIGHTS[taskType] || WEIGHTS.general;
   const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
-    .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && isVerifiedFree(m.provider, m.model))
+    .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && !providerDisabledByOwner(routerSettings, m.provider) && isVerifiedFree(m.provider, m.model))
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
     .map((m) => {
       const u = usageFor(m.provider, m.model);
@@ -317,6 +339,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       score += quality.adjustment; // dynamic quality from actual benchmarks, not advertised
       const capabilities = capabilityFor(m, PROVIDERS[m.provider]);
       score += complexityAdjustment(capabilities, complexity); // cheap-fast simple, strongest complex
+      score += orderBoost(routerSettings, laneFor(complexity), m.provider); // owner fallback order
       if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
       if (m.provider === "pollinations") score -= 10; // best-effort / balance-gated
       const keyConfigured = configured(env, m.provider);
@@ -471,6 +494,63 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
   } finally { clearTimeout(timer); }
 }
 
+// Numeric free limits only where official docs state them; null means
+// "unknown, do not invent a meter". unit: requests|tokens per window.
+const QUOTA_LIMITS = {
+  openrouter: { limit: 50, unit: "requests", window: "day" },
+  cohere: { limit: 1000, unit: "requests", window: "month" },
+  freemodel: { limit: 1000000, unit: "tokens", window: "30 days" },
+  meldport: { limit: 3000000, unit: "tokens", window: "month" },
+  jamai: { limit: 3000000, unit: "tokens", window: "month" },
+  dreamprompting: { limit: 5000, unit: "requests", window: "24h" },
+  nabh: { limit: 500, unit: "requests", window: "day" },
+};
+// Real token streaming for OpenAI-compatible providers (stream:true,
+// SSE delta parsing). Other kinds throw {unsupportedStream:true} so the
+// caller can fall back honestly instead of faking token deltas.
+async function callModelStream(entry, key0, messages, env, onDelta) {
+  const p = PROVIDERS[entry.provider]; const key = cleanKey(key0);
+  if (p.kind !== "openai") throw Object.assign(new Error("provider does not stream"), { unsupportedStream: true });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const started = Date.now();
+  try {
+    const res = await fetch(p.endpoint, { method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key,
+        ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
+      body: JSON.stringify({ model: entry.model, messages, stream: true }) });
+    if (res.status === 429) throw Object.assign(new Error("rate limited"),
+      { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
+    if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
+      { status: res.status, latencyMs: Date.now() - started });
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buf = "", text = "", servedModel = entry.model;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let cut;
+      while ((cut = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, cut).trim(); buf = buf.slice(cut + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        try {
+          const j = JSON.parse(data);
+          if (j.model) servedModel = j.model;
+          const d = j.choices?.[0]?.delta?.content || "";
+          if (d) { text += d; onDelta(d); }
+        } catch { /* partial SSE line */ }
+      }
+    }
+    if (!text.trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
+    return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel, streamed: true };
+  } catch (err) {
+    if (err.name === "AbortError") throw Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504, latencyMs: Date.now() - started });
+    if (!err.latencyMs) err.latencyMs = Date.now() - started;
+    throw err;
+  } finally { clearTimeout(timer); }
+}
 function providerStatus(env) {
   const now = Date.now();
   return Object.keys(PROVIDERS).map((id) => {
@@ -484,7 +564,7 @@ function providerStatus(env) {
     const anyCooling = models.some((m) => m.cooldown);
     const conf = configured(env, id);
     const secretConfigured = PROVIDERS[id].binding ? Boolean(env && env[PROVIDERS[id].binding]) : Boolean(env && PROVIDERS[id].env && env[PROVIDERS[id].env]);
-    return { id, keyConfigured: conf, secretConfigured, disabled: Boolean(PROVIDERS[id].disabled), disabledReason: PROVIDERS[id].disabledReason || null, removed: Boolean(providerRemoved(id)), removedReason: providerRemoved(id)?.reason || null, connection: providerRemoved(id) ? "removed - " + providerRemoved(id).reason : PROVIDERS[id].disabled ? "disabled temporarily - " + PROVIDERS[id].disabledReason : conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
+    return { id, keyConfigured: conf, secretConfigured, ownerDisabled: providerDisabledByOwner(routerSettings, id), quotaLimit: QUOTA_LIMITS[id] || null, disabled: Boolean(PROVIDERS[id].disabled), disabledReason: PROVIDERS[id].disabledReason || null, removed: Boolean(providerRemoved(id)), removedReason: providerRemoved(id)?.reason || null, connection: providerRemoved(id) ? "removed - " + providerRemoved(id).reason : PROVIDERS[id].disabled ? "disabled temporarily - " + PROVIDERS[id].disabledReason : conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
       health: providerRemoved(id) ? "removed" : PROVIDERS[id].disabled ? "disabled" : !conf ? "unknown" : anyCooling ? "cooldown" : "ok",
       quota: PROVIDERS[id].quota, quotaReset: PROVIDERS[id].quotaReset, freeEvidence: FREE_EVIDENCE[id], modelCount: models.length, models };
   });
@@ -613,6 +693,8 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS device_maintenance(id INTEGER PRIMARY KEY,paused INTEGER,updated_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_workflows_name ON workflows(name)",
     "CREATE INDEX IF NOT EXISTS idx_benchmarks_model ON model_benchmarks(provider,model,task_type)",
+    "ALTER TABLE conversations ADD COLUMN pinned INTEGER","ALTER TABLE conversations ADD COLUMN archived INTEGER","ALTER TABLE conversations ADD COLUMN target TEXT",
+    "CREATE TABLE IF NOT EXISTS router_settings(id INTEGER PRIMARY KEY,settings TEXT,updated_at TEXT)",
   ];
   for (const s of stmts) { try { await env.DB.prepare(s).run(); } catch {} }
   schemaReady = true;
@@ -1150,7 +1232,7 @@ export async function modelChat(env, messages, opts = {}) {
         verification:verifyResponse(promptOnly,hit.entry.response,opts), note:"semantic cache hit, zero provider quota spent" }; }
   }
   const compressed = compressMessages(messages);
-  await refreshRegistry(env);
+  await refreshRegistry(env); await loadRouterSettings(env);
   const promptText = messages.map((m) => m.content).join(" ");
   const cx = classifyComplexity(promptText, opts.complexity);
   let taskType = opts.image ? "vision" : classifyTask(promptText, opts.taskType || "auto");
@@ -1849,11 +1931,34 @@ export default {
           await dbRun(env,"DELETE FROM memory WHERE id=?",[seg[2]]); return json(request,{ok:true,deleted:seg[2]}); }
       }
       if (seg[1] === "conversations") {
-        if (request.method === "GET" && !seg[2]) { const rows = await dbAll(env,"SELECT * FROM conversations ORDER BY updated_at DESC LIMIT 50");
-          return json(request, rows ? rows.map(r=>({id:r.id,title:r.title,createdAt:r.created_at,updatedAt:r.updated_at})) : [...memStore.conversations.values()].reverse()); }
+        if (request.method === "GET" && !seg[2]) { const rows = await dbAll(env,"SELECT * FROM conversations ORDER BY pinned DESC, updated_at DESC LIMIT 50");
+          return json(request, rows ? rows.map(r=>({id:r.id,title:r.title,createdAt:r.created_at,updatedAt:r.updated_at,pinned:Boolean(r.pinned),archived:Boolean(r.archived),target:r.target||"chat"})) : [...memStore.conversations.values()].reverse()); }
         if (request.method === "POST" && !seg[2]) { const c={id:uid("conv"),title:String(body.title||"New conversation").slice(0,120),createdAt:nowIso(),updatedAt:nowIso()};
           memStore.conversations.set(c.id,c); await dbRun(env,"INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",[c.id,c.title,c.createdAt,c.updatedAt]);
           return json(request,{ok:true,conversation:c,persistence:persistence(env)}); }
+        if (request.method === "PATCH" && seg[2]) {
+          const patch = {};
+          if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 120);
+          if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
+          if (typeof body.archived === "boolean") patch.archived = body.archived;
+          if (typeof body.target === "string") patch.target = body.target.slice(0, 40);
+          if (!Object.keys(patch).length) return json(request,{ok:false,error:"nothing to update"},400);
+          const cur = memStore.conversations.get(seg[2]); if (cur) Object.assign(cur, patch, { updatedAt: nowIso() });
+          const sets = [], binds = [];
+          if (patch.title !== undefined) { sets.push("title=?"); binds.push(patch.title); }
+          if (patch.pinned !== undefined) { sets.push("pinned=?"); binds.push(patch.pinned ? 1 : 0); }
+          if (patch.archived !== undefined) { sets.push("archived=?"); binds.push(patch.archived ? 1 : 0); }
+          if (patch.target !== undefined) { sets.push("target=?"); binds.push(patch.target); }
+          sets.push("updated_at=?"); binds.push(nowIso(), seg[2]);
+          await dbRun(env, `UPDATE conversations SET ${sets.join(",")} WHERE id=?`, binds);
+          return json(request,{ok:true,id:seg[2],patch}); }
+        if (request.method === "DELETE" && seg[2]) {
+          memStore.conversations.delete(seg[2]);
+          memStore.messages = memStore.messages.filter(m => m.conversationId !== seg[2]);
+          await dbRun(env,"DELETE FROM messages WHERE conversation_id=?",[seg[2]]);
+          await dbRun(env,"DELETE FROM conversations WHERE id=?",[seg[2]]);
+          await logEvent(env,"conversation_deleted",seg[2]);
+          return json(request,{ok:true,deleted:seg[2]}); }
         if (request.method === "GET" && seg[2]) { const rows = await dbAll(env,"SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at",[seg[2]]);
           const msgs = rows ? rows.map(r=>({id:r.id,role:r.role,content:r.content,provider:r.provider,model:r.model,at:r.created_at}))
             : memStore.messages.filter(m=>m.conversationId===seg[2]);
@@ -2501,7 +2606,24 @@ export default {
       }
 
       if (seg[1] === "router") {
-        await loadBenchmarks(env);
+        await loadBenchmarks(env); await loadRouterSettings(env);
+        if (seg[2] === "settings" && request.method === "GET")
+          return json(request,{ok:true,settings:routerSettings,
+            providers:providerStatus(env).map(x=>({id:x.id,keyConfigured:x.keyConfigured,health:x.health,
+              disabled:x.disabled,ownerDisabled:x.ownerDisabled,quota:x.quota,quotaReset:x.quotaReset,
+              quotaLimit:x.quotaLimit,modelCount:x.modelCount,
+              usage:x.models.reduce((a,m)=>({requests:a.requests+m.usage.requests,success:a.success+m.usage.success,
+                errors:a.errors+m.usage.errors,rateLimited:a.rateLimited+m.usage.rateLimited,
+                tokensEst:a.tokensEst+m.usage.tokensEst}),{requests:0,success:0,errors:0,rateLimited:0,tokensEst:0}),
+              models:x.models.map(m=>({model:m.model,cooldown:m.cooldown,cooldownUntil:m.cooldownUntil,usage:m.usage}))})),
+            note:"API keys live only in Worker secrets and are never returned; settings can only disable/reorder verified-free providers (Rs 0)"});
+        if (seg[2] === "settings" && request.method === "PUT") {
+          let settings;
+          try { settings = validateRouterSettings(body, Object.keys(PROVIDERS)); }
+          catch (e) { return json(request,{ok:false,error:e.message},400); }
+          await saveRouterSettings(env, settings);
+          await logEvent(env,"router_settings_updated","disabled="+settings.disabled.join(","));
+          return json(request,{ok:true,settings}); }
         if (seg[2] === "status" && request.method === "GET") {
           const caps = registry.models.map(m=>capabilityFor(m, PROVIDERS[m.provider]));
           const tiers = {}; for (const c of caps) tiers[c.tier]=(tiers[c.tier]||0)+1;
@@ -2510,7 +2632,7 @@ export default {
               fallback:"ranked walk, 429/timeout/5xx cooldown with backoff+Retry-After, context preserved, never paid",
               learning:"verified success/failure benchmarks + explicit user feedback, capped routing weight, full weight at 10 samples"},
             performance:benchmarkAggregate(memStore.benchmarks).slice(0,30),
-            providers:providerStatus(env).map(p=>({id:p.id,keyConfigured:p.keyConfigured,health:p.health,quota:p.quota,quotaReset:p.quotaReset,modelCount:p.modelCount}))}); }
+            settings:routerSettings,providers:providerStatus(env).map(p=>({id:p.id,keyConfigured:p.keyConfigured,health:p.health,ownerDisabled:p.ownerDisabled,quota:p.quota,quotaReset:p.quotaReset,quotaLimit:p.quotaLimit,modelCount:p.modelCount}))}); }
         if (seg[2] === "test" && request.method === "POST") {
           // Auth-only (authorize gate above) explicit provider/model test.
           // Exactly one provider+model is called; no fallback, no cache.
@@ -2541,7 +2663,7 @@ export default {
             dimension:"quality",score,ok:score>=3,verified:true}); // explicit user feedback is verified evidence
           const agg = benchmarkAggregate(memStore.benchmarks.filter(b=>b.provider===body.provider&&b.model===body.model));
           return json(request,{ok:true,saved,performance:agg,note:"feedback moves routing within capped weight; zero-cost/cooldown gates unchanged"}); }
-        return json(request,{ok:false,error:"unknown router route",routes:["GET /api/router/status","POST /api/router/test","POST /api/router/feedback"]},404);
+        return json(request,{ok:false,error:"unknown router route",routes:["GET /api/router/status","GET|PUT /api/router/settings","POST /api/router/test","POST /api/router/feedback"]},404);
       }
       if (seg[1] === "drive") {
         if (seg[2] === "queue" && request.method === "GET") {
@@ -2745,7 +2867,7 @@ export default {
       const withLearning = lp.prompt ? [{role:"system",content:lp.prompt}, ...messages] : messages;
       const compressed = compressMessages(withLearning);
       const sendMessages = compressed.messages;
-      await refreshRegistry(env);
+      await refreshRegistry(env); await loadRouterSettings(env);
       const chatText = messages.map((m) => m.content).join(" ");
       const cx = classifyComplexity(chatText, body?.complexity);
       let taskType = classifyTask(chatText, body?.taskType || "auto");
@@ -2755,6 +2877,88 @@ export default {
         const hit = registry.models.find((m) => m.model === body.model);
         if (!hit) return json(request, { ok: false, error: "zero-cost guard blocked non-allowlisted model " + body.model }, 400);
         ranked = [ranked.find((m) => m.model === body.model), ...ranked.filter((m) => m.model !== body.model)];
+      }
+      if (body?.provider && !body?.model) { // manual provider preference: free allowlist only, fallback kept
+        if (!PROVIDERS[body.provider] || providerRemoved(body.provider) || PROVIDERS[body.provider].disabled)
+          return json(request, { ok: false, error: "zero-cost guard blocked provider " + body.provider }, 400);
+        ranked = [...ranked.filter((m) => m.provider === body.provider),
+                  ...ranked.filter((m) => m.provider !== body.provider)];
+      }
+      if (body?.stream === true) {
+        // SSE: real deltas for OpenAI-compatible providers; honest
+        // single-response fallback for others. 429 failover is surfaced
+        // as a status event, context preserved, never paid.
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          async start(controller) {
+            const emit = (event, data) => controller.enqueue(
+              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+            const attempts = []; const startedAll = Date.now();
+            try {
+              for (const entry of ranked) {
+                const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
+                if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "no key configured" }); continue; }
+                const wg = weakProviderGate(entry.provider, { sensitive: body?.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: body?.allowWeakCrowdsourced });
+                if (!wg.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg.reason }); continue; }
+                if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required" }); continue; }
+                const u = usageFor(entry.provider, entry.model);
+                if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown" }); continue; }
+                u.requests++; u.lastUsedAt = new Date().toISOString();
+                emit("status", { text: `Asking ${entry.provider}...`, provider: entry.provider, model: entry.model });
+                try {
+                  let out;
+                  try {
+                    out = await callModelStream(entry, key, sendMessages, env,
+                      d => emit("delta", { text: d }));
+                  } catch (e) {
+                    if (!e.unsupportedStream) throw e;
+                    emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
+                    out = await callModel(entry, key, sendMessages, env);
+                    emit("delta", { text: out.text });
+                  }
+                  recordHealth(entry.provider, true, out.latencyMs);
+                  u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
+                  u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
+                  attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
+                  await recordD1(env, u);
+                  await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+                  if (body?.conversationId) {
+                    for (const m of [...messages, {role:"assistant",content:out.text}]) {
+                      const row={id:uid("msg"),conversationId:body.conversationId,role:m.role,content:m.content,provider:entry.provider,model:entry.model,at:nowIso()};
+                      memStore.messages.push(row);
+                      await dbRun(env,"INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",[row.id,row.conversationId,row.role,row.content,row.provider,row.model,row.at]); }
+                    await dbRun(env,"UPDATE conversations SET updated_at=? WHERE id=?",[nowIso(),body.conversationId]);
+                  }
+                  emit("done", { ok: true, provider: entry.provider, model: entry.model,
+                    servedModel: out.servedModel, text: out.text, streamed: Boolean(out.streamed),
+                    latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll,
+                    conversationId: body?.conversationId || null, attempts });
+                  controller.close(); return;
+                } catch (err) {
+                  recordHealth(entry.provider, false, err.latencyMs || 0);
+                  u.errors++; u.lastError = String(err?.message || err).slice(0, 160);
+                  u.consecutiveFailures = (u.consecutiveFailures || 0) + 1;
+                  if (err.status === 429) {
+                    u.rateLimited++;
+                    emit("status", { text: `${entry.provider} hit its free limit. Switching to the next free provider...` });
+                  }
+                  const cd = cooldownFor(err, u.consecutiveFailures, entry.provider + ":" + entry.model);
+                  if (cd) u.cooldownUntil = Date.now() + cd;
+                  attempts.push({ provider: entry.provider, model: entry.model,
+                    status: err.status === 429 ? "rate_limited" : "error", error: u.lastError });
+                  await recordD1(env, u);
+                }
+              }
+              emit("error", { ok: false, status: 503,
+                error: "all free providers unavailable - checkpoint and retry after quota reset", attempts });
+            } catch (e) {
+              try { emit("error", { ok: false, status: 500, error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
+            }
+            try { controller.close(); } catch {}
+          }
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream",
+          "cache-control": "no-cache", ...corsHeaders(request) } });
       }
       if (!body?.conversationId && !body?.tools && !body?.schema && !body?.model) {
         const cc = cacheable(messages, body||{});

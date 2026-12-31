@@ -8,12 +8,38 @@
 <meta name="theme-color" content="#f4f1ea">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="./styles.css">
+<script>try{var t=localStorage.getItem("nexus_theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
-<main id="shell" class="shell mode-inline">
-  <section id="conversationSlot" class="conversation-slot" aria-label="Persistent conversation"></section>
-  <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
-</main>
+<div id="appShell" class="app-shell">
+  <aside id="sideRail" class="side-rail" aria-label="NEXUS navigation">
+    <div class="rail-head">
+      <strong class="rail-brand">NEXUS</strong>
+      <button type="button" class="icon-btn" id="railToggle" aria-label="Collapse sidebar" aria-expanded="true"></button>
+    </div>
+    <button type="button" class="new-chat-btn" id="newChatBtn"></button>
+    <nav class="rail-nav" aria-label="Sections">
+      <button type="button" data-rail-open="chat"></button>
+      <button type="button" data-rail-open="activity"></button>
+      <button type="button" data-rail-open="memory"></button>
+    </nav>
+    <div class="rail-search">
+      <label class="sr" for="railSearch">Search history</label>
+      <input id="railSearch" type="search" placeholder="Search chats...">
+    </div>
+    <div id="railHistory" class="rail-history" aria-label="Conversation history"></div>
+    <div class="rail-foot">
+      <button type="button" class="rail-foot-btn" id="themeToggle"></button>
+      <button type="button" class="rail-foot-btn" data-rail-open="engine"></button>
+    </div>
+  </aside>
+  <div id="railScrim" class="rail-scrim" hidden></div>
+  <button type="button" id="railOpen" class="rail-open" aria-label="Open sidebar"></button>
+  <main id="shell" class="shell mode-inline">
+    <section id="conversationSlot" class="conversation-slot" aria-label="Persistent conversation"></section>
+    <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
+  </main>
+</div>
 <button id="conversationFab" class="conversation-fab" aria-expanded="true" hidden>
   <span class="fab-orb" aria-hidden="true"></span> Conversation
 </button>
@@ -23,6 +49,7 @@
     <div><p class="eyebrow">History</p><h2>Conversations</h2></div>
     <button type="button" class="quiet-btn" id="historyClose">Close</button>
   </div>
+  <button type="button" class="primary-btn" id="historyNewChat">+ New chat</button>
   <div class="activity-search">
     <span aria-hidden="true">⌕</span>
     <label class="sr" for="historySearch">Search history</label>
@@ -30,11 +57,11 @@
   </div>
   <p class="fine" id="historyNote" aria-live="polite"></p>
   <div id="historyList"></div>
-  <p class="fine">Opening a conversation restores its workspace.</p>
+  <p class="fine">Opening a conversation loads its messages and restores its workspace.</p>
 </aside>
 <section id="voiceOverlay" class="voice-overlay" aria-label="Voice interface" hidden>
   <div class="voice-top"><strong>NEXUS</strong>
-    <button type="button" class="icon-btn" id="voiceClose" aria-label="Close voice">✕</button></div>
+    <button type="button" class="icon-btn" id="voiceClose" aria-label="Close voice"></button></div>
   <div class="voice-center">
     <div class="voice-orb" id="voiceOrb" data-state="idle" aria-hidden="true">
       <span class="ring r1"></span><span class="ring r2"></span>
@@ -46,34 +73,48 @@
     <p class="fine" id="voiceNote"></p>
   </div>
   <div class="voice-controls">
-    <button type="button" class="voice-round" id="voiceKeyboard" aria-label="Type instead">⌨</button>
-    <button type="button" class="voice-mic" id="voiceMic" aria-label="Start or stop listening">🎤</button>
-    <button type="button" class="voice-round" id="voiceStop" aria-label="Stop">■</button>
+    <button type="button" class="voice-round" id="voiceKeyboard" aria-label="Type instead"></button>
+    <button type="button" class="voice-mic" id="voiceMic" aria-label="Start or stop listening"></button>
+    <button type="button" class="voice-round" id="voiceStop" aria-label="Stop"></button>
   </div>
 </section>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <template id="conversationTemplate">
   <div class="conversation">
     <div class="conversation-head">
       <div class="conversation-title">
         <span class="mini-orb" aria-hidden="true"><span></span></span>
-        <div><strong>NEXUS</strong><small id="conversationState">Available</small></div>
+        <div><strong id="conversationTitle">NEXUS</strong><small id="conversationState">Available</small></div>
       </div>
       <span><button type="button" class="quiet-btn" id="conversationHistory">History</button>
       <button type="button" class="quiet-btn" id="conversationHome">Home</button></span>
     </div>
     <div id="messages" class="messages" aria-live="polite"></div>
     <div class="chips" aria-label="Suggested prompts">
-      <button data-prompt="Research free browser options" data-open="research">Research</button>
-      <button data-prompt="Open my inbox and search NEXUS" data-open="browser">Browser task</button>
-      <button data-prompt="Build a small expense tracker" data-open="dev">Build app</button>
+      <button data-chip-mode="research" data-chip-prompt="Research: ">Research</button>
+      <button data-chip-mode="browser" data-chip-prompt="Browser task: ">Browser task</button>
+      <button data-chip-mode="dev" data-chip-prompt="Build app: ">Build app</button>
     </div>
-    <form id="composer" class="composer">
+    <form id="composer" class="composer pill-composer">
+      <span class="mode-pill" id="composerMode" hidden></span>
       <label class="sr" for="composerInput">Message NEXUS</label>
-      <textarea id="composerInput" rows="2" placeholder="Ask, create, learn, or get something done..."></textarea>
+      <textarea id="composerInput" rows="1" placeholder="Ask, create, learn, or get something done..."></textarea>
       <div class="composer-row">
-        <small id="composerNote"></small>
-        <button type="submit" class="send-btn" aria-label="Send">↑</button>
+        <span class="composer-tools">
+          <button type="button" class="icon-btn" id="composerAttach" aria-label="Attach image" title="Attach image (PNG, JPEG or WebP, max 1.5MB)"></button>
+          <small id="composerAttachName"></small>
+          <label class="sr" for="modelSelect">Model routing</label>
+          <select id="modelSelect" class="model-select" aria-label="Model routing">
+            <option value="">Auto (Best Free)</option>
+          </select>
+        </span>
+        <span class="composer-tools">
+          <small id="composerNote"></small>
+          <button type="button" class="icon-btn" id="composerMic" aria-label="Voice input" title="Voice input"></button>
+          <button type="submit" class="send-btn" id="composerSend" aria-label="Send" disabled></button>
+        </span>
       </div>
+      <input type="file" id="composerFile" class="sr" accept="image/png,image/jpeg,image/webp" aria-label="Choose an image to attach">
     </form>
   </div>
 </template>
