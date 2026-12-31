@@ -615,3 +615,21 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: tests/conversation-coherence.test.js exact 3-turn mocked
   provider sequence incl. Gemini->Groq->Gemini payload history and
   casual denumber; full suite 324/324. Live owner chat unverified.
+
+## 2027-01-01 startup performance audit + optimization (local only, NOT deployed)
+- Live-verified before: /api/auth/session 19.1s/timeout/20.0s on cold
+  isolate; root cause ensureSchema DDL batch failing on duplicate
+  ALTERs then ~80 sequential DDL statements before first API response,
+  duplicated across concurrent requests. Models compact 50,606 B.
+- Local-browser before (mocked/local): cold shell 395ms/composer 593ms,
+  warm 269/489, mobile 379/664, PWA 267/398; boot JS ~177KB incl.
+  workspaces.js 81.5KB statically imported; SW network-first.
+- Fixes: schema metadata fast path (zero DDL when migrated, missing-only
+  batch, single-flight), lazy workspaces + idle prefetch, SW
+  stale-while-revalidate v13 with boot-critical precache only, health/
+  models idle + on-demand, compact models slim limit 24, thread prefetch
+  idle, sync poll only while queued/syncing, brain idle, GET dedupe +
+  60s RAM public cache, modulepreload core modules. Boot JS ~88KB.
+- Evidence: STARTUP_PERFORMANCE.md; tests/startup-performance.test.js
+  (mocked). Deploy/push held for owner approval; authenticated phone
+  timing unverified until then.

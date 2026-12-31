@@ -557,10 +557,17 @@ export const FREELLMAPI_REGISTRY = [
 // reported honestly as persistence:"memory" (lost on isolate restart).
 const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null };
 let schemaReady = false;
+let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
-async function ensureSchema(env) {
+export function __resetSchemaForTest() { schemaReady = false; schemaPromise = null; }
+export async function ensureSchema(env) {
   if (!env.DB || schemaReady) return;
+  if (schemaPromise) return schemaPromise;
+  schemaPromise = ensureSchemaOnce(env).finally(() => { schemaPromise = null; });
+  return schemaPromise;
+}
+async function ensureSchemaOnce(env) {
   const stmts = [
     "CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,conversation_id TEXT,role TEXT,content TEXT,provider TEXT,model TEXT,created_at TEXT)",
@@ -645,14 +652,36 @@ async function ensureSchema(env) {
     "ALTER TABLE conversations ADD COLUMN deleted_at TEXT",
     "CREATE TABLE IF NOT EXISTS chat_drive_manifest(id INTEGER PRIMARY KEY,file_id TEXT,checksum TEXT,revision INTEGER,updated_at TEXT)",
   ];
-  // Grill fix: sequential schema DDL alone can exceed the Free-plan
-  // 50 D1 queries/invocation. One batch counts as one invocation query;
-  // per-statement errors (duplicate ALTER) are tolerated by D1 batch
-  // semantics fallback below for fakes/older bindings.
-  if (typeof env.DB.batch === "function") {
-    try { await env.DB.batch(stmts.map(q => env.DB.prepare(q))); }
-    catch { for (const q of stmts) { try { await env.DB.prepare(q).run(); } catch {} } }
-  } else for (const q of stmts) { try { await env.DB.prepare(q).run(); } catch {} }
+  // Startup fast path (measured live 2027-01-01: /api/auth/session took
+  // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
+  // for columns that already exist, so the batch fails and the fallback
+  // ran ~80 sequential DDL statements before the first API response.
+  // One sqlite_master metadata query now tells us exactly what exists;
+  // a fully-migrated DB runs zero DDL, and a partial DB batches only
+  // the missing statements (no duplicate-ALTER batch failure).
+  let pending = stmts;
+  try {
+    const meta = await env.DB.prepare(
+      "SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
+    const rows = meta?.results || [];
+    if (rows.length) {
+      const byName = new Map(rows.map(r => [r.name, String(r.sql || "")]));
+      pending = stmts.filter(q => {
+        let m = q.match(/^CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)/i)
+          || q.match(/^CREATE INDEX IF NOT EXISTS (\w+)/i);
+        if (m) return !byName.has(m[1]);
+        m = q.match(/^ALTER TABLE (\w+) ADD COLUMN (\w+)/i);
+        if (m) return !new RegExp("\\b" + m[2] + "\\b").test(byName.get(m[1]) || "");
+        return true;
+      });
+    }
+  } catch { /* metadata unavailable (fake/older binding): run all DDL */ }
+  if (pending.length) {
+    if (typeof env.DB.batch === "function") {
+      try { await env.DB.batch(pending.map(q => env.DB.prepare(q))); }
+      catch { for (const q of pending) { try { await env.DB.prepare(q).run(); } catch {} } }
+    } else for (const q of pending) { try { await env.DB.prepare(q).run(); } catch {} }
+  }
   schemaReady = true;
 }
 async function dbAll(env, sql, binds = []) {
@@ -2894,8 +2923,12 @@ export default {
         catalogOmitted: url.searchParams.get("compact") === "1" ? reg.models.length : 0,
         ranked: rankModels(taskType, env, Date.now(), { complexity: cx.complexity })
           .slice(0, Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || (url.searchParams.get("compact") === "1" ? 25 : 200))))).map(({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance }) =>
-          ({ provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance,
-             routing: routingReason(taskType, cx.complexity, capabilities) })) });
+          url.searchParams.get("compact") === "1"
+            // Compact startup payload: the model picker needs identity +
+            // availability only (~50KB -> a few KB at limit 24).
+            ? { provider, model, keyConfigured, cooldown }
+            : { provider, model, family, openWeight, source, score, keyConfigured, cooldown, cooldownUntil, context, scores, capabilities, performance,
+                routing: routingReason(taskType, cx.complexity, capabilities) }) });
     }
 
 

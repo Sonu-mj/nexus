@@ -3,14 +3,17 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v12-mobile-fix";
+const CACHE = "nexus-shell-v13-startup";
+// Precache only the boot-critical shell. Lazy/heavy assets
+// (workspaces.js, qr.js, big icons, legal pages) runtime-cache on
+// first use via stale-while-revalidate below.
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
-  "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
-  "./apple-touch-icon.png", "./privacy.html", "./terms.html",
   "./styles.css", "./app.js", "./api.js", "./registry.js",
-  "./workspaces.js", "./companion-core.js", "./chat-storage-client.js",
-  "./icons.js", "./qr.js"];
-const SHELL_PATHS = new Set(SHELL.map(p => new URL(p, self.location.href).pathname));
+  "./companion-core.js", "./chat-storage-client.js", "./icons.js"];
+const RUNTIME_SHELL = ["./workspaces.js", "./qr.js", "./icon-192.png",
+  "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
+  "./privacy.html", "./terms.html"];
+const SHELL_PATHS = new Set([...SHELL, ...RUNTIME_SHELL].map(p => new URL(p, self.location.href).pathname));
 function isShellRequest(request) {
   if (request.method !== "GET") return false;
   const u = new URL(request.url);
@@ -28,14 +31,18 @@ self.addEventListener("activate", e => e.waitUntil(
     .then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
   if (!isShellRequest(e.request)) return; // network only
-  e.respondWith(fetch(e.request).then(r => {
-    // Canonical path-only cache key: a ?pair=CODE query must never be
-    // persisted in Cache Storage keys.
+  // Stale-while-revalidate: warm/PWA startup serves the shell from
+  // cache immediately (no network wait per asset) and refreshes it in
+  // the background; the next load picks up the new version. Canonical
+  // path-only cache key: a ?pair=CODE query must never be persisted.
+  const key = new URL(new URL(e.request.url).pathname, self.location.origin).href;
+  const revalidate = fetch(e.request).then(r => {
     if (r.ok) { const c = r.clone();
-      const key = new URL(new URL(e.request.url).pathname, self.location.origin).href;
       caches.open(CACHE).then(x => x.put(key, c)); }
     return r;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  });
+  e.waitUntil(revalidate.catch(() => {}));
+  e.respondWith(caches.match(key).then(hit => hit || revalidate));
 });
 // Web Push (RFC 8291 payload decrypted by the browser). Payload carries
 // generic title/body + id + same-app path only - no private content.

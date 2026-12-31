@@ -39,18 +39,8 @@ const steps = items => `<ol class="steps">${items.map(([label, state, note]) => 
     <span class="step-state">${{ done: "Verified", active: "Working", pending: "Waiting", blocked: "Needs you" }[state]}</span>
   </li>`).join("")}</ol>`;
 
-// Home hero, thread and the shared composer are owned by the app shell
-// (app.js) so the exact same composer moves home -> chat -> split.
-registerWorkspace({
-  id: "home", label: "Home", defaultMode: "inline",
-  description: "New chat hero (shell-owned)",
-  render(el) { el.innerHTML = ""; }
-});
-registerWorkspace({
-  id: "chat", label: "Conversation", defaultMode: "inline",
-  description: "Conversation thread (shell-owned)",
-  render(el) { el.innerHTML = ""; }
-});
+// home/chat shell workspaces are registered by app.js so this module
+// (the heavy workspace renderers) can lazy-load after first paint.
 registerWorkspace({
   id: "files", label: "Files / Library", defaultMode: "split",
   description: "Stored files and backups",

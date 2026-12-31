@@ -28,7 +28,7 @@ export function onSessionState(listener) {
   return () => authListeners.delete(listener);
 }
 function setAuthState(next) {
-  if (next === "unauthenticated") ramSessionToken = "";
+  if (next === "unauthenticated") { ramSessionToken = ""; clearApiCaches(); }
   if (authState === next) return authState;
   authState = next;
   for (const listener of [...authListeners]) {
@@ -91,7 +91,28 @@ export function ensureSession() {
   if (authState === "authenticated") return true;
   return probeSession();
 }
-export async function api(path, opt = {}) {
+// Startup request hygiene: identical in-flight GETs share one request;
+// public health/models responses cache in volatile RAM for 60s only.
+// Private data is never cached beyond the in-flight promise, and all
+// of it clears on auth transitions. Nothing touches web storage.
+const inFlightGets = new Map();
+const publicCache = new Map();
+export function clearApiCaches() { inFlightGets.clear(); publicCache.clear(); }
+export function api(path, opt = {}) {
+  const method = (opt.method || "GET").toUpperCase();
+  if (method !== "GET") return apiOnce(path, opt);
+  const pub = path.startsWith("/health") || path.startsWith("/models");
+  const hit = pub && publicCache.get(path);
+  if (hit && Date.now() - hit.at < 60000) return Promise.resolve(hit.data);
+  if (inFlightGets.has(path)) return inFlightGets.get(path);
+  const p = apiOnce(path, opt).then(data => {
+    if (pub) publicCache.set(path, { at: Date.now(), data });
+    return data;
+  }).finally(() => inFlightGets.delete(path));
+  inFlightGets.set(path, p);
+  return p;
+}
+async function apiOnce(path, opt = {}) {
   const res = await fetch(apiBase() + path, {
     ...opt, credentials: "include", cache: "no-store",
     headers: { "content-type": "application/json", ...authHeaders(),
@@ -284,7 +305,7 @@ export const live = {
   devices: () => api("/api/devices"),
   filesRecent: () => api("/api/files/recent"),
   filesStatus: () => api("/api/files/status"),
-  models: () => api("/models?compact=1&limit=60"),
+  models: () => api("/models?compact=1&limit=24"),
   reliability: () => api("/api/reliability/status"),
   dailyDriver: () => api("/api/daily-driver/status"),
   v2Status: () => api("/api/system/v2-status"),

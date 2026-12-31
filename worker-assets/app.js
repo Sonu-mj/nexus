@@ -1,5 +1,24 @@
-import "./workspaces.js";
-import { getWorkspace, MODES } from "./registry.js";
+import { getWorkspace, registerWorkspace, MODES } from "./registry.js";
+// Startup: shell workspaces register immediately so the composer is
+// usable at first paint; the heavy workspace renderers (workspaces.js,
+// ~81KB + qr.js) lazy-load on first workspace open / idle prefetch.
+registerWorkspace({ id: "home", label: "Home", defaultMode: "inline",
+  description: "New chat hero (shell-owned)", render(el) { el.innerHTML = ""; } });
+registerWorkspace({ id: "chat", label: "Conversation", defaultMode: "inline",
+  description: "Conversation thread (shell-owned)", render(el) { el.innerHTML = ""; } });
+const WORKSPACE_MODES = { home: "inline", chat: "inline", files: "split",
+  browser: "split", dev: "split", research: "split", activity: "split",
+  memory: "split", engine: "full" };
+const knownWorkspace = id => Boolean(WORKSPACE_MODES[id]);
+const workspaceMode = id => getWorkspace(id)?.defaultMode || WORKSPACE_MODES[id] || "inline";
+let workspacesPromise = null;
+function ensureWorkspaces() {
+  if (!workspacesPromise) workspacesPromise = import("./workspaces.js")
+    .catch(err => { workspacesPromise = null; throw err; });
+  return workspacesPromise;
+}
+const idle = (fn, timeout = 2000) => ("requestIdleCallback" in window
+  ? requestIdleCallback(fn, { timeout }) : setTimeout(fn, Math.min(timeout, 1200)));
 import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, ensureSession, sessionState, onSessionState, clearRamSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
 import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
@@ -37,8 +56,14 @@ function renderSyncBadge() {
     : !hasSession() ? "not_synced"
     : (t?.sync?.status || "ready");
 }
-let syncPollTimer = null;
-async function refreshSyncBadge() {
+let syncPollTimer = null, syncRefreshInFlight = null;
+function refreshSyncBadge() {
+  if (syncRefreshInFlight) return syncRefreshInFlight;
+  syncRefreshInFlight = refreshSyncBadgeOnce()
+    .finally(() => { syncRefreshInFlight = null; });
+  return syncRefreshInFlight;
+}
+async function refreshSyncBadgeOnce() {
   renderSyncBadge();
   if (!hasSession()) return;
   try {
@@ -51,13 +76,19 @@ async function refreshSyncBadge() {
   } catch { /* badge keeps last honest backend state */ }
 }
 function pollSyncBadge() {
-  refreshSyncBadge();
-  clearTimeout(syncPollTimer);
-  syncPollTimer = setTimeout(refreshSyncBadge, 4000);
+  // Background only: one refresh, then keep polling solely while a
+  // thread is genuinely queued/syncing (never a permanent boot timer).
+  refreshSyncBadge().then(() => {
+    clearTimeout(syncPollTimer);
+    const busy = threads.list().some(t =>
+      ["queued", "syncing"].includes(t.sync?.status));
+    if (busy && hasSession())
+      syncPollTimer = setTimeout(pollSyncBadge, 4000);
+  });
 }
 
 const state = {
-  view: getWorkspace(params.get("view")) ? params.get("view") : "home",
+  view: knownWorkspace(params.get("view")) ? params.get("view") : "home",
   mode: MODES.includes(params.get("mode")) ? params.get("mode") : null,
   conversationVisible: true,
   engineTab: params.get("tab") || "overview",
@@ -65,7 +96,7 @@ const state = {
   running: 0,
   model: { provider: "", model: "", label: "Auto", tier: "Best Free" }
 };
-if (!state.mode) state.mode = getWorkspace(state.view).defaultMode;
+if (!state.mode) state.mode = workspaceMode(state.view);
 state.conversationVisible = state.mode !== "full";
 if (state.view === "chat" && !activeThread().messages.length) state.view = "home";
 
@@ -282,7 +313,7 @@ composer.addEventListener("submit", async e => {
   composer.querySelector("[data-attach-chip]").hidden = true;
   noteEl.textContent = ""; autoGrow(); syncComposerTop(); updateActionButton();
   const mode = state.composerMode;
-  if (mode && getWorkspace(mode)) { ctx.open(mode); }
+  if (mode && knownWorkspace(mode)) { ctx.open(mode); }
   send(text, attachment);
 });
 actionBtn.addEventListener("click", () => {
@@ -359,12 +390,19 @@ function renderModelMenu() {
   });
 }
 modelBtn.onclick = () => {
+  loadModelOptions().then(() => { if (!modelMenu.hidden) renderModelMenu(); });
   renderModelMenu();
   modelMenu.hidden = !modelMenu.hidden;
   modelBtn.setAttribute("aria-expanded", String(!modelMenu.hidden));
 };
 renderModelBtn();
-async function loadModelOptions() {
+let modelOptionsPromise = null;
+function loadModelOptions() {
+  if (modelOptionsPromise) return modelOptionsPromise;
+  modelOptionsPromise = loadModelOptionsOnce();
+  return modelOptionsPromise;
+}
+async function loadModelOptionsOnce() {
   try {
     const m = await live.models();
     const seen = new Set();
@@ -394,9 +432,9 @@ async function openThread(id) {
   }
   closeHistory(); closeRailMobile();
   // Restore the thread's own workspace + mode with its transcript.
-  const target = t.target && getWorkspace(t.target) ? t.target : "chat";
+  const target = t.target && knownWorkspace(t.target) ? t.target : "chat";
   state.view = t.messages.length || target !== "chat" ? target : "home";
-  state.mode = MODES.includes(t.mode) ? t.mode : getWorkspace(state.view).defaultMode;
+  state.mode = MODES.includes(t.mode) ? t.mode : workspaceMode(state.view);
   state.conversationVisible = state.mode !== "full";
   render(); renderMessages(true); renderRailHistory();
 }
@@ -415,7 +453,7 @@ const ctx = {
   send, api, live, login, logout, hasSession, sessionState, probeSession, toast, prefillComposer, newChat, openThread,
   getPairCode, clearPairCode,
   onSessionChanged(loggedIn) {
-    if (loggedIn) { loadLiveHistory(); startBrain(); pollSyncBadge(); }
+    if (loggedIn) { loadLiveHistory(); idle(() => { startBrain(); pollSyncBadge(); }, 1500); }
     else {
       threads.clear(); incognitoThread = null;
       activeThreadId = threads.create("New chat").id;
@@ -429,11 +467,14 @@ const ctx = {
   get engineTab() { return state.engineTab; },
   setEngineTab(tab) { state.engineTab = tab; syncUrl(); },
   open(id) {
-    if (!getWorkspace(id)) return;
+    if (!knownWorkspace(id)) return;
     const t = activeThread();
     if (t && !incognitoThread) { t.target = id; }
     state.view = id;
-    state.mode = getWorkspace(id).defaultMode;
+    state.mode = workspaceMode(id);
+    if (!getWorkspace(id)) ensureWorkspaces()
+      .then(() => { if (state.view === id) render(); })
+      .catch(() => toast("Workspace failed to load. Check connection and retry."));
     if (t && !incognitoThread) t.mode = state.mode;
     state.conversationVisible = state.mode !== "full";
     
@@ -485,7 +526,12 @@ function render() {
   fab.setAttribute("aria-expanded", String(state.conversationVisible));
   if (!workspaceSlot.hidden) {
     workspaceSlot.innerHTML = "";
-    getWorkspace(state.view).render(workspaceSlot, ctx);
+    const ws = getWorkspace(state.view);
+    if (ws) ws.render(workspaceSlot, ctx);
+    else { // honest loading state while the lazy chunk arrives
+      workspaceSlot.innerHTML = `<div class="workspace"><p class="fine" role="status">Loading workspace...</p></div>`;
+      ensureWorkspaces().then(() => { if (state.view !== "home" && state.view !== "chat") render(); }).catch(() => {});
+    }
     // Mobile: workspaces are full-screen views (CSS), so give an
     // explicit way back to the conversation. Hidden on desktop.
     const back = document.createElement("button");
@@ -564,6 +610,7 @@ async function loadHealth() {
 const quotaDrawer = $("#quotaDrawer"), quotaScrim = $("#quotaScrim");
 $("#quotaClose").innerHTML = icon("x", 18);
 async function openQuota() {
+  if (!healthData) loadHealth();
   quotaDrawer.hidden = false; quotaScrim.hidden = false;
   const list = $("#quotaList"), note = $("#quotaNote");
   list.innerHTML = `<p class="fine">Loading live providers...</p>`;
@@ -850,6 +897,9 @@ async function loadLiveHistoryOnce() {
     historyNote.text = "Live conversations from your NEXUS backend. " +
       "Chat is not stored on this device.";
     renderHistory(); renderRailHistory(); renderSyncBadge();
+    // Prefetch top-3 thread bodies in idle time so they never compete
+    // with shell/auth/history-metadata on the startup critical path.
+    await new Promise(r => idle(r, 1500));
     await Promise.allSettled(rows.slice(0, 3).map(async r => {
       const t = threads.get(r.id);
       if (!t || t.loaded) return;
@@ -985,7 +1035,8 @@ onSessionState(auth => {
   // disagree until the owner happens to navigate.
   render(); renderRailHistory(); renderSyncBadge();
   if (auth === "authenticated") {
-    loadLiveHistory(); startBrain(); pollSyncBadge();
+    loadLiveHistory();
+    idle(() => { startBrain(); pollSyncBadge(); }, 1500);
   }
 });
 // Android keyboard: size the shell to the visual viewport so the
@@ -1008,8 +1059,15 @@ syncVisualViewport();
 render();
 renderRailHistory();
 renderSyncBadge();
-loadModelOptions();
-probeSession().then(() => { loadHealth(); render(); renderSyncBadge(); });
+probeSession().then(() => { render(); renderSyncBadge(); });
+// Non-critical startup work runs in idle time, in parallel, and never
+// blocks the composer: provider health, model picker options, and the
+// lazy workspace chunk (skipped on Save-Data / slow connections).
+idle(() => { loadHealth(); loadModelOptions(); }, 1200);
+idle(() => {
+  const c = navigator.connection;
+  if (!c?.saveData && !/2g/.test(c?.effectiveType || "")) ensureWorkspaces().catch(() => {});
+}, 3000);
 // Pairing QR deep link: ?pair=123456 -> open My Space > Security with the
 // code prefilled, then strip it from the URL/history immediately.
 if (/^\d{6}$/.test(params.get("pair") || "")) {
