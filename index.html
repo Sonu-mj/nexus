@@ -139,7 +139,7 @@ async function driveStatusUI(){try{driveOut(await api('/api/drive/status'))}catc
 async function driveTestUI(){try{driveOut('Uploading test file to Drive...');
  const text='NEXUS drive test '+new Date().toISOString();
  const up=await api('/api/drive/upload',{method:'POST',body:JSON.stringify({name:'nexus-drive-test.txt',contentBase64:btoa(text),project:'nexus'})});
- const fileId=up.file&&up.file.id;if(!fileId)throw new Error('upload returned no file id');
+ const fileId=up.file&&up.file.id;if(!fileId)throw new Error('upload returned no file id: '+(up.error||JSON.stringify(up).slice(0,300))+(up.queued?' (queued for retry)':''));
  const ver=await api('/api/drive/verify',{method:'POST',body:JSON.stringify({fileId})});
  const dl=await api('/api/drive/download?id='+encodeURIComponent(fileId));
  driveOut({uploaded:up.file,deduped:!!up.deduped,verify:ver,downloadSha256:dl.sha256,downloadSizeBytes:dl.sizeBytes,contentMatches:atob(dl.contentBase64)===text,tokenRefresh:'proven: upload/download minted access token from refresh token'});

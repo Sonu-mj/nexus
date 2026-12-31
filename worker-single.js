@@ -1625,7 +1625,7 @@ async function processDriveQueue(env) {
     } catch(e) {
       item.attempts++; item.lastError=String(e.message||e).slice(0,200);
       Object.assign(item, driveQueueRetry(item.attempts));
-      results.push({id:item.id,op:item.op,status:item.status,attempts:item.attempts,error:item.lastError});
+      results.push({id:item.id,op:item.op,status:item.status,attempts:item.attempts,error:item.lastError,driveError:e.driveError||null,driveHttpStatus:e.driveHttpStatus||null});
     }
     await updateDriveQueueItem(env,item);
   }
@@ -2539,7 +2539,7 @@ export default {
             await logEvent(env,"drive_upload",out.file.id+" "+body.name+(out.deduped?" deduped":""));
             return json(request,{ok:true,...out}); }
           catch(e){ const q = await enqueueDrive(env,"upload",body,"drive upload failed/deferred: "+e.message).catch(()=>null);
-            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,drive:driveConfig(env),
+            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,driveError:e.driveError||null,driveHttpStatus:e.driveHttpStatus||null,drive:driveConfig(env),
               note:"queued safely in D1; process after OAuth resolved"},202); } }
         if (seg[2] === "download" && request.method === "GET") {
           try { const d = await driveDownload(env, url.searchParams.get("id")||"");
@@ -2569,7 +2569,7 @@ export default {
           if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"manual backup run"},OAUTH_BLOCKED_NOTE); return json(request,{ok:false,queued:true,queueItem:q.item,oauthBlocked:true,error:OAUTH_BLOCKED_NOTE,note:"queued in D1, no credential retry"},202); }
           try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
           catch(e){ const q = await enqueueDrive(env,"backup",{note:"manual backup run"},"backup failed/deferred: "+e.message).catch(()=>null);
-            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,drive:driveConfig(env),
+            return json(request,{ok:false,queued:Boolean(q),queueItem:q?.item||null,deferred:true,error:e.message,driveError:e.driveError||null,driveHttpStatus:e.driveHttpStatus||null,drive:driveConfig(env),
               note:"backup queued safely (one per day dedupe); D1/checkpoints untouched"},202); } }
         if (seg[2] === "restore-test" && request.method === "POST") {
           try { let bundle = body.bundle;

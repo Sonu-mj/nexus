@@ -11,3 +11,5 @@ MVP: dashboard, agent, router, policy, memory, workflows, approvals, tests, docs
 - 2026-12-31: gmail_search claimed/queued loop fixed v1.4.1 (Gmail host permission + compatibility gate + permanent-error checkpoint); tests 186/186.
 
 - 2026-12-31: explicit provider test POST /api/router/test (auth-only, one provider+model, no fallback/cache, provider/model/latency/error reported) + dashboard Provider Management test UI with DreamPrompting/Aclide presets; tests 202/202.
+
+- 2026-12-31: Drive backup stack fix: chunked b64() (spreading whole ciphertext into fromCharCode threw Maximum call stack size exceeded on real D1 backup); Drive errors now surface Google subcode (invalid_grant/invalid_client/errors[].reason) in upload/backup/queue responses and dashboard upload test; tests 202/202.

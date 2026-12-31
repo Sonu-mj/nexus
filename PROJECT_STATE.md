@@ -318,3 +318,6 @@ shows ONLINE protocol v1, then Gmail search validation.
 
 ## 2026-12-31 gmail_search loop fix v1.4.1
 Root cause: extension manifest lacked https://mail.google.com/* host permission, so scripting.executeScript into Gmail threw Cannot access contents; result error requeued job (claimed/queued loop). Fix: Gmail host permission, v1.4.1 signed release, server never assigns gmail_search to <1.4.1 even if advertised, permanent device errors checkpoint immediately with lastError, extension single-flight poll + HTTP error surfacing. Tests 186/186 (185 preserved +1 regression). User reload v1.4.1 required; pairing token kept if same folder/extension.
+
+## 2026-12-31 Drive backup stack + error subcode fix
+Queue-process backup failed Maximum call stack size exceeded: b64() spread the entire encrypted D1 bundle as fromCharCode arguments. Now chunked 32KB; 400KB-payload backup regression inside existing test. Drive token/search/upload/download failures surface Google subcode via driveErrorDetail (message + driveError/driveHttpStatus fields); dashboard upload test no longer hides server error behind "upload returned no file id". Tests 202/202 preserved. Live Drive success still depends on matching client secret + refresh token from fresh consent (parent redoing).

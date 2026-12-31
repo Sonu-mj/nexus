@@ -1,7 +1,14 @@
 // NEXUS limitations: fail-closed admin auth, provider backoff/quota,
 // Drive OAuth client, encrypted D1 backup, 30% quota governor. Rs 0.
 const enc = new TextEncoder(), dec = new TextDecoder();
-export const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+// Chunked: spreading a whole backup ciphertext into fromCharCode args
+// throws "Maximum call stack size exceeded" on real D1-sized payloads.
+export const b64 = (bytes) => {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+};
 export const unb64 = (s) => Uint8Array.from(atob(String(s)), c => c.charCodeAt(0));
 export async function sha256HexBytes(bytes) {
   const h = await crypto.subtle.digest("SHA-256", bytes);
@@ -50,6 +57,24 @@ export function driveConfig(env = {}) {
     note: missing.length ? "OAuth consent required: create Google OAuth client, consent drive.file scope, store client id/secret/refresh token as Worker secrets (never chat/repo)"
       : "OAuth refresh-token flow configured; access tokens minted per request, never stored" };
 }
+// Surface Google's error subcode (invalid_grant / invalid_client /
+// errors[].reason) instead of a bare HTTP status, so a secret mismatch is
+// diagnosable from the dashboard. Never includes credential values.
+export function driveErrorDetail(j) {
+  if (!j || typeof j !== "object") return "";
+  const parts = [];
+  if (typeof j.error === "string") parts.push(j.error);
+  else if (j.error && typeof j.error === "object") {
+    if (j.error.status) parts.push(String(j.error.status));
+    for (const e of j.error.errors || []) if (e?.reason) parts.push(String(e.reason));
+    if (j.error.message) parts.push(String(j.error.message).slice(0, 160));
+  }
+  if (j.error_description) parts.push(String(j.error_description).slice(0, 160));
+  return [...new Set(parts)].join(": ");
+}
+const driveFail = (what, r, j) => Object.assign(
+  new Error(what + " HTTP " + r.status + (driveErrorDetail(j) ? " " + driveErrorDetail(j) : "")),
+  { status: 502, driveError: driveErrorDetail(j) || null, driveHttpStatus: r.status });
 let driveTokenCache = { token: null, exp: 0 };
 export async function driveAccessToken(env, fetchImpl = fetch) {
   const cfg = driveConfig(env);
@@ -60,7 +85,7 @@ export async function driveAccessToken(env, fetchImpl = fetch) {
     body: new URLSearchParams({ client_id: String(env.GOOGLE_DRIVE_CLIENT_ID).trim(), client_secret: String(env.GOOGLE_DRIVE_CLIENT_SECRET).trim(),
       refresh_token: String(env.GOOGLE_DRIVE_REFRESH_TOKEN).trim(), grant_type: "refresh_token" }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw Object.assign(new Error("drive token refresh failed HTTP " + r.status + " " + (j.error || "")), { status: 502 });
+  if (!r.ok || !j.access_token) throw driveFail("drive token refresh failed", r, j);
   driveTokenCache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
   return j.access_token;
 }
@@ -70,7 +95,7 @@ export async function driveFindByHash(env, hash, fetchImpl = fetch) {
   const r = await fetchImpl(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size,mimeType,md5Checksum,appProperties)`,
     { headers: await driveHeaders(env, fetchImpl) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error("drive search HTTP " + r.status), { status: 502 });
+  if (!r.ok) throw driveFail("drive search", r, j);
   return (j.files || [])[0] || null;
 }
 export async function driveUpload(env, { name, bytes, mimeType, folderId, project }, fetchImpl = fetch) {
@@ -89,13 +114,13 @@ export async function driveUpload(env, { name, bytes, mimeType, folderId, projec
   const r = await fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,mimeType,md5Checksum,appProperties",
     { method: "POST", headers: { ...(await driveHeaders(env, fetchImpl)), "content-type": `multipart/related; boundary=${boundary}` }, body });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.id) throw Object.assign(new Error("drive upload HTTP " + r.status), { status: 502 });
+  if (!r.ok || !j.id) throw driveFail("drive upload", r, j);
   return { deduped: false, file: j, sha256: hash, sizeBytes: data.length };
 }
 export async function driveDownload(env, fileId, fetchImpl = fetch) {
   const r = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     { headers: await driveHeaders(env, fetchImpl) });
-  if (!r.ok) throw Object.assign(new Error("drive download HTTP " + r.status), { status: 502 });
+  if (!r.ok) throw driveFail("drive download", r, await r.json().catch(() => ({})));
   const bytes = new Uint8Array(await r.arrayBuffer());
   return { bytes, sha256: await sha256HexBytes(bytes), sizeBytes: bytes.length };
 }

@@ -1,7 +1,7 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import worker from "../worker-single.js";
 import { adminAuth, backoffMs, cooldownFor, driveConfig, driveUpload, driveVerify, mimeFor,
-  encryptBackup, restoreTest, quotaGovernor, unb64 } from "../src/limitations.js";
+  encryptBackup, restoreTest, quotaGovernor, unb64, b64, driveErrorDetail } from "../src/limitations.js";
 const T = "test-admin-token-123456";
 const call = async (path, method="GET", body, env={NEXUS_ADMIN_TOKEN:T}, auth=true) => {
   const r = await worker.fetch(new Request("https://x"+path,{method,
@@ -46,6 +46,12 @@ test("drive oauth refresh, upload dedupe, verify integrity, mime types", async (
   assert.equal(again.deduped,true);
   const v = await driveVerify(env,"f1",up.sha256,fake);
   assert.equal(v.ok,true); assert.equal(v.sizeBytes,3);
+  // Google subcode surfaced, not bare HTTP status (secret-mismatch diagnosis)
+  assert.match(driveErrorDetail({error:"invalid_grant",error_description:"Bad Request"}),/invalid_grant/);
+  const denied = async (url) => String(url).includes("files?q=")
+    ? Response.json({files:[]})
+    : Response.json({error:{status:"UNAUTHENTICATED",message:"bad credentials",errors:[{reason:"authError"}]}},{status:401});
+  await assert.rejects(() => driveUpload(env,{name:"x.txt",bytes:new Uint8Array([9])},denied), /401.*authError/);
 });
 test("encrypted backup + isolated restore test, wrong key fails", async () => {
   const payload = { createdAt:"2026-12-30T00:00:00Z", schema:["memory","tasks"],
@@ -58,6 +64,10 @@ test("encrypted backup + isolated restore test, wrong key fails", async () => {
   await assert.rejects(() => restoreTest(bundle, "wrong-secret-1234567"));
   const r = await call("/api/backup/restore-test","POST",{bundle},{NEXUS_ADMIN_TOKEN:T,NEXUS_BACKUP_KEY:"backup-secret-123456"});
   assert.equal(r.j.ok,true);
+  // Regression: real D1-sized backup must not blow the stack in b64()
+  const big = await encryptBackup({tables:{memory:[{id:"big",text:"x".repeat(400000)}]}}, "backup-secret-123456");
+  assert.equal((await restoreTest(big, "backup-secret-123456")).tables.memory,1);
+  assert.equal(unb64(b64(new Uint8Array(300000).fill(7))).length,300000);
   const st = await call("/api/backup/status");
   assert.equal(st.j.ok,true); assert.match(st.j.restore,/approval/);
 });
