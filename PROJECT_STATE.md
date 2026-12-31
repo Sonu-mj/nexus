@@ -1,4 +1,19 @@
-# Project State - 30 Dec 2026
+# Project State - 1 Jan 2027
+
+## 1 Jan 2027 v2 deterministic self-check (live-verified health, mocked tests)
+Root cause of repeated 4-blocked report: live Worker b912e5d had
+Workflows/NEXUS_BRAIN bindings and D1, but chat/task self-verification
+was still answered by the LLM, which guessed inaccessible/unavailable
+from empty profile, missing Google OAuth, and offline devices.
+Fix: deterministic backend v2 self-check in chat (incl. stream) and
+task mode, exact subsystem states in /api/system/v2-status
+(accessible-empty profile, schedule ready via brain/D1-cron fallback,
+Google oauth-not-configured with exact scopes, extension/bridge
+heartbeat evidence), authoritative status injection for relevant
+prompts, SW cache v6 + update, API no-store. Evidence: mocked
+tests/v2-wiring.test.js; live health build verified after deploy.
+Google OAuth, extension v2 heartbeat, local bridge remain owner steps.
+
 
 ## 31 Dec 2026 v2 Phase 4 execution hands (branch, not deployed)
 Google Workspace APIs least-privilege per-service refresh tokens

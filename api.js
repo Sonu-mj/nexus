@@ -13,7 +13,7 @@ const clearSessionFlag = () => { localStorage.removeItem("nexus_session");
 export async function api(path, opt = {}) {
   const token = localStorage.getItem("nexus_session");
   const res = await fetch(apiBase() + path, {
-    ...opt, credentials: "include",
+    ...opt, credentials: "include", cache: "no-store",
     headers: { "content-type": "application/json", "x-nexus-request": "1",
       ...(token ? { authorization: "Bearer " + token } : {}), ...(opt.headers || {}) }
   });
@@ -45,7 +45,7 @@ export async function logout() {
 export async function chatStream(prompt, opts = {}) {
   const token = localStorage.getItem("nexus_session");
   const res = await fetch(apiBase() + "/chat", {
-    method: "POST", credentials: "include", signal: opts.signal,
+    method: "POST", credentials: "include", cache: "no-store", signal: opts.signal,
     headers: { "content-type": "application/json", "x-nexus-request": "1",
       accept: "text/event-stream",
       ...(token ? { authorization: "Bearer " + token } : {}) },

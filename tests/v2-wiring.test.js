@@ -51,3 +51,27 @@ test('v2 wiring: google/device/schedule tools honest missing state',async()=>{
   const sch=await runTool(env(),'schedule_status',{});
   assert.equal(sch.ok,true); assert.match(sch.alarm,/fallback|alarm/);
 });
+test('v2 self-check: chat deterministic exact states, no provider guess',async()=>{
+  const real=globalThis.fetch; let calls=0;
+  globalThis.fetch=async()=>{calls++; throw new Error('provider must not be called');};
+  try{
+    const out=await (await worker.fetch(req('/chat','POST',{prompt:'Run v2 live self-verification for all 4 subsystems: Memory & Critic Loop, Durable Workflow & Schedule, Google Workspace, Extension & Local Bridge'}),env())).json();
+    assert.equal(calls,0); assert.equal(out.provider,'deterministic');
+    assert.match(out.text,/Memory & Critic Loop \| (ready|accessible-empty)/);
+    assert.match(out.text,/Durable Workflow & Schedule \| ready/);
+    assert.match(out.text,/calendar\.events/); assert.match(out.text,/gmail\.readonly/);
+    assert.match(out.text,/Extension .*not paired|Extension .*offline|Extension online/);
+    assert.doesNotMatch(out.text,/Tier-1 Core Profile not accessible|NEXUS_BRAIN scheduler unavailable/);
+    assert.equal(out.subsystemStatus.subsystems.length,4);
+  }finally{globalThis.fetch=real;}
+});
+test('v2 self-check: task deterministic + stream chat',async()=>{
+  const task=await (await worker.fetch(req('/api/tasks','POST',{goal:'Verify all 4 subsystems status table'}),env())).json();
+  assert.equal(task.task.status,'completed');
+  assert.equal(task.task.result.deterministic,'v2-self-check');
+  assert.match(task.task.result.text,/oauth-not-configured|Google Workspace \| configured/);
+  const res=await worker.fetch(req('/chat','POST',{prompt:'v2 subsystem self-check',stream:true}),env());
+  const body=await res.text();
+  assert.match(body,/deterministic backend v2 self-check/i);
+  assert.match(body,/v2-self-check/);
+});
