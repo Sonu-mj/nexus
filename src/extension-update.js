@@ -11,10 +11,10 @@ export const EXTENSION_MANIFEST_URL =
 export const EXTENSION_DOWNLOAD_URL =
   "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip";
 export const LATEST_EXTENSION = {
-  version: "1.4.1",
+  version: "2.0.0",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
-  notes: "Stable action library protocol v1, compatibility heartbeat, verified signed updater. Cloud features need no reload.",
+  notes: "Protocol v2 Set-of-Mark + playbooks, compatibility heartbeat, verified signed updater. Cloud features need no reload.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());

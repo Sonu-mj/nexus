@@ -257,19 +257,30 @@ export function normalizeDevice(kind, capabilities) {
     return { kind: "android-pwa", capabilities: [...new Set(caps.filter((c) => ["chat", "approve", "view", "notify"].includes(c)).concat(["chat", "approve", "view"]))],
       interfaceOnly: true, browserExecution: false,
       note: "Android PWA is an interface (chat/approve/view). It cannot execute browser actions; that needs the laptop Chrome extension or a future native helper with explicit approval." };
+  if (k.includes("bridge"))
+    return { kind: "local-bridge", capabilities: ["bridge"],
+      interfaceOnly: false, browserExecution: false,
+      note: "Local companion bridge: allowlisted tools inside configured project roots only; no shell." };
   return { kind: k, capabilities: [...new Set(caps.filter((c) => BROWSER_CAPS.includes(c) || /^ext:\d+\.\d+\.\d+$/.test(c)))],
     interfaceOnly: false, browserExecution: true,
     note: "Chrome extension on the laptop executes queued browser jobs when Chrome is open; no paid cloud hosting." };
 }
 export const JOB_ACTIONS = { snapshot: "accessibility", extract: "dom", scroll: "scroll",
-  click: "click", type: "type", navigate: "navigate", gmail_search: "extract" };
+  click: "click", type: "type", navigate: "navigate", gmail_search: "extract",
+  som_snapshot: "dom", som_click: "click", som_type: "type",
+  bridge_tool: "bridge" };
 export function validateDeviceJob(body = {}) {
   const action = String(body.action || "");
   if (!JOB_ACTIONS[action]) return { error: "action must be one of " + Object.keys(JOB_ACTIONS).join("|") };
   const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
-  const cmd = validateCommand({ action, payload });
+  // bridge_tool payload is validated by the bridge allowlist module at
+  // queue time in the Worker route; extension actions use the strict
+  // predefined command validator.
+  const cmd = action === "bridge_tool" ? { ok: true }
+    : validateCommand({ action, payload });
   if (cmd.error) return { error: cmd.error };
-  const consequential = ["click", "type", "navigate"].includes(action);
+  const consequential = ["click", "type", "navigate", "som_click", "som_type",
+    "bridge_tool"].includes(action);
   // gmail_search is read-only (types into Gmail search, extracts row metadata,
   // never sends/deletes/modifies) but still needs explicit user approval.
   if ((consequential || action === "gmail_search") && body.approved !== true)
@@ -304,7 +315,11 @@ export function validateDeviceJob(body = {}) {
     binding: { expectedOrigin, tabId: body.tabId ?? null,
       idempotencyKey: String(body.idempotencyKey || "").slice(0, 80) || null,
       expiresAt: new Date(Date.now() + Math.min(86400, Math.max(60, Number(body.ttlSec || 3600))) * 1000).toISOString() },
-    payload: { selector: selector || null, text: action === "type" ? payload.text : null, url, query },
+    payload: action === "bridge_tool" ? payload
+      : { selector: selector || null,
+          text: ["type", "som_type"].includes(action) ? payload.text : null,
+          index: ["som_click", "som_type"].includes(action) ? payload.index : null,
+          url, query },
     priority: Math.min(5, Math.max(1, Number(body.priority || 3))),
     taskId: body.taskId ? String(body.taskId).slice(0, 80) : null } };
 }

@@ -1,0 +1,8 @@
+{
+  "api": "https://nexus-api.crazzyjadu.workers.dev",
+  "roots": ["C:/Users/you/projects/nexus"],
+  "clipboard": false,
+  "scripts": {
+    "test": { "argv": ["npm", "test"], "cwd": ".", "timeoutSec": 300 }
+  }
+}

@@ -18,6 +18,8 @@ import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
 import { roleRouting, isComplexTask, acceptanceCriteria, criticCheck, repairPrompt, validateAgentAction, MAX_REPAIRS } from "./src/perfection.js";
+import { GOOGLE_SERVICES, GMAIL_BLOCKED_VERBS, googleWorkspaceStatus, verifyGoogleScopes, detailHashFor, validateCalendarEvent, calendarListEvents, freeBusyFromEvents, calendarCreateEvent, calendarUpdateEvent, validateTask, tasksList, tasksCreate, validateDocCreate, validateDocAppend, docsCreate, docsGet, docsAppend, docPlainText, gmailSearch, gmailGetMessage, mailSummaryMessages, validateDraft, gmailCreateDraft, isTrustedMailProvider } from "./src/google-workspace.js";
+import { validatePlaybook, planPlaybookRun, sanitizeSomMap } from "./src/playbooks.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
 // working (mocked evidence) while Wrangler/Workers resolve the real module.
@@ -543,7 +545,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {} };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -613,6 +615,9 @@ async function ensureSchema(env) {
     // Phase 3: action-bound approvals + durable emergency-stop state
     "ALTER TABLE approvals ADD COLUMN detail_hash TEXT","ALTER TABLE approvals ADD COLUMN expires_at TEXT","ALTER TABLE approvals ADD COLUMN workflow_instance_id TEXT",
     "CREATE TABLE IF NOT EXISTS orchestration_state(id INTEGER PRIMARY KEY,stopped INTEGER,updated_at TEXT)",
+    // Phase 4: playbooks + NEXUS-created Google Docs tracking
+    "CREATE TABLE IF NOT EXISTS playbooks(id TEXT PRIMARY KEY,name TEXT,origin TEXT,description TEXT,steps TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS google_docs(id TEXT PRIMARY KEY,title TEXT,created_at TEXT)",
   ];
   // Grill fix: sequential schema DDL alone can exceed the Free-plan
   // 50 D1 queries/invocation. One batch counts as one invocation query;
@@ -1461,13 +1466,18 @@ async function browserCall(env, action, args) {
     return { ok: r.ok, status: r.status, ...data };
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 160) }; }
 }
-async function approvalGate(env, taskId, action, detail, approvalId) {
+async function approvalGate(env, taskId, action, detail, approvalId, fullPayload) {
   const rows = await dbAll(env, "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 200");
   const all = rows ? rows.map((r) => ({ id: r.id, task_id: r.task_id, action: r.action, detail: r.detail, status: r.status, at: r.created_at, detail_hash: r.detail_hash, expires_at: r.expires_at, workflow_instance_id: r.workflow_instance_id })) : memStore.approvals;
   // NX-45: approval binds exact action + exact detail hash, one-time, expiry.
   const wantDetail = String(detail).slice(0, 500);
-  const wantHash = await approvalDetailHash(taskId, action, wantDetail);
-  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved" && a.detail === wantDetail
+  // Grill fix: when a full payload is given, the hash binds the exact
+  // canonical payload, not the truncated display detail.
+  const wantHash = fullPayload !== undefined
+    ? await detailHashFor(action, fullPayload)
+    : await approvalDetailHash(taskId, action, wantDetail);
+  const hit = all.find((a) => a.id === approvalId && a.action === action && a.status === "approved"
+    && (fullPayload !== undefined ? a.detail_hash === wantHash : a.detail === wantDetail)
     && (!a.detail_hash || a.detail_hash === wantHash)
     && (!a.expires_at || Date.parse(a.expires_at) > Date.now()));
   if (hit) {
@@ -1862,14 +1872,19 @@ export class NexusBrain extends DurableObjectBase {
         return new Response("websocket upgrade required", { status: 426 });
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      this.ctx.acceptWebSocket(server, ["owner"]); // hibernation API
+      // Tag is set only by the Worker after auth (owner session or
+      // device token); client-supplied headers are stripped there.
+      const tag = request.headers.get("x-nexus-ws-tag") === "device"
+        ? "device" : "owner";
+      this.ctx.acceptWebSocket(server, [tag]); // hibernation API
       try { server.serializeAttachment?.({ connectedAt: Date.now() }); } catch {}
       return new Response(null, { status: 101, webSocket: client });
     }
     if (url.pathname === "/notify" && request.method === "POST") {
       const event = sanitizeBrainEvent(await request.json().catch(() => ({})));
       let delivered = 0;
-      for (const ws of this.ctx.getWebSockets("owner")) {
+      for (const ws of [...this.ctx.getWebSockets("owner"),
+          ...this.ctx.getWebSockets("device")]) {
         try { ws.send(JSON.stringify(event)); delivered++; } catch {}
       }
       return Response.json({ ok: true, delivered });
@@ -1885,6 +1900,7 @@ export class NexusBrain extends DurableObjectBase {
     }
     if (url.pathname === "/status")
       return Response.json({ ok: true, sockets: this.ctx.getWebSockets("owner").length,
+        deviceSockets: this.ctx.getWebSockets("device").length,
         alarmAt: await this.ctx.storage.getAlarm() });
     return new Response("not found", { status: 404 });
   }
@@ -2178,7 +2194,10 @@ export default {
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
-        backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), removedProviders: REMOVED_PROVIDERS, note: "compact; full health without ?compact=1" });
+        backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), removedProviders: REMOVED_PROVIDERS,
+        google: Object.fromEntries(Object.entries(googleWorkspaceStatus(env).services)
+          .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
+        note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
       return json(request, { ok: true, service: "nexus-api", build: "router-test-v1", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
@@ -2293,6 +2312,19 @@ export default {
         const finalized = done.status === "done" ? await finalizeBrowserTask(env, done).catch(() => null) : null;
         return json(request,{ok:true,job:done,taskFinalized: finalized ? { id: finalized.id, status: finalized.status } : null});
       }
+      if (seg[1] === "brain" && seg[2] === "ws" && request.method === "GET" &&
+          bearerOf(request)) {
+        const dev = await deviceByToken(env, bearerOf(request));
+        if (dev) {
+          const stub = brainStub(env);
+          if (!stub) return json(request,{ok:false,error:"NEXUS_BRAIN not bound; use HTTP polling fallback",fallback:"polling"},503);
+          const headers = new Headers(request.headers);
+          headers.set("x-nexus-ws-tag", "device");
+          headers.delete("authorization");
+          return stub.fetch(new Request(request.url,
+            { method: "GET", headers }));
+        }
+      }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       if (seg[1] === "auth") {
@@ -2319,6 +2351,279 @@ export default {
         }
         return json(request, { ok:false, error:"unknown auth route",
           routes:["POST /api/auth/login","GET /api/auth/session","POST /api/auth/logout","GET /api/auth/sessions","POST /api/auth/sessions/:id/revoke","POST /api/auth/sessions/revoke-all"] }, 404);
+      }
+
+      // ---- Phase 4: Google Workspace (least privilege, approval writes) ----
+      if (seg[1] === "google") {
+        const gErr = (e) => json(request, { ok: false, error: e.message }, e.status || 502);
+        const gated = async (action, preview, payload, approvalId, run) => {
+          const gate = await approvalGate(env, null, action,
+            JSON.stringify(preview).slice(0, 500), approvalId, payload);
+          if (!gate.approved) return json(request, { ok: false,
+            needsApproval: true, approval: gate.approval, preview,
+            note: "approve this exact action, then resubmit identical payload with approvalId" }, 202);
+          return run();
+        };
+        try {
+          if (seg[2] === "status" && request.method === "GET") {
+            if (url.searchParams.get("verify") === "1") {
+              const out = {};
+              for (const svc of Object.keys(GOOGLE_SERVICES))
+                out[svc] = await verifyGoogleScopes(env, svc).catch((e) =>
+                  ({ service: svc, configured: true, verified: false, error: e.message }));
+              return json(request, { ok: true, services: out, costRs: 0 });
+            }
+            return json(request, { ok: true, ...googleWorkspaceStatus(env) });
+          }
+          if (seg[2] === "calendar" && seg[3] === "events" && request.method === "GET")
+            return json(request, { ok: true, events: await calendarListEvents(env, {
+              timeMin: url.searchParams.get("timeMin"),
+              timeMax: url.searchParams.get("timeMax"),
+              max: Number(url.searchParams.get("max") || 20) }) });
+          if (seg[2] === "calendar" && seg[3] === "freebusy" && request.method === "POST") {
+            const timeMin = body.timeMin || new Date().toISOString();
+            const timeMax = body.timeMax ||
+              new Date(Date.now() + 86400_000).toISOString();
+            const events = await calendarListEvents(env,
+              { timeMin, timeMax, max: 50 });
+            return json(request, { ok: true, timeMin, timeMax,
+              ...freeBusyFromEvents(events, timeMin, timeMax),
+              note: "computed locally from events; no extra OAuth scope" });
+          }
+          if (seg[2] === "calendar" && seg[3] === "events" && request.method === "POST") {
+            const v = validateCalendarEvent(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_calendar_create", v.preview, v.event,
+              body.approvalId, async () => json(request,
+                { ok: true, event: await calendarCreateEvent(env, v.event) }, 201));
+          }
+          if (seg[2] === "calendar" && seg[3] === "events" && seg[4] &&
+              request.method === "PATCH") {
+            const v = validateCalendarEvent(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_calendar_update",
+              { ...v.preview, eventId: seg[4],
+                consequence: "updates this calendar event" },
+              { eventId: seg[4], event: v.event }, body.approvalId,
+              async () => json(request, { ok: true,
+                event: await calendarUpdateEvent(env, seg[4], v.event) }));
+          }
+          if (seg[2] === "tasks" && request.method === "GET" && !seg[3])
+            return json(request, { ok: true, lists: await tasksList(env) });
+          if (seg[2] === "tasks" && request.method === "POST" && !seg[3]) {
+            const v = validateTask(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_tasks_create", v.preview,
+              { listId: v.listId, task: v.task }, body.approvalId,
+              async () => json(request, { ok: true,
+                task: await tasksCreate(env, v.listId, v.task) }, 201));
+          }
+          if (seg[2] === "docs" && request.method === "GET" && !seg[3]) {
+            const rows = await dbAll(env,
+              "SELECT * FROM google_docs ORDER BY created_at DESC LIMIT 50");
+            return json(request, { ok: true,
+              docs: rows || memStore.googleDocs,
+              note: "only NEXUS-created docs are readable/appendable" });
+          }
+          if (seg[2] === "docs" && request.method === "POST" && !seg[3]) {
+            const v = validateDocCreate(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_docs_create", v.preview, { title: v.title },
+              body.approvalId, async () => {
+                const doc = await docsCreate(env, v.title);
+                const row = { id: doc.documentId, title: v.title,
+                  created_at: nowIso() };
+                memStore.googleDocs.unshift(row);
+                await dbRun(env,
+                  "INSERT INTO google_docs(id,title,created_at) VALUES(?,?,?)",
+                  [row.id, row.title, row.created_at]);
+                return json(request, { ok: true, doc: row }, 201);
+              });
+          }
+          if (seg[2] === "docs" && seg[3] && request.method === "GET") {
+            const rows = await dbAll(env,
+              "SELECT * FROM google_docs WHERE id=?", [seg[3]]);
+            const tracked = rows ? rows[0]
+              : memStore.googleDocs.find((d) => d.id === seg[3]);
+            if (!tracked) return json(request, { ok: false,
+              error: "doc not tracked: NEXUS only reads docs it created" }, 403);
+            const doc = await docsGet(env, seg[3]);
+            return json(request, { ok: true, id: seg[3],
+              title: doc.title, text: docPlainText(doc) });
+          }
+          if (seg[2] === "docs" && seg[3] && seg[4] === "append" &&
+              request.method === "POST") {
+            const rows = await dbAll(env,
+              "SELECT * FROM google_docs WHERE id=?", [seg[3]]);
+            const tracked = rows ? rows[0]
+              : memStore.googleDocs.find((d) => d.id === seg[3]);
+            if (!tracked) return json(request, { ok: false,
+              error: "doc not tracked: NEXUS only appends to docs it created" }, 403);
+            const v = validateDocAppend(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_docs_append",
+              { ...v.preview, docId: seg[3] },
+              { docId: seg[3], text: v.text }, body.approvalId,
+              async () => { await docsAppend(env, seg[3], v.text);
+                return json(request, { ok: true, appended: v.text.length }); });
+          }
+          if (seg[2] === "gmail" && GMAIL_BLOCKED_VERBS.includes(seg[3] || ""))
+            return json(request, { ok: false,
+              error: "gmail " + seg[3] + " is blocked in NEXUS: read + drafts only; owner sends manually" }, 403);
+          if (seg[2] === "gmail" && seg[3] === "search" && request.method === "GET")
+            return json(request, { ok: true,
+              ...(await gmailSearch(env, url.searchParams.get("q") || "",
+                Number(url.searchParams.get("max") || 10))) });
+          if (seg[2] === "gmail" && seg[3] === "messages" && seg[4] &&
+              request.method === "GET")
+            return json(request, { ok: true,
+              message: await gmailGetMessage(env, seg[4]) });
+          if (seg[2] === "gmail" && seg[3] === "summarize" &&
+              request.method === "POST") {
+            if (!body.messageId)
+              return json(request, { ok: false, error: "messageId required" }, 400);
+            const mail = await gmailGetMessage(env, body.messageId);
+            const messages = mailSummaryMessages(mail);
+            const ranked = rankModels("general", env)
+              .filter((m) => isTrustedMailProvider(m.provider) &&
+                configured(env, m.provider));
+            const attempts = [];
+            for (const entry of ranked.slice(0, 6)) {
+              try {
+                const key = PROVIDERS[entry.provider].env
+                  ? env[PROVIDERS[entry.provider].env] : null;
+                const out = await callModel(entry, key, messages, env);
+                return json(request, { ok: true, summary: out.text,
+                  provider: entry.provider, model: entry.model,
+                  trustedOnly: true,
+                  note: "body sent only to trusted authenticated provider, fenced as untrusted data, secrets redacted" });
+              } catch (e) { attempts.push(entry.provider + ": " +
+                String(e.message || e).slice(0, 80)); }
+            }
+            return json(request, { ok: false,
+              error: "no trusted provider available for mail summary; body not sent elsewhere",
+              attempts }, 503);
+          }
+          if (seg[2] === "gmail" && seg[3] === "drafts" &&
+              request.method === "POST") {
+            const v = validateDraft(body);
+            if (v.error) return json(request, { ok: false, error: v.error }, 400);
+            return gated("google_gmail_draft", v.preview, v.draft,
+              body.approvalId, async () => json(request,
+                { ok: true, draft: await gmailCreateDraft(env, v.draft),
+                  note: "draft only; review and send manually in Gmail" }, 201));
+          }
+          return json(request, { ok: false, error: "unknown google route",
+            routes: ["GET /api/google/status", "GET|POST /api/google/calendar/events",
+              "POST /api/google/calendar/freebusy", "GET|POST /api/google/tasks",
+              "GET|POST /api/google/docs", "POST /api/google/docs/:id/append",
+              "GET /api/google/gmail/search", "POST /api/google/gmail/summarize",
+              "POST /api/google/gmail/drafts"] }, 404);
+        } catch (e) { return gErr(e); }
+      }
+      // ---- Phase 4: declarative playbooks (zero LLM replay) ----
+      if (seg[1] === "playbooks") {
+        const loadPlaybooks = async () => {
+          const rows = await dbAll(env,
+            "SELECT * FROM playbooks ORDER BY created_at DESC LIMIT 50");
+          return rows ? rows.map((r) => ({ id: r.id, name: r.name,
+            origin: r.origin, description: r.description,
+            steps: JSON.parse(r.steps || "[]"),
+            createdAt: r.created_at })) : memStore.playbooks;
+        };
+        if (request.method === "GET" && !seg[2])
+          return json(request, { ok: true, playbooks: await loadPlaybooks() });
+        if (request.method === "POST" && !seg[2]) {
+          const v = validatePlaybook(body);
+          if (v.error) return json(request, { ok: false, error: v.error }, 400);
+          const row = { id: uid("pb"), ...v.playbook, createdAt: nowIso() };
+          memStore.playbooks.unshift(row);
+          await dbRun(env,
+            "INSERT INTO playbooks(id,name,origin,description,steps,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+            [row.id, row.name, row.origin, row.description,
+             JSON.stringify(row.steps), row.createdAt, row.createdAt]);
+          return json(request, { ok: true, playbook: row }, 201);
+        }
+        if (request.method === "DELETE" && seg[2]) {
+          memStore.playbooks = memStore.playbooks.filter((p) => p.id !== seg[2]);
+          await dbRun(env, "DELETE FROM playbooks WHERE id=?", [seg[2]]);
+          return json(request, { ok: true, deleted: seg[2] });
+        }
+        if (request.method === "POST" && seg[2] && seg[3] === "run") {
+          const pb = (await loadPlaybooks()).find((p) => p.id === seg[2]);
+          if (!pb) return json(request, { ok: false, error: "playbook not found" }, 404);
+          const v = validatePlaybook(pb);
+          if (v.error) return json(request, { ok: false, error: v.error }, 400);
+          const plan = planPlaybookRun(v.playbook, body.approvalIds || {});
+          if (!plan.ready) {
+            const approvals = [];
+            for (const need of plan.needsApproval) {
+              const gate = await approvalGate(env, null,
+                "playbook_step", JSON.stringify({ playbook: pb.name,
+                  step: need.step, action: need.action,
+                  payload: need.payload }).slice(0, 500), null,
+                { playbookId: pb.id, step: need.step,
+                  action: need.action, payload: need.payload });
+              approvals.push({ step: need.step, action: need.action,
+                approval: gate.approval });
+            }
+            return json(request, { ok: false, needsApproval: true, approvals,
+              note: "every consequential step needs fresh approval on every replay; nothing queued" }, 202);
+          }
+          // Verify each approval binds its exact step, then queue all.
+          for (const job of plan.jobs.filter((j) => j.approvalRequired)) {
+            const gate = await approvalGate(env, null, "playbook_step",
+              "replay", job.approvalId,
+              { playbookId: pb.id, step: job.step, action: job.action,
+                payload: job.payload });
+            if (!gate.approved) return json(request, { ok: false,
+              needsApproval: true, step: job.step, approval: gate.approval,
+              note: "approval missing/changed for step " + job.step +
+                "; nothing queued" }, 202);
+          }
+          const queued = [];
+          for (const job of plan.jobs) {
+            const vj = validateDeviceJob({ action: job.action,
+              payload: job.payload, approved: true,
+              idempotencyKey: "pb:" + pb.id + ":" + Date.now() + ":" + job.step });
+            if (vj.error) return json(request,
+              { ok: false, error: vj.error }, 400);
+            const row = { id: uid("job"), ...vj.job, status: "queued",
+              attempts: 0, deviceId: null, leaseUntil: null,
+              createdAt: nowIso() };
+            await saveDeviceJob(env, row); queued.push(row.id);
+          }
+          await brainNotify(env, { type: "task", id: pb.id,
+            status: "queued", label: "playbook " + pb.name });
+          return json(request, { ok: true, queued, llmTokens: 0,
+            note: "deterministic replay queued; extension executes in order" }, 201);
+        }
+      }
+      // ---- Phase 4: local bridge job queue (approval-bound) ----
+      if (seg[1] === "bridge" && seg[2] === "jobs" && request.method === "POST") {
+        const tool = String(body.tool || "");
+        const consequential = ["fs_write", "run_script",
+          "clipboard_write"].includes(tool);
+        const payload = { tool, args: body.args || {} };
+        if (consequential) {
+          const gate = await approvalGate(env, null, "bridge_tool",
+            JSON.stringify(payload).slice(0, 500), body.approvalId, payload);
+          if (!gate.approved) return json(request, { ok: false,
+            needsApproval: true, approval: gate.approval,
+            preview: payload,
+            note: "approve exact bridge tool+payload, then resubmit with approvalId" }, 202);
+          payload.approval = { id: gate.approval.id,
+            detailHash: gate.approval.detail_hash };
+        }
+        const v = validateDeviceJob({ action: "bridge_tool", payload,
+          approved: true });
+        if (v.error) return json(request, { ok: false, error: v.error }, 400);
+        const job = { id: uid("job"), ...v.job, status: "queued",
+          attempts: 0, deviceId: null, leaseUntil: null, createdAt: nowIso() };
+        await saveDeviceJob(env, job);
+        await brainNotify(env, { type: "device", id: job.id,
+          status: "queued", label: "bridge " + tool });
+        return json(request, { ok: true, job }, 201);
       }
       if (seg[1] === "tools" && request.method === "GET")
         return json(request, { ok:true, tools: TOOLS, browserConfigured: Boolean(env.BROWSER_ENGINE_URL), persistence: persistence(env) });

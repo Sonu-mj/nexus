@@ -45,10 +45,10 @@ test("heartbeat carries version/protocol/actions/permissions; legacy compatible"
   const list = await call("/api/devices");
   const dev = list.body.devices.find((d) => d.id === id);
   assert.equal(dev.extensionVersion, "1.4.1");
-  assert.equal(dev.protocolVersion, PROTOCOL_VERSION);
+  assert.equal(dev.protocolVersion, 1); // v1.4.1 device, server is v2
   assert.ok(dev.supportedActions.includes("gmail_search"));
   assert.deepEqual(dev.pendingPermissions, ["notifications"]);
-  assert.equal(list.body.protocol.serverProtocol, 1);
+  assert.equal(list.body.protocol.serverProtocol, PROTOCOL_VERSION);
   const legacy = normalizeHeartbeat({ extensionVersion: "1.1.0" });
   assert.equal(legacy.protocolVersion, 0);
   assert.ok(!legacy.supportedActions.includes("gmail_search")); // added 1.2

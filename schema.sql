@@ -73,3 +73,7 @@ CREATE TABLE IF NOT EXISTS ai_usage(day TEXT PRIMARY KEY,neurons_est REAL,embedd
 -- embedding columns (quantized int8 base64, @cf/baai/bge-small-en-v1.5):
 -- ALTER TABLE memory ADD COLUMN embedding TEXT; embedding_model; embedding_hash
 -- ALTER TABLE learning_entries ADD COLUMN embedding TEXT; embedding_model; embedding_hash
+
+-- Phase 4: declarative playbooks + NEXUS-created Google Docs tracking
+CREATE TABLE IF NOT EXISTS playbooks(id TEXT PRIMARY KEY,name TEXT,origin TEXT,description TEXT,steps TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS google_docs(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);

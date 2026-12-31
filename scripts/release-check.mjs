@@ -16,6 +16,22 @@ export function intendedOauthBlocked(toml) {
   return null;
 }
 
+const FORBIDDEN_SCOPES = ["https://mail.google.com/",
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/calendar",
+  "https://www.googleapis.com/auth/drive"];
+export function googleScopesHonest(h) {
+  // Undeployed Phase 4 field: labelled unverified, not a fake pass.
+  if (!h.google) return { ok: true, evidence: "unverified: google field not deployed yet" };
+  for (const [svc, v] of Object.entries(h.google)) {
+    if (typeof v.configured !== "boolean" || !Array.isArray(v.requiredScopes))
+      return { ok: false, evidence: svc + " malformed google status" };
+    const bad = v.requiredScopes.filter((x) => FORBIDDEN_SCOPES.includes(x));
+    if (bad.length) return { ok: false, evidence: svc + " forbidden scope " + bad.join(",") };
+  }
+  return { ok: true, evidence: "declared scopes least-privilege; granted scopes unverified by this check" };
+}
 export function releaseChecks(h, m, toml) {
   const blaze = (h.providers || []).find((p) => p.id === "blaze");
   const intended = intendedOauthBlocked(toml);
@@ -28,6 +44,7 @@ export function releaseChecks(h, m, toml) {
     oauthBlockedMatchesConfig:
       intended !== null && typeof h.drive?.oauthBlocked === "boolean" &&
       h.drive.oauthBlocked === intended,
+    googleScopesHonest: googleScopesHonest(h).ok,
   };
 }
 
@@ -38,7 +55,8 @@ async function main() {
   const m = await (await fetch(base + "/models?compact=1")).json();
   const checks = releaseChecks(h, m, toml);
   console.log(JSON.stringify({ base, checks, providers: h.providers?.length,
-    driveUpload: "unverified by this check" }, null, 2));
+    driveUpload: "unverified by this check",
+    googleScopes: googleScopesHonest(h).evidence }, null, 2));
   if (!Object.values(checks).every(Boolean)) process.exit(1);
 }
 

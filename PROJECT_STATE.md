@@ -1,5 +1,18 @@
 # Project State - 30 Dec 2026
 
+## 31 Dec 2026 v2 Phase 4 execution hands (branch, not deployed)
+Google Workspace APIs least-privilege per-service refresh tokens
+(calendar.events / tasks / documents NEXUS-created-only / gmail.readonly+
+compose drafts-only in code, send/delete/archive 403), approval writes
+bound to full canonical payload hash, mail bodies trusted-providers-only
+fenced+redacted. Extension v2.0.0 protocol v2 Set-of-Mark + declarative
+playbooks (zero LLM replay, fresh approval per consequential step),
+signed release rebuilt. Local bridge allowlist daemon (roots/scripts,
+shell:false, traversal+secret refusal, approval hash verified locally,
+WS wake-up + HTTP lease protocol). Evidence: mocked tests phase4;
+live Google/extension/bridge unverified until owner consent/reload/pair.
+Detail PHASE4.md.
+
 ## 31 Dec 2026 Waterfall + SilvR
 Waterfall integrated pending live test (WATERFALL_API_KEY, api.getwaterfall.org/v1, waterfall/free-smart only). SilvR blocked 90-day Discord account age, no key. Registry connected 12 eligible 25.
 

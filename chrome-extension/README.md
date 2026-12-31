@@ -67,3 +67,13 @@ changes, pauses jobs, preserves the previous version, updates this
 folder in place, then asks for your explicit Chrome reload and verifies
 heartbeat. Rollback: Update-Nexus.ps1 -Rollback. No silent auto-update
 is claimed for the unpacked extension. See EXTENSION_MAINTENANCE.md.
+
+## v2.0.0 protocol v2 (Phase 4)
+Set-of-Mark: `som_snapshot` overlays temporary numeric tags [1]..[60]
+on visible interactive elements and returns a compact element map
+(role/label/type only, never input values, password fields excluded).
+`som_click`/`som_type` act by index after approval. Declarative JSON
+playbooks (server-side, validated schema, no eval) replay these
+predefined actions deterministically; consequential steps need fresh
+approval on every replay. Backward compatible: v1 devices keep
+working and get update-required for v2 actions. Pairing survives.

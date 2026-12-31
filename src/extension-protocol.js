@@ -4,9 +4,9 @@
 // locally packaged actions from strictly validated JSON commands.
 // No remote JavaScript, no eval, no arbitrary scripts, no disguised
 // remote-code interpreter: unknown actions/fields are rejected.
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 0; // protocol 0 = pre-1.4 heartbeat
-export const ACTION_LIBRARY_VERSION = "1.0.0";
+export const ACTION_LIBRARY_VERSION = "2.0.0";
 // action -> {capability, consequential, fields:{name:[type,maxLen,required]}}
 export const ACTION_LIBRARY = {
   snapshot: { capability: "accessibility", consequential: false, since: "1.0.0", fields: {} },
@@ -20,6 +20,15 @@ export const ACTION_LIBRARY = {
     fields: { url: ["string", 500, true] } },
   gmail_search: { capability: "extract", consequential: false, readOnly: true,
     approvalRequired: true, since: "1.4.1", fields: { query: ["string", 100, true] } },
+  // Phase 4 protocol v2 Set-of-Mark: numeric tags on visible
+  // interactive elements, compact map back, click/type by index.
+  // Input values are never extracted; password fields excluded.
+  som_snapshot: { capability: "dom", consequential: false, readOnly: true,
+    since: "2.0.0", fields: {} },
+  som_click: { capability: "click", consequential: true, since: "2.0.0",
+    fields: { index: ["number", 4, true] } },
+  som_type: { capability: "type", consequential: true, since: "2.0.0",
+    fields: { index: ["number", 4, true], text: ["string", 1000, true] } },
 };
 export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 // Actions an older build can run, inferred from its version when the
@@ -57,6 +66,8 @@ export function validateCommand(cmd = {}) {
       clean[name] = null; continue;
     }
     if (typeof v !== type) return { error: action + "." + name + " must be " + type };
+    if (type === "number" && (!Number.isInteger(v) || v < 1 || v > 60))
+      return { error: action + "." + name + " must be an integer 1..60" };
     if (String(v).length > maxLen) return { error: action + "." + name + " too long" };
     clean[name] = v;
   }

@@ -9,10 +9,11 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 1, ACTION_LIBRARY_VERSION = "1.0.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.0.0";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
-  navigate: ["url"], gmail_search: ["query"] };
+  navigate: ["url"], gmail_search: ["query"],
+  som_snapshot: [], som_click: ["index"], som_type: ["index", "text"] };
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
@@ -21,9 +22,13 @@ function validateCommand(job) {
   for (const k of Object.keys(payload))
     if (payload[k] != null && !fields.includes(k))
       throw new Error("field not allowed for " + job.action + ": " + k);
-  for (const f of fields)
-    if (typeof payload[f] !== "string" || !payload[f])
+  for (const f of fields) {
+    if (f === "index") {
+      if (!Number.isInteger(payload[f]) || payload[f] < 1 || payload[f] > 60)
+        throw new Error(job.action + " needs integer index 1..60");
+    } else if (typeof payload[f] !== "string" || !payload[f])
       throw new Error(job.action + " needs string " + f);
+  }
   return payload;
 }
 // Pairing persistence: credentials in chrome.storage.local, trusted
@@ -144,6 +149,67 @@ async function gmailSearchPage(query) {
     count: document.querySelectorAll("tr.zA").length,
     noResults: noResults && !results.length, readOnly: true, results };
 }
+
+// Set-of-Mark (protocol v2): temporary numeric tags on visible
+// interactive elements + compact map. Input VALUES are never read;
+// password/secret fields are excluded entirely. Self-contained fns.
+function somSnapshotPage() {
+  document.querySelectorAll("[data-nexus-som]").forEach((e) => e.remove());
+  const sel = "a[href],button,[role=button],input,textarea,select,[role=tab]," +
+    "[role=menuitem],[role=checkbox],[role=radio],[role=switch],[contenteditable=true]";
+  const els = [...document.querySelectorAll(sel)].filter((el) => {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    if (r.width < 4 || r.height < 4 || st.visibility === "hidden" ||
+        st.display === "none" || el.disabled) return false;
+    if (el.type === "password" || el.type === "hidden") return false;
+    const hint = (el.name || "") + " " + (el.getAttribute("aria-label") || "") +
+      " " + (el.placeholder || "");
+    return !/password|otp|cvv|card|bank|secret/i.test(hint);
+  }).slice(0, 60);
+  const roleOf = (el) => el.getAttribute("role") ||
+    (el.tagName === "A" ? "link" : el.tagName === "BUTTON" ? "button"
+      : el.tagName === "SELECT" ? "combobox"
+      : el.type === "checkbox" ? "checkbox" : el.type === "radio" ? "radio"
+      : el.type === "search" ? "searchbox" : "textbox");
+  const map = els.map((el, i) => {
+    const index = i + 1, r = el.getBoundingClientRect();
+    const tag = document.createElement("div");
+    tag.setAttribute("data-nexus-som", String(index));
+    tag.textContent = "[" + index + "]";
+    tag.style.cssText = "position:fixed;z-index:2147483647;background:#14532d;" +
+      "color:#fff;font:600 11px sans-serif;padding:1px 5px;border-radius:8px;" +
+      "pointer-events:none;left:" + Math.max(0, r.left) + "px;top:" +
+      Math.max(0, r.top - 14) + "px";
+    document.body.appendChild(tag);
+    el.setAttribute("data-nexus-som-index", String(index));
+    return { index, role: roleOf(el),
+      label: (el.getAttribute("aria-label") || el.innerText || el.placeholder ||
+        el.name || el.title || "").trim().replace(/\s+/g, " ").slice(0, 120),
+      type: el.type || el.tagName.toLowerCase() };
+  });
+  setTimeout(() => document.querySelectorAll("[data-nexus-som]")
+    .forEach((e) => e.remove()), 15000); // tags are temporary
+  return { url: location.href, title: document.title, elements: map,
+    count: map.length };
+}
+function somActPage(index, mode, text) {
+  const el = document.querySelector('[data-nexus-som-index="' + index + '"]');
+  if (!el) return "not found: som index " + index + " (run som_snapshot first)";
+  if (el.type === "password") return "refused: password field";
+  const hint = (el.name || "") + " " + (el.getAttribute("aria-label") || "");
+  if (/password|otp|cvv|card|bank|secret/i.test(hint))
+    return "refused: sensitive field";
+  el.scrollIntoView({ block: "center" });
+  if (mode === "click") { el.click(); return "clicked [" + index + "]"; }
+  el.focus();
+  const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype
+    : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  if (setter) setter.call(el, text); else el.value = text;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return "typed into [" + index + "]";
+}
 async function execute(job) {
   const p = validateCommand(job);
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
@@ -205,6 +271,18 @@ async function execute(job) {
     }
     return JSON.stringify(result);
   }
+  if (job.action === "som_snapshot") {
+    const map = await run(somSnapshotPage, []);
+    const isGmail = /^https:\/\/mail\.google\.com\//.test(map.url || "");
+    // Gmail: element labels can carry private subjects; metadata only.
+    return JSON.stringify(isGmail
+      ? { url: map.url, title: map.title, elements: [], count: 0,
+          note: "gmail labels withheld; use gmail_search" } : map);
+  }
+  if (job.action === "som_click")
+    return run(somActPage, [p.index, "click", ""]);
+  if (job.action === "som_type")
+    return run(somActPage, [p.index, "type", p.text || ""]);
   if (job.action === "scroll") return run(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, []);
   if (job.action === "click") return run((sel) => {
     const el = document.querySelector(sel); if (!el) return "not found: " + sel;

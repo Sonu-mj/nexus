@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-31 - v2 Phase 4 execution hands (branch, not deployed)
+- Google Calendar/Tasks/Docs/Gmail APIs, per-service least-privilege
+  OAuth, approval-bound writes, Gmail drafts only (send/delete/archive
+  blocked), trusted-provider mail summarization with injection fencing.
+- Chrome extension v2.0.0 protocol v2: Set-of-Mark indexing, declarative
+  JSON playbooks, signed release. Local companion bridge allowlist daemon.
+
 ## 2026-12-31 - v2 Phase 3 orchestration (branch, not deployed)
 - Cloudflare Workflow agent loop with signed approval wait/resume, single
   NEXUS_BRAIN SQLite Durable Object (hibernating WebSockets + alarms),
