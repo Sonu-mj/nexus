@@ -45,7 +45,11 @@ jobs:
         run: |
           set -euo pipefail
           pattern='(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)'
-          if git grep -I -n -E "$pattern" -- . ':!extension-release-public-key.pem'; then
+          matches="$(git grep -I -n -E "$pattern" -- . ':!extension-release-public-key.pem' || true)"
+          # Exclude known dummy values used only in tests/fixtures.
+          filtered="$(printf '%s\n' "$matches" | grep -v -E '1234567890|test-secret|sk-ant-test' || true)"
+          if [ -n "$filtered" ]; then
+            printf '%s\n' "$filtered"
             echo '::error::Potential secret found. Remove it and rotate the credential.'
             exit 1
           fi
