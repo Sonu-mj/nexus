@@ -238,3 +238,6 @@ Fixed provider panel crash: compact health omits per-provider models/quota, dash
 
 ## 2026-12-31 advanced planning
 Planning module live via plan endpoint `advanced` field. 15 unseen cases 0.920 -> 0.987, 0 LLM calls, Rs 0.
+
+## Unified Agent Intelligence 2026-12-31
+See UNIFIED.md. Authenticated tool task groq gpt-oss-120b 665ms pass. Devices none paired. SW cache v3.

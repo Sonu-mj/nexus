@@ -441,3 +441,5 @@ BLOCKED-USER: authenticated live benchmarks via dashboard session feed
 rankings; Chrome pairing for LLM browser workflow; Drive OAuth consent.
 OPEN: vision/tool live scores, AI-generated unseen app via authenticated
 provider, independent verifier provider wiring.
+
+- Unified loop live endpoint; pending Chrome pair, vision live, AI app explicit.

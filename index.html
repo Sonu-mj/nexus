@@ -96,7 +96,7 @@ async function revokeAllUI(){try{const j=await api('/api/auth/sessions/revoke-al
 localStorage.removeItem('nexus_token');authState();
 async function schedCreate(){try{const r=await api('/api/schedules',{method:'POST',body:JSON.stringify({goal:$('schedgoal').value,kind:'daily',hourUtc:3,minuteUtc:30})});$('schedout').textContent=JSON.stringify(r,null,2)}catch(e){$('schedout').textContent=e.message}}
 async function schedProcess(){try{$('schedout').textContent=JSON.stringify(await api('/api/schedules/process',{method:'POST',body:'{}'}),null,2)}catch(e){$('schedout').textContent=e.message}}
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=3').then(r=>r.update()).catch(()=>{});
 function driveOut(x){$('driveout').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}
 async function driveStatusUI(){try{driveOut(await api('/api/drive/status'))}catch(e){driveOut('Drive status failed (login first?): '+e.message)}}
 async function driveTestUI(){try{driveOut('Uploading test file to Drive...');

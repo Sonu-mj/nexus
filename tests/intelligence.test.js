@@ -86,3 +86,29 @@ test("rankModels exposes quality and weak providers ranked last for complex", ()
   const horde = ranked.find((m) => m.provider === "aihorde");
   if (horde) assert.ok(ranked.indexOf(horde) > ranked.length / 2);
 });
+
+import { detectSensitive, providerAllowed, validateToolCall, visionDecision, runUnifiedLoop, assumptionCheck } from "../src/intelligence.js";
+test("unified: sensitive never crowdsourced even override",()=>{
+ assert.equal(detectSensitive("my email a@b.com password").sensitive,true);
+ assert.equal(providerAllowed("aihorde",{text:"my salary and email a@b.com",allowWeakCrowdsourced:true,complexity:"simple",taskType:"general"}).allowed,false);
+ assert.equal(providerAllowed("groq",{text:"my email a@b.com"}).allowed,true);});
+test("unified: tool validation allowlist params approval",()=>{
+ assert.equal(validateToolCall({name:"memory_search",args:{q:"x"}}).ok,true);
+ assert.equal(validateToolCall({name:"shell",args:{}}).ok,false);
+ assert.equal(validateToolCall({name:"http_read",args:{url:"http://x"}}).ok,false);
+ assert.equal(validateToolCall({name:"browser_click",args:{selector:"#a"}}).approvalRequired,true);});
+test("unified: vision decision evidence or pause",()=>{
+ assert.equal(visionDecision({},"goal").action,"request-screenshot");
+ assert.equal(visionDecision({imageProvided:true,text:"Enter password",elements:[]},"login").action,"pause-user");
+ assert.equal(visionDecision({imageProvided:true,text:"Dashboard",elements:[{label:"Continue",selector:"#c"}]},"go").action,"click-candidate");});
+test("unified: complete loop model tool observe verify learn",async()=>{
+ let n=0;const learned=[];
+ const r=await runUnifiedLoop({goal:"Research and summarise report on RetailIQ",
+  memories:[{id:"1",text:"RetailIQ report preference short"}],skills:[],
+  modelFn:async()=>{n++;return n===1?{provider:"groq",model:"gpt-oss-120b",toolCalls:[{name:"memory_search",args:{q:"RetailIQ"}}]}:{provider:"groq",model:"gpt-oss-120b",text:"Report summary with evidence."}},
+  toolFn:async()=>({ok:true,results:[{text:"found"}]}),learnFn:async s=>learned.push(s)});
+ assert.equal(r.requests,2);assert.equal(r.toolResults[0].ok,true);
+ assert.ok(r.events.some(e=>e.source==="model"));assert.ok(r.events.some(e=>e.source==="tool"));
+ assert.ok(r.uncertainty<=0.8);});
+test("unified: assumption risk withholds correction",()=>{
+ assert.equal(assumptionCheck("average speed 60 km/h return 40 km/h different distance twice as far").safeToCorrect,false);});

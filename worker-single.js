@@ -7,7 +7,7 @@ import { sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionT
 import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE } from "./src/scheduling.js";
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
 import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, reconcileExpiredJobs, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
-import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades } from "./src/intelligence.js";
+import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades, providerAllowed, detectSensitive, validateToolCall, visionDecision, runUnifiedLoop } from "./src/intelligence.js";
 import { advancedPlan } from "./src/planning.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
@@ -927,7 +927,7 @@ export async function modelChat(env, messages, opts = {}) {
   for (const entry of ranked) {
     const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
     if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
-    const wg1 = weakProviderGate(entry.provider, { sensitive: opts.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: opts.allowWeakCrowdsourced });
+    const wg1 = providerAllowed(entry.provider, { sensitive: opts.sensitive, text: promptText, complexity: cx.complexity, taskType, allowWeakCrowdsourced: opts.allowWeakCrowdsourced });
     if (!wg1.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg1.reason }); continue; }
     if (PROVIDERS[entry.provider].optIn && opts[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
     const u = usageFor(entry.provider, entry.model);
@@ -1628,6 +1628,20 @@ export default {
         return json(request,{ok:true,graded,summary:summariseGrades(graded)}); }
       if (seg[1]==="intelligence" && seg[2]==="verify" && request.method==="POST")
         return json(request,{ok:true,selectiveVerification:await selectiveVerify(body.prompt||"", body.answer||"", {complexity:body.complexity, taskType:body.taskType})});
+      if (seg[1]==="unified" && seg[2]==="run" && request.method==="POST") {
+        const memories = await memorySearch(env, body.goal||"", 20).catch(()=>[]);
+        const result = await runUnifiedLoop({ goal: body.goal||"", memories, skills: body.skills||[],
+          ctx:{approved:Boolean(body.approved),oauthBlocked:Boolean(env.GOOGLE_DRIVE_OAUTH_BLOCKED)},
+          modelFn: async ({goal,plan,context,toolResults,sensitive}) => {
+            const out = await modelChat(env,[{role:"system",content:"You are NEXUS. Use allowlisted tools only via tool_calls JSON when needed, else final answer with evidence. Context: "+(context.summary||"")},
+              {role:"user",content:goal+"\nPlan: "+plan.steps.map(s=>s.id).join(">")+"\nTool results: "+JSON.stringify(toolResults).slice(0,2000)}],
+              {taskType:"tool",sensitive,allowCrowdsourced:false,tools:TOOLS.map(t=>({type:"function",function:{name:t.name,description:t.description,parameters:{type:"object",properties:Object.fromEntries(Object.keys(t.args).map(k=>[k,{type:k==="steps"?"array":"string"}]))}}}))});
+            if(!out.ok) throw new Error(out.error||"model unavailable");
+            return out; },
+          toolFn: async (name,args)=>runTool(env,name,args,{taskId:body.taskId,approvalId:body.approvalId}) });
+        return json(request,{ok:result.ok,...result}); }
+      if (seg[1]==="unified" && seg[2]==="vision" && request.method==="POST")
+        return json(request,{ok:true,decision:visionDecision(body.observation||{},body.goal||"")});
       if (seg[1]==="brain" && seg[2]==="plan" && request.method==="POST")
         return json(request,{ok:true,...refinePlan(body.goal||""),advanced:advancedPlan(body.goal||"",{oauthBlocked:Boolean(env.GOOGLE_DRIVE_OAUTH_BLOCKED)})});
       if (seg[1] === "learn") {
