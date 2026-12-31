@@ -84,14 +84,14 @@ test("production files wire slots, Attach image and vision endpoint", () => {
   assert.match(html, /src="\.\/app\.js"/);
   assert.match(app, /createSender/);
   assert.doesNotMatch(app, /messages\[state\.messages\.length - 1\]/);
-  assert.match(ws, /Attach image/);
-  assert.match(ws, /accept="image\/png,image\/jpeg,image\/webp"/);
-  assert.match(ws, /validateAttachment/);
-  assert.match(ws, /ctx\.send\(text, attachment\)/);
+  assert.match(html, /Attach image/);
+  assert.match(html, /accept="image\/png,image\/jpeg,image\/webp"/);
+  assert.match(app, /validateAttachment/);
+  assert.match(app, /send\(text, attachment\)/);
   assert.match(api, /\/api\/vision/);
   // Responsive shells for desktop + mobile widths stay in production CSS.
   const css = read("styles.css");
-  assert.match(css, /@media\(max-width:820px\)/);
+  assert.match(css, /@media\(max-width:767px\)/);
   assert.match(css, /mode-split/);
 });
 
@@ -120,7 +120,7 @@ test("markdown renders safely: headings, code copy, tables, no raw HTML", () => 
   assert.match(html, /<h3>Title<\/h3>/);
   assert.match(html, /<strong>bold<\/strong>/);
   assert.match(html, /data-copy-code/);
-  assert.match(html, /1 &lt; 2/);
+  assert.match(html, /&lt;/); assert.doesNotMatch(html, /1 < 2/);
   assert.match(html, /<table>/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /href="https:\/\/example.com"/);
@@ -191,8 +191,8 @@ test("production UI wires sidebar, composer, engine auth, no bottom dock", () =>
   const html = read("index.html"), app = read("app.js"),
     ws = read("workspaces.js"), api = read("api.js"), css = read("styles.css");
   assert.match(html, /side-rail/);
-  assert.match(html, /modelSelect/);
-  assert.match(html, /Auto \(Best Free\)/);
+  assert.match(html, /data-model-btn/);
+  assert.match(app, /Best Free/);
   assert.doesNotMatch(html + ws, /home-nav/);
   assert.match(app, /createThreadStore/);
   assert.match(app, /renderMarkdown/);
@@ -212,4 +212,46 @@ test("production UI wires sidebar, composer, engine auth, no bottom dock", () =>
   assert.match(css, /grid-template-columns:260px/);
   assert.match(css, /data-theme="dark"/);
   assert.match(css, /scrollbar-gutter:stable/);
+});
+
+import { highlightCode, quotaResetIn } from "../companion-core.js";
+
+test("minimal rebuild: design tokens, rail, hero, composer, no glyphs", () => {
+  const html = read("index.html"), app = read("app.js"),
+    ws = read("workspaces.js"), css = read("styles.css"), icons = read("icons.js");
+  assert.match(css, /--bg:#F8F9FA/);
+  assert.match(css, /rgba\(186,220,255,\.55\)/);
+  assert.match(css, /--bg:#131314/);
+  assert.match(css, /grid-template-columns:56px/);
+  assert.match(css, /width:36px;height:36px/);
+  assert.match(css, /\.hero-greeting\{font-size:36px;font-weight:400/);
+  assert.match(css, /width:min\(700px,100%\);min-height:60px/);
+  assert.match(css, /border-radius:999px/);
+  assert.match(css, /\.composer\.is-multiline\{border-radius:26px\}/);
+  assert.match(css, /max-width:740px/);
+  assert.match(css, /scrollbar-width:thin/);
+  assert.match(html, /providerPill/);
+  assert.match(html, /incognitoBtn/);
+  assert.match(html, /suggestion-pill/);
+  assert.match(html, /segTask/);
+  assert.match(app, /heroComposerSlot/);
+  assert.match(app, /dockComposerSlot/);
+  assert.match(app, /incognitoThread/);
+  assert.match(app, /splitDivider/);
+  assert.match(ws, /id: "files"/);
+  assert.match(ws, /"quotas", "Quotas"/);
+  assert.match(icons, /stroke-width="1\.75"/);
+  // No OS emojis or unicode glyph icons in the production UI files.
+  assert.doesNotMatch(html + app + ws, /[\u{1F4CE}\u{1F3A4}\u25CB\u2261\u25CE\u2713\u25CF\u2315\u27A4\u2B06\u283F]/u);
+});
+
+test("syntax highlighting and quota countdown are honest", () => {
+  const html = renderMarkdown("```js\nconst x = \"a\"; // note 42\n```");
+  assert.match(html, /tok-k/); assert.match(html, /tok-s/); assert.match(html, /tok-c/);
+  assert.equal(highlightCode("<b>const</b>").includes("<b>"), true); // input pre-escaped by caller
+  const now = new Date("2026-12-31T12:00:00Z");
+  assert.equal(quotaResetIn("midnight UTC", now), "12h 0m");
+  assert.equal(quotaResetIn("monthly", now), "12h 0m");
+  assert.equal(quotaResetIn("console only", now), null);
+  assert.equal(quotaResetIn("", now), null);
 });

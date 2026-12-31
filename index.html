@@ -5,67 +5,110 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NEXUS</title>
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#f4f1ea">
+<meta name="theme-color" content="#F8F9FA">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="./styles.css">
 <script>try{var t=localStorage.getItem("nexus_theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
 <div id="appShell" class="app-shell">
-  <aside id="sideRail" class="side-rail" aria-label="NEXUS navigation">
-    <div class="rail-head">
-      <strong class="rail-brand">NEXUS</strong>
-      <button type="button" class="icon-btn" id="railToggle" aria-label="Collapse sidebar" aria-expanded="true"></button>
-    </div>
-    <button type="button" class="new-chat-btn" id="newChatBtn"></button>
-    <nav class="rail-nav" aria-label="Sections">
-      <button type="button" data-rail-open="chat"></button>
-      <button type="button" data-rail-open="activity"></button>
-      <button type="button" data-rail-open="memory"></button>
-    </nav>
+  <aside id="sideRail" class="side-rail is-collapsed" aria-label="NEXUS navigation">
+    <button type="button" class="rail-logo" id="railToggle" aria-label="Expand sidebar" aria-expanded="false" title="NEXUS"></button>
+    <button type="button" class="rail-item rail-new" id="newChatBtn" title="New chat"></button>
+    <button type="button" class="rail-item" id="railSearchBtn" title="Search conversations"></button>
     <div class="rail-search">
-      <label class="sr" for="railSearch">Search history</label>
-      <input id="railSearch" type="search" placeholder="Search chats...">
+      <label class="sr" for="railSearch">Search conversations</label>
+      <input id="railSearch" type="search" placeholder="Search conversations">
     </div>
+    <div class="rail-menu-wrap">
+      <button type="button" class="rail-item" id="workspacesBtn" aria-haspopup="menu" aria-expanded="false" title="Workspaces"></button>
+      <div class="rail-menu" id="workspacesMenu" role="menu" hidden>
+        <button type="button" role="menuitem" data-open-view="research"></button>
+        <button type="button" role="menuitem" data-open-view="browser"></button>
+        <button type="button" role="menuitem" data-open-view="dev"></button>
+        <button type="button" role="menuitem" data-open-view="activity"></button>
+      </div>
+    </div>
+    <button type="button" class="rail-item" data-rail-open="files" title="Files / Library"></button>
+    <button type="button" class="rail-item" id="railHistoryBtn" title="Recent history"></button>
     <div id="railHistory" class="rail-history" aria-label="Conversation history"></div>
     <div class="rail-foot">
-      <button type="button" class="rail-foot-btn" id="themeToggle"></button>
-      <button type="button" class="rail-foot-btn" data-rail-open="engine"></button>
+      <button type="button" class="rail-item" id="themeToggle" title="Dark mode"></button>
+      <button type="button" class="rail-item" data-rail-open="engine" title="Providers &amp; Settings"></button>
+      <button type="button" class="rail-avatar" data-rail-open="memory" title="My space / Account" aria-label="My space / Account">J</button>
     </div>
   </aside>
-  <div id="railScrim" class="rail-scrim" hidden></div>
-  <button type="button" id="railOpen" class="rail-open" aria-label="Open sidebar"></button>
-  <main id="shell" class="shell mode-inline">
-    <section id="conversationSlot" class="conversation-slot" aria-label="Persistent conversation"></section>
-    <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
-  </main>
+  <div id="railScrim" class="scrim" hidden></div>
+  <div class="main-col">
+    <header class="topbar">
+      <span class="topbar-left">
+        <button type="button" class="icon-btn" id="railOpen" aria-label="Open sidebar"></button>
+        <strong class="topbar-title" id="topbarTitle">NEXUS</strong>
+        <span class="incognito-tag" id="incognitoTag" hidden>Temporary chat - not saved</span>
+      </span>
+      <span class="topbar-right">
+        <button type="button" class="provider-pill" id="providerPill" aria-haspopup="dialog" title="Quota &amp; providers">
+          <span class="provider-dot" id="providerDot" aria-hidden="true"></span>
+          <span id="providerPillText">Providers</span>
+        </button>
+        <button type="button" class="icon-btn" id="incognitoBtn" aria-pressed="false" aria-label="Temporary / incognito chat" title="Temporary / incognito chat"></button>
+      </span>
+    </header>
+    <main id="shell" class="shell mode-inline">
+      <section id="heroSlot" class="hero" aria-label="New chat">
+        <div class="hero-center">
+          <h1 class="hero-greeting" id="heroGreeting">I'm here. What's next?</h1>
+          <button type="button" class="suggestion-pill" id="suggestionPill"></button>
+          <div id="heroComposerSlot" class="composer-slot"></div>
+          <div class="segmented" role="tablist" aria-label="Chat or task">
+            <button type="button" role="tab" aria-selected="true" id="segChat">Chat</button>
+            <button type="button" role="tab" aria-selected="false" id="segTask">Task</button>
+          </div>
+          <p class="fine hero-note" id="heroNote" aria-live="polite"></p>
+        </div>
+      </section>
+      <section id="threadCol" class="thread-col" aria-label="Conversation">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <button type="button" class="scroll-bottom" id="scrollBottom" aria-label="Scroll to bottom" hidden></button>
+        <div id="dockComposerSlot" class="composer-slot dock"></div>
+      </section>
+      <div id="splitDivider" class="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize workspace" tabindex="0" hidden></div>
+      <section id="workspaceSlot" class="workspace-slot" aria-label="Workspace"></section>
+    </main>
+  </div>
 </div>
-<button id="conversationFab" class="conversation-fab" aria-expanded="true" hidden>
-  <span class="fab-orb" aria-hidden="true"></span> Conversation
-</button>
-<div id="historyScrim" class="history-scrim" hidden></div>
-<aside id="historyDrawer" class="history-drawer" aria-label="Conversation history" hidden>
+<button id="conversationFab" class="conversation-fab" aria-expanded="false" hidden></button>
+<div id="quotaScrim" class="scrim" hidden></div>
+<aside id="quotaDrawer" class="drawer" role="dialog" aria-label="Quota and providers" hidden>
+  <div class="drawer-head">
+    <div><p class="eyebrow">Free quota</p><h2>Providers</h2></div>
+    <button type="button" class="icon-btn" id="quotaClose" aria-label="Close quota drawer"></button>
+  </div>
+  <p class="fine" id="quotaNote" aria-live="polite"></p>
+  <div id="quotaList"></div>
+  <button type="button" class="primary-btn" id="quotaEngine">Open Engine Room</button>
+</aside>
+<div id="historyScrim" class="scrim" hidden></div>
+<aside id="historyDrawer" class="drawer" aria-label="Conversation history" hidden>
   <div class="drawer-head">
     <div><p class="eyebrow">History</p><h2>Conversations</h2></div>
-    <button type="button" class="quiet-btn" id="historyClose">Close</button>
+    <button type="button" class="icon-btn" id="historyClose" aria-label="Close history"></button>
   </div>
   <button type="button" class="primary-btn" id="historyNewChat">+ New chat</button>
-  <div class="activity-search">
-    <span aria-hidden="true">⌕</span>
+  <div class="search-box">
+    <span id="historySearchIcon" aria-hidden="true"></span>
     <label class="sr" for="historySearch">Search history</label>
-    <input id="historySearch" type="search" placeholder="Search conversations...">
+    <input id="historySearch" type="search" placeholder="Search conversations">
   </div>
   <p class="fine" id="historyNote" aria-live="polite"></p>
   <div id="historyList"></div>
-  <p class="fine">Opening a conversation loads its messages and restores its workspace.</p>
 </aside>
 <section id="voiceOverlay" class="voice-overlay" aria-label="Voice interface" hidden>
   <div class="voice-top"><strong>NEXUS</strong>
     <button type="button" class="icon-btn" id="voiceClose" aria-label="Close voice"></button></div>
   <div class="voice-center">
     <div class="voice-orb" id="voiceOrb" data-state="idle" aria-hidden="true">
-      <span class="ring r1"></span><span class="ring r2"></span>
-      <span class="core"><i></i></span>
+      <span class="ring r1"></span><span class="ring r2"></span><span class="core"><i></i></span>
     </div>
     <h2 id="voiceState">I'm listening.</h2>
     <div class="waveform voice-wave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -79,44 +122,33 @@
   </div>
 </section>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-<template id="conversationTemplate">
-  <div class="conversation">
-    <div class="conversation-head">
-      <div class="conversation-title">
-        <span class="mini-orb" aria-hidden="true"><span></span></span>
-        <div><strong id="conversationTitle">NEXUS</strong><small id="conversationState">Available</small></div>
-      </div>
-      <span><button type="button" class="quiet-btn" id="conversationHistory">History</button>
-      <button type="button" class="quiet-btn" id="conversationHome">Home</button></span>
+<template id="composerTemplate">
+  <form class="composer" aria-label="Message NEXUS">
+    <div class="composer-top" hidden>
+      <span class="mode-pill" data-mode-pill hidden></span>
+      <span class="attach-chip" data-attach-chip hidden></span>
     </div>
-    <div id="messages" class="messages" aria-live="polite"></div>
-    <div class="chips" aria-label="Suggested prompts">
-      <button data-chip-mode="research" data-chip-prompt="Research: ">Research</button>
-      <button data-chip-mode="browser" data-chip-prompt="Browser task: ">Browser task</button>
-      <button data-chip-mode="dev" data-chip-prompt="Build app: ">Build app</button>
-    </div>
-    <form id="composer" class="composer pill-composer">
-      <span class="mode-pill" id="composerMode" hidden></span>
-      <label class="sr" for="composerInput">Message NEXUS</label>
-      <textarea id="composerInput" rows="1" placeholder="Ask, create, learn, or get something done..."></textarea>
-      <div class="composer-row">
-        <span class="composer-tools">
-          <button type="button" class="icon-btn" id="composerAttach" aria-label="Attach image" title="Attach image (PNG, JPEG or WebP, max 1.5MB)"></button>
-          <small id="composerAttachName"></small>
-          <label class="sr" for="modelSelect">Model routing</label>
-          <select id="modelSelect" class="model-select" aria-label="Model routing">
-            <option value="">Auto (Best Free)</option>
-          </select>
-        </span>
-        <span class="composer-tools">
-          <small id="composerNote"></small>
-          <button type="button" class="icon-btn" id="composerMic" aria-label="Voice input" title="Voice input"></button>
-          <button type="submit" class="send-btn" id="composerSend" aria-label="Send" disabled></button>
-        </span>
+    <div class="composer-main">
+      <div class="plus-wrap">
+        <button type="button" class="icon-btn plus-btn" data-plus aria-haspopup="menu" aria-expanded="false" aria-label="Attach image or choose a tool" title="Attach image / tools"></button>
+        <div class="plus-menu" data-plus-menu role="menu" hidden>
+          <button type="button" role="menuitem" data-attach>Attach image</button>
+          <button type="button" role="menuitem" data-chip-mode="research" data-chip-prompt="Research: ">Research</button>
+          <button type="button" role="menuitem" data-chip-mode="browser" data-chip-prompt="Browser task: ">Browser task</button>
+          <button type="button" role="menuitem" data-chip-mode="dev" data-chip-prompt="Build app: ">Build app</button>
+        </div>
       </div>
-      <input type="file" id="composerFile" class="sr" accept="image/png,image/jpeg,image/webp" aria-label="Choose an image to attach">
-    </form>
-  </div>
+      <label class="sr">Message NEXUS</label>
+      <textarea rows="1" placeholder="Ask, create, learn, or get something done..."></textarea>
+      <div class="model-wrap">
+        <button type="button" class="model-btn" data-model-btn aria-haspopup="listbox" aria-expanded="false" aria-label="Model routing"></button>
+        <div class="model-menu" data-model-menu role="listbox" aria-label="Model routing" hidden></div>
+      </div>
+      <button type="button" class="action-btn" data-action aria-label="Voice input"></button>
+    </div>
+    <p class="composer-note" data-note aria-live="polite"></p>
+    <input type="file" class="sr" data-file accept="image/png,image/jpeg,image/webp" aria-label="Choose an image to attach">
+  </form>
 </template>
 <script type="module" src="./app.js"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{})</script>

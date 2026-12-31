@@ -131,7 +131,7 @@ export function renderMarkdown(text) {
       i++;
       out.push(`<div class="code-block"><div class="code-head"><span>${lang || "code"}</span>` +
         `<button type="button" class="code-copy" data-copy-code>Copy code</button></div>` +
-        `<pre><code>${buf.join("\n")}</code></pre></div>`);
+        `<pre><code>${highlightCode(buf.join("\n"))}</code></pre></div>`);
       continue;
     }
     const tableHead = /^\|.*\|\s*$/.test(line) && i + 1 < lines.length &&
@@ -164,6 +164,45 @@ export function renderMarkdown(text) {
   return out.join("");
 }
 
+// Lightweight syntax highlighting over already-escaped code. Tokens are
+// wrapped in spans; no raw HTML from the model can survive escapeHtml.
+export function highlightCode(escaped) {
+  return escaped.replace(
+    /(\/\/[^\n]*|#[^\n]*)|(&quot;[^&]*?&quot;|'[^'\n]*')|\b(const|let|var|function|return|if|else|for|while|class|import|from|export|new|await|async|def|print|True|False|None|null|true|false)\b|\b(\d+(?:\.\d+)?)\b/g,
+    (m, comment, str, kw, num) => comment ? `<span class="tok-c">${m}</span>`
+      : str ? `<span class="tok-s">${m}</span>`
+      : kw ? `<span class="tok-k">${m}</span>`
+      : `<span class="tok-n">${m}</span>`);
+}
+
+// Quota reset countdown for windows we can compute honestly. Unknown
+// windows return null; the UI then shows the documented reset text only.
+export function quotaResetIn(quotaReset, now = new Date()) {
+  const text = String(quotaReset || "").toLowerCase();
+  let target = null;
+  if (/00:00 utc|midnight utc|daily \(utc\)/.test(text))
+    target = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  else if (/1st of month|monthly/.test(text))
+    target = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  else if (/midnight pacific/.test(text)) {
+    // Pacific midnight is 07:00 or 08:00 UTC depending on DST; use the
+    // Intl-resolved offset for today rather than guessing.
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles",
+      hour: "numeric", hourCycle: "h23" }).formatToParts(now);
+    const hourPT = Number(parts.find(x => x.type === "hour")?.value || 0);
+    const offsetH = ((now.getUTCHours() - hourPT) + 24) % 24;
+    target = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(),
+      offsetH) + (hourPT === 0 ? 86400000 : 0);
+    if (target <= now.getTime()) target += 86400000;
+  }
+  if (!target) return null;
+  const ms = target - now.getTime();
+  if (ms <= 0) return null;
+  const d = Math.floor(ms / 86400000), h = Math.floor(ms % 86400000 / 3600000),
+    m = Math.floor(ms % 3600000 / 60000);
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
 // ---- Thread-keyed conversation store ----
 // Transcripts are keyed by threadId so switching threads can never show
 // another thread's messages. Persisted to localStorage by the caller;
@@ -189,7 +228,7 @@ export function createThreadStore(saved = []) {
     create(title = "New chat", now = Date.now()) {
       const id = `local_${now.toString(36)}_${(counter++).toString(36)}`;
       const t = { id, title, messages: [], createdAt: now, updatedAt: now,
-        pinned: false, archived: false, target: "chat" };
+        pinned: false, archived: false, target: "chat", mode: "inline", workspaceState: null };
       threads.set(id, t);
       return t;
     },

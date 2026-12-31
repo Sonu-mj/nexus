@@ -2,23 +2,25 @@ import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
 import { api, live, login, logout, hasSession } from "./api.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
-  titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl } from "./companion-core.js";
+  titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
+  quotaResetIn } from "./companion-core.js";
 import { icon } from "./icons.js";
 
+const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const loadThreads = () => { try { return JSON.parse(localStorage.getItem("nexus_threads") || "[]"); } catch { return []; } };
 const threads = createThreadStore(loadThreads());
 let activeThreadId = localStorage.getItem("nexus_active_thread") || null;
 if (!threads.get(activeThreadId)) {
-  const first = threads.list()[0] || threads.create("Inbox search (sample)");
-  if (!first.messages.length) first.messages.push(
-    { role: "assistant", text: "This thread stays with you when the workspace expands." },
-    { role: "user", text: "Search my inbox for NEXUS, read-only." },
-    { role: "assistant", text: "Sample result: 51 rows observed. The browser workspace shows each verified step." });
+  const first = threads.list()[0] || threads.create("New chat");
   activeThreadId = first.id;
 }
-const activeThread = () => threads.get(activeThreadId);
+// Temporary / incognito thread: memory only, never persisted, never
+// given a backend conversation id.
+let incognitoThread = null, preIncognitoId = null;
+const activeThread = () => incognitoThread || threads.get(activeThreadId);
 const persistThreads = () => {
+  if (incognitoThread) return;
   try {
     localStorage.setItem("nexus_threads", JSON.stringify(threads.serialize()));
     localStorage.setItem("nexus_active_thread", activeThreadId);
@@ -31,16 +33,16 @@ const state = {
   conversationVisible: true,
   engineTab: params.get("tab") || "overview",
   composerMode: null,
-  running: 0
+  running: 0,
+  model: { provider: "", model: "", label: "Auto", tier: "Best Free" }
 };
 if (!state.mode) state.mode = getWorkspace(state.view).defaultMode;
 state.conversationVisible = state.mode !== "full";
+if (state.view === "chat" && !activeThread().messages.length) state.view = "home";
 
-const shell = document.querySelector("#shell");
-const conversationSlot = document.querySelector("#conversationSlot");
-const workspaceSlot = document.querySelector("#workspaceSlot");
-const fab = document.querySelector("#conversationFab");
-const toastEl = document.querySelector("#toast");
+const shell = $("#shell"), workspaceSlot = $("#workspaceSlot"),
+  heroSlot = $("#heroSlot"), threadCol = $("#threadCol"),
+  messagesEl = $("#messages"), fab = $("#conversationFab"), toastEl = $("#toast");
 let toastTimer = null;
 function toast(text) {
   toastEl.textContent = text; toastEl.hidden = false;
@@ -48,18 +50,13 @@ function toast(text) {
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4200);
 }
 
-// One conversation DOM node for the whole session; transcripts are
-// keyed by threadId inside the store, so switching threads swaps the
-// message list, never mixes it.
-const conversationNode = document.querySelector("#conversationTemplate").content.firstElementChild.cloneNode(true);
-conversationSlot.append(conversationNode);
-const messagesEl = conversationNode.querySelector("#messages");
-const composerInput = conversationNode.querySelector("#composerInput");
-const composerSend = conversationNode.querySelector("#composerSend");
-const composerNote = conversationNode.querySelector("#composerNote");
-const modelSelect = conversationNode.querySelector("#modelSelect");
-conversationNode.querySelector("#composerAttach").innerHTML = icon("paperclip");
-conversationNode.querySelector("#composerMic").innerHTML = icon("mic");
+// ---- Shared composer: one node, moved home -> chat -> split ----
+const composer = $("#composerTemplate").content.firstElementChild.cloneNode(true);
+const composerInput = composer.querySelector("textarea");
+const actionBtn = composer.querySelector("[data-action]");
+const noteEl = composer.querySelector("[data-note]");
+const fileInput = composer.querySelector("[data-file]");
+composer.querySelector("[data-plus]").innerHTML = icon("plus", 20);
 
 const attribution = m => {
   if (!m.meta?.provider) return "";
@@ -74,26 +71,25 @@ const attribution = m => {
 function renderMessages(stick = false) {
   const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
   const msgs = activeThread().messages;
-  conversationNode.querySelector("#conversationTitle").textContent = activeThread().title || "NEXUS";
-  messagesEl.innerHTML = msgs.map((m, i) => {
+  $("#topbarTitle").textContent = state.view === "home" ? "NEXUS" : (activeThread().title || "NEXUS");
+  messagesEl.innerHTML = (msgs.length ? "" :
+    `<div class="thread-empty">Your conversation stays here while the workspace works beside it.</div>`) +
+    msgs.map((m, i) => {
     if (m.kind === "auth") return `<div class="msg alert" role="alert">
       ${icon("alert", 18)}<div><strong>Sign in needed</strong><p>${escapeHtml(m.text)}</p>
       <button type="button" class="primary-btn" data-signin>Sign in</button></div></div>`;
     const body = m.role === "assistant"
       ? (m.text ? renderMarkdown(m.text) : `<span class="shimmer" aria-label="Working"></span>`) +
-        (m.statusText ? `<div class="msg-status">${escapeHtml(m.statusText)}</div>` : "")
+        (m.statusText ? `<div class="msg-status"><span class="status-chip">${escapeHtml(m.statusText)}</span></div>` : "")
       : escapeHtml(m.text).replace(/\n/g, "<br>");
     const actions = m.status === "working" ? "" : `<div class="msg-actions">
       <button type="button" data-msg-action="copy" data-i="${i}" aria-label="Copy message">${icon("copy", 15)} Copy</button>
       ${m.role === "assistant" ? `<button type="button" data-msg-action="regenerate" data-i="${i}">${icon("refresh", 15)} Regenerate</button>` : ""}
       ${m.role === "user" ? `<button type="button" data-msg-action="edit" data-i="${i}">${icon("edit", 15)} Edit prompt</button>` : ""}
     </div>`;
-    return `<div class="msg ${m.role}"><small>${m.role === "user" ? "You" : "NEXUS"}</small>
-      <div class="msg-body">${body}</div>${attribution(m)}${actions}</div>`;
+    return `<div class="msg ${m.role}"><div class="msg-body">${body}</div>${attribution(m)}${actions}</div>`;
   }).join("");
-  // Sign in goes straight to Providers & Settings (Engine Room gate),
-  // where the admin-token form creates the revocable session. My space
-  // buried it behind a collapsed Security row, so users saw nothing.
+  // Sign in goes straight to Providers & Settings (Engine Room gate).
   messagesEl.querySelectorAll("[data-signin]").forEach(b => b.onclick = () => ctx.open("engine"));
   messagesEl.querySelectorAll("[data-copy-code]").forEach(b => b.onclick = async () => {
     const code = b.closest(".code-block")?.querySelector("code")?.textContent || "";
@@ -107,15 +103,24 @@ function renderMessages(stick = false) {
       try { await navigator.clipboard.writeText(m.text); toast("Copied."); }
       catch { toast("Copy failed in this browser."); }
     }
-    if (b.dataset.msgAction === "edit") { prefillComposer(m.text); }
+    if (b.dataset.msgAction === "edit") prefillComposer(m.text);
     if (b.dataset.msgAction === "regenerate") {
       const prevUser = [...msgs.slice(0, i)].reverse().find(x => x.role === "user");
       if (prevUser) send(prevUser.text);
     }
   });
   if (stick || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
-  updateSendButton();
+  updateScrollBottom();
+  updateActionButton();
 }
+const scrollBottomBtn = $("#scrollBottom");
+scrollBottomBtn.innerHTML = icon("arrowDown", 18);
+function updateScrollBottom() {
+  const far = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 240;
+  scrollBottomBtn.hidden = !far || state.view === "home";
+}
+messagesEl.addEventListener("scroll", updateScrollBottom);
+scrollBottomBtn.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateScrollBottom(); };
 
 // Per-request reply slots (companion-core): concurrent sends completing
 // out of order can never overwrite each other.
@@ -125,13 +130,13 @@ async function send(text, attachment = null) {
   const clean = String(text || "").trim();
   if ((clean || attachment) && thread.messages.every(m => m.role !== "user"))
     thread.title = titleFromPrompt(clean || attachment.name);
+  if (state.view === "home") { state.view = "chat"; state.mode = "inline"; render(); }
   threads.touch(thread.id); persistThreads(); renderRailHistory();
-  const [provider, model] = (modelSelect.value || "").split("|");
   const ctrl = new AbortController();
   abortCurrent = ctrl;
-  state.running++; updateSendButton();
+  state.running++; updateActionButton();
   try {
-    if (hasSession() && !thread.liveId && !attachment) {
+    if (hasSession() && !thread.liveId && !attachment && !incognitoThread) {
       try {
         const created = await live.createConversation(thread.title);
         thread.liveId = created.conversation?.id || null;
@@ -141,8 +146,10 @@ async function send(text, attachment = null) {
       chatStream: live.chatStream, vision: live.vision, hasSession,
       render: () => { renderMessages(true); persistThreads(); } });
     return await sender(text, attachment, {
-      provider: provider || undefined, model: model || undefined,
-      conversationId: thread.liveId || undefined, signal: ctrl.signal });
+      provider: state.model.provider || undefined,
+      model: state.model.model || undefined,
+      conversationId: incognitoThread ? undefined : (thread.liveId || undefined),
+      signal: ctrl.signal });
   } finally {
     state.running = Math.max(0, state.running - 1);
     if (abortCurrent === ctrl) abortCurrent = null;
@@ -151,105 +158,156 @@ async function send(text, attachment = null) {
   }
 }
 
-function updateSendButton() {
-  const hasText = composerInput.value.trim().length > 0 ||
-    conversationNode.querySelector("#composerFile").files.length > 0;
+// Action button morphs: mic (empty) -> send (text) -> stop (streaming).
+function updateActionButton() {
+  const hasText = composerInput.value.trim().length > 0 || fileInput.files.length > 0;
   const stopping = state.running > 0 && !hasText;
-  composerSend.innerHTML = icon(stopping ? "stop" : "send", 18);
-  composerSend.disabled = !hasText && !stopping;
-  composerSend.classList.toggle("is-active", hasText);
-  composerSend.classList.toggle("is-stop", stopping);
-  composerSend.setAttribute("aria-label", stopping ? "Stop" : "Send");
-  composerSend.type = stopping ? "button" : "submit";
+  actionBtn.innerHTML = icon(stopping ? "stop" : hasText ? "arrowUp" : "mic", 19);
+  actionBtn.classList.toggle("is-send", hasText && !stopping);
+  actionBtn.classList.toggle("is-stop", stopping);
+  actionBtn.setAttribute("aria-label", stopping ? "Stop" : hasText ? "Send" : "Voice input");
+  actionBtn.title = stopping ? "Stop" : hasText ? "Send" : "Voice input";
+  composer.classList.toggle("is-multiline",
+    composerInput.value.includes("\n") || composerInput.scrollHeight > 52);
 }
 function autoGrow() {
   composerInput.style.height = "auto";
-  composerInput.style.height = Math.min(composerInput.scrollHeight, 160) + "px";
+  composerInput.style.height = Math.min(composerInput.scrollHeight, 144) + "px"; // up to 6 lines
 }
 function prefillComposer(text, mode = null) {
   composerInput.value = text;
   setComposerMode(mode);
-  autoGrow(); updateSendButton(); composerInput.focus();
+  autoGrow(); updateActionButton(); composerInput.focus();
 }
 function setComposerMode(mode) {
   state.composerMode = mode;
-  const pill = conversationNode.querySelector("#composerMode");
+  const pill = composer.querySelector("[data-mode-pill]");
   pill.hidden = !mode;
   pill.innerHTML = mode ? `${escapeHtml(mode)} <button type="button" aria-label="Clear mode">${icon("x", 13)}</button>` : "";
+  syncComposerTop();
   const clear = pill.querySelector("button");
   if (clear) clear.onclick = () => setComposerMode(null);
 }
-
-conversationNode.querySelector("#composer").addEventListener("submit", async e => {
+function syncComposerTop() {
+  const top = composer.querySelector(".composer-top");
+  top.hidden = composer.querySelector("[data-mode-pill]").hidden &&
+    composer.querySelector("[data-attach-chip]").hidden;
+}
+composer.addEventListener("submit", async e => {
   e.preventDefault();
-  const fileInput = conversationNode.querySelector("#composerFile");
   const f = fileInput.files[0];
   let attachment = null;
   if (f) {
     const check = validateAttachment(f);
-    if (!check.ok) { composerNote.textContent = check.error; return; }
+    if (!check.ok) { noteEl.textContent = check.error; return; }
     try { attachment = { name: f.name, type: f.type, size: f.size, imageDataUrl: await readImageDataUrl(f) }; }
-    catch (err) { composerNote.textContent = err.message; return; }
+    catch (err) { noteEl.textContent = err.message; return; }
   }
   const text = composerInput.value;
+  if (!text.trim() && !attachment) return;
   composerInput.value = ""; fileInput.value = "";
-  conversationNode.querySelector("#composerAttachName").textContent = "";
-  composerNote.textContent = ""; autoGrow(); updateSendButton();
+  composer.querySelector("[data-attach-chip]").hidden = true;
+  noteEl.textContent = ""; autoGrow(); syncComposerTop(); updateActionButton();
+  const mode = state.composerMode;
+  if (mode && getWorkspace(mode)) { ctx.open(mode); }
   send(text, attachment);
 });
-composerSend.addEventListener("click", () => {
-  if (composerSend.classList.contains("is-stop") && abortCurrent) abortCurrent.abort();
+actionBtn.addEventListener("click", () => {
+  if (actionBtn.classList.contains("is-stop") && abortCurrent) { abortCurrent.abort(); return; }
+  if (actionBtn.classList.contains("is-send")) { composer.requestSubmit(); return; }
+  openVoice();
 });
-composerInput.addEventListener("input", () => { autoGrow(); updateSendButton(); });
+composerInput.addEventListener("input", () => { autoGrow(); updateActionButton(); });
 composerInput.addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    conversationNode.querySelector("#composer").requestSubmit();
-  }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composer.requestSubmit(); }
 });
-const composerFile = conversationNode.querySelector("#composerFile");
-conversationNode.querySelector("#composerAttach").onclick = () => composerFile.click();
-composerFile.onchange = () => {
-  const f = composerFile.files[0];
-  const name = conversationNode.querySelector("#composerAttachName");
-  if (!f) { name.textContent = ""; updateSendButton(); return; }
-  const check = validateAttachment(f);
-  if (!check.ok) { composerFile.value = ""; name.textContent = ""; composerNote.textContent = check.error; }
-  else { name.textContent = f.name; composerNote.textContent = "Image ready. Sent only when you press send."; }
-  updateSendButton();
+// Plus menu: attach image or toggle a tool mode (never auto-sends).
+const plusBtn = composer.querySelector("[data-plus]");
+const plusMenu = composer.querySelector("[data-plus-menu]");
+plusBtn.onclick = () => {
+  plusMenu.hidden = !plusMenu.hidden;
+  plusBtn.setAttribute("aria-expanded", String(!plusMenu.hidden));
 };
-conversationNode.querySelector("#composerMic").onclick = () => openVoice();
-conversationNode.querySelector("#conversationHistory").addEventListener("click", () => openHistory());
-conversationNode.querySelector("#conversationHome").addEventListener("click", () => ctx.open("home"));
-// Quick-action chips toggle a mode pill + editable prefill; they never
-// fire a request by themselves.
-conversationNode.querySelectorAll("[data-chip-mode]").forEach(b =>
+composer.querySelector("[data-attach]").onclick = () => { plusMenu.hidden = true; fileInput.click(); };
+composer.querySelectorAll("[data-chip-mode]").forEach(b =>
   b.addEventListener("click", () => {
+    plusMenu.hidden = true;
     const mode = b.dataset.chipMode;
     if (state.composerMode === mode) { setComposerMode(null); return; }
     prefillComposer(b.dataset.chipPrompt, mode);
   }));
+fileInput.onchange = () => {
+  const f = fileInput.files[0];
+  const chip = composer.querySelector("[data-attach-chip]");
+  if (!f) { chip.hidden = true; syncComposerTop(); updateActionButton(); return; }
+  const check = validateAttachment(f);
+  if (!check.ok) { fileInput.value = ""; chip.hidden = true; noteEl.textContent = check.error; }
+  else {
+    chip.hidden = false;
+    chip.innerHTML = `${icon("paperclip", 14)} ${escapeHtml(f.name)}
+      <button type="button" aria-label="Remove image">${icon("x", 13)}</button>`;
+    chip.querySelector("button").onclick = () => {
+      fileInput.value = ""; chip.hidden = true; noteEl.textContent = "";
+      syncComposerTop(); updateActionButton();
+    };
+    noteEl.textContent = "Image ready. Sent only when you press send.";
+  }
+  syncComposerTop(); updateActionButton();
+};
+document.addEventListener("click", e => {
+  if (!composer.contains(e.target)) { plusMenu.hidden = true; modelMenu.hidden = true; }
+});
 
-// Model / routing selector: Auto (Best Free) default, manual picks are
-// verified-free registry entries only.
+// Model / routing selector inside the pill.
+const modelBtn = composer.querySelector("[data-model-btn]");
+const modelMenu = composer.querySelector("[data-model-menu]");
+let modelOptions = [];
+function renderModelBtn() {
+  modelBtn.innerHTML = `<span class="model-name">${escapeHtml(state.model.label)}</span>
+    <span class="model-tier">${escapeHtml(state.model.tier)}</span>${icon("chevronDown", 15)}`;
+}
+function renderModelMenu() {
+  const dot = o => o.cooldown ? "is-cooldown" : o.keyConfigured === false ? "is-off" : "is-ok";
+  modelMenu.innerHTML = `
+    <button type="button" role="option" aria-selected="${!state.model.provider}" data-model="">
+      <span class="status-dot is-ok"></span><span><strong>Auto</strong> <small>Best Free</small></span></button>
+    ${modelOptions.map(o => `
+    <button type="button" role="option" data-model="${escapeHtml(o.provider)}|${escapeHtml(o.model)}"
+      aria-selected="${state.model.provider === o.provider && state.model.model === o.model}">
+      <span class="status-dot ${dot(o)}"></span>
+      <span><strong>${escapeHtml(o.provider)}</strong> <small>${escapeHtml(o.model)}${o.cooldown ? " - cooling down" : ""}</small></span>
+    </button>`).join("")}`;
+  modelMenu.querySelectorAll("[data-model]").forEach(b => b.onclick = () => {
+    const [provider, model] = (b.dataset.model || "").split("|");
+    state.model = provider
+      ? { provider, model, label: provider, tier: model }
+      : { provider: "", model: "", label: "Auto", tier: "Best Free" };
+    modelMenu.hidden = true; renderModelBtn(); composerInput.focus();
+  });
+}
+modelBtn.onclick = () => {
+  renderModelMenu();
+  modelMenu.hidden = !modelMenu.hidden;
+  modelBtn.setAttribute("aria-expanded", String(!modelMenu.hidden));
+};
+renderModelBtn();
 async function loadModelOptions() {
   try {
     const m = await live.models();
-    const seen = new Set(), opts = [];
+    const seen = new Set();
     for (const r of (m.ranked || [])) {
       const key = `${r.provider}|${r.model}`;
       if (seen.has(key) || !r.keyConfigured) continue;
-      seen.add(key); opts.push(r);
-      if (opts.length >= 24) break;
+      seen.add(key); modelOptions.push(r);
+      if (modelOptions.length >= 24) break;
     }
-    modelSelect.innerHTML = `<option value="">Auto (Best Free)</option>` +
-      opts.map(r => `<option value="${escapeHtml(r.provider)}|${escapeHtml(r.model)}">${escapeHtml(r.provider)} · ${escapeHtml(r.model)}</option>`).join("");
   } catch { /* Auto stays available offline */ }
 }
 
 async function openThread(id) {
   const t = threads.get(id);
   if (!t) return;
+  incognitoThread = null; syncIncognito();
   activeThreadId = id; persistThreads();
   if (t.liveId && hasSession() && !t.messages.length) {
     try {
@@ -260,14 +318,21 @@ async function openThread(id) {
     } catch { toast("Could not load that conversation from the backend."); }
   }
   closeHistory(); closeRailMobile();
-  ctx.open(t.target && getWorkspace(t.target) ? t.target : "chat");
-  renderMessages(true); renderRailHistory();
+  // Restore the thread's own workspace + mode with its transcript.
+  const target = t.target && getWorkspace(t.target) ? t.target : "chat";
+  state.view = t.messages.length || target !== "chat" ? target : "home";
+  state.mode = MODES.includes(t.mode) ? t.mode : getWorkspace(state.view).defaultMode;
+  state.conversationVisible = state.mode !== "full";
+  render(); renderMessages(true); renderRailHistory();
 }
 function newChat() {
+  incognitoThread = null; syncIncognito();
   const t = threads.create("New chat");
   activeThreadId = t.id; persistThreads();
   closeHistory(); closeRailMobile();
-  ctx.open("chat"); renderMessages(true); renderRailHistory();
+  state.view = "home"; state.mode = "inline"; state.conversationVisible = true;
+  setComposerMode(null);
+  render(); renderMessages(true); renderRailHistory();
   composerInput.focus();
 }
 
@@ -279,12 +344,22 @@ const ctx = {
   setEngineTab(tab) { state.engineTab = tab; syncUrl(); },
   open(id) {
     if (!getWorkspace(id)) return;
+    const t = activeThread();
+    if (t && !incognitoThread) { t.target = id; }
     state.view = id;
     state.mode = getWorkspace(id).defaultMode;
+    if (t && !incognitoThread) t.mode = state.mode;
     state.conversationVisible = state.mode !== "full";
+    persistThreads();
     render();
   },
-  setMode(mode) { if (MODES.includes(mode)) { state.mode = mode; render(); } },
+  setMode(mode) {
+    if (!MODES.includes(mode)) return;
+    state.mode = mode;
+    const t = activeThread();
+    if (t && !incognitoThread) { t.mode = mode; persistThreads(); }
+    render();
+  },
   toggleConversation() { state.conversationVisible = !state.conversationVisible; render(); },
   openHistory() { openHistory(); },
   openVoice() { openVoice(); },
@@ -306,61 +381,217 @@ function syncUrl() {
   history.replaceState(null, "", url);
 }
 function render() {
+  const home = state.view === "home";
   document.body.className = `view-${state.view}`;
   shell.className = `shell mode-${state.mode}${state.conversationVisible ? "" : " conversation-hidden"}`;
-  const showFab = state.view !== "home" && !state.conversationVisible;
+  heroSlot.hidden = !home;
+  threadCol.hidden = home || !state.conversationVisible;
+  const split = state.mode === "split" && !home;
+  workspaceSlot.hidden = home || state.view === "chat";
+  $("#splitDivider").hidden = !split || !state.conversationVisible;
+  // The exact same composer node: hero center on home, docked otherwise.
+  (home ? $("#heroComposerSlot") : $("#dockComposerSlot")).append(composer);
+  composerInput.placeholder = home && window.innerWidth >= 768
+    ? "Ask, create, learn, or get something done..." : "Ask NEXUS...";
+  const showFab = !home && !state.conversationVisible;
   fab.hidden = !showFab;
+  fab.innerHTML = `${icon("chat", 17)} Conversation`;
   fab.setAttribute("aria-expanded", String(state.conversationVisible));
-  fab.lastChild.textContent = state.conversationVisible ? " Hide conversation" : " Conversation";
-  workspaceSlot.innerHTML = "";
-  getWorkspace(state.view).render(workspaceSlot, ctx);
+  if (!workspaceSlot.hidden) {
+    workspaceSlot.innerHTML = "";
+    getWorkspace(state.view).render(workspaceSlot, ctx);
+  }
   document.querySelectorAll("[data-rail-open]").forEach(b => {
-    const active = b.dataset.railOpen === state.view ||
-      (b.dataset.railOpen === "chat" && state.view === "home");
+    const active = b.dataset.railOpen === state.view;
+    b.classList.toggle("is-active", active);
     if (active) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
+  $("#segChat").setAttribute("aria-selected", String(home));
+  $("#segTask").setAttribute("aria-selected", String(!home));
+  renderMessages();
   syncUrl();
 }
 fab.addEventListener("click", () => ctx.toggleConversation());
 
-// ---- Left rail (Gemini-style, collapsible 260px / 68px) ----
-const rail = document.querySelector("#sideRail");
-const railToggle = document.querySelector("#railToggle");
-const railScrim = document.querySelector("#railScrim");
-let railCollapsed = localStorage.getItem("nexus_rail") === "collapsed";
+// Resizable split divider (pointer + keyboard), width persisted.
+const divider = $("#splitDivider");
+const savedSplit = Number(localStorage.getItem("nexus_split_w"));
+if (savedSplit >= 300 && savedSplit <= 720)
+  shell.style.setProperty("--split-w", savedSplit + "px");
+divider.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  const startX = e.clientX, startW = threadCol.getBoundingClientRect().width;
+  const move = ev => {
+    const w = Math.max(300, Math.min(720, startW + ev.clientX - startX));
+    shell.style.setProperty("--split-w", w + "px");
+    localStorage.setItem("nexus_split_w", String(Math.round(w)));
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+});
+divider.addEventListener("keydown", e => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const cur = threadCol.getBoundingClientRect().width;
+  const w = Math.max(300, Math.min(720, cur + (e.key === "ArrowRight" ? 24 : -24)));
+  shell.style.setProperty("--split-w", w + "px");
+  localStorage.setItem("nexus_split_w", String(Math.round(w)));
+});
+
+// ---- Hero ----
+const hour = new Date().getHours();
+$("#heroGreeting").textContent = hour < 12 ? "Good morning. What's next?"
+  : hour < 17 ? "Good afternoon. What's next?" : "Good evening. What's next?";
+const suggestion = $("#suggestionPill");
+suggestion.innerHTML = `${icon("sparkles", 16)} Find some project ideas for my data science portfolio`;
+suggestion.onclick = () => prefillComposer("Find some project ideas for my data science portfolio");
+$("#segChat").onclick = () => { if (state.view !== "home") ctx.open("home"); };
+$("#segTask").onclick = () => ctx.open("activity");
+
+// ---- Provider pill + quota drawer (live health, resolved once) ----
+let healthData = null;
+async function loadHealth() {
+  try {
+    healthData = await live.health();
+    const ready = (healthData.providers || []).filter(p => p.keyConfigured && p.health === "ok").length;
+    $("#providerPillText").textContent = healthData.ok ? `${ready} Providers Ready` : "Backend unreachable";
+    $("#providerDot").className = "provider-dot " + (healthData.ok && ready ? "is-ok" : "is-off");
+    $("#heroNote").textContent = healthData.ok
+      ? (hasSession() ? "Live backend connected. Rs 0 guard on."
+        : "Backend available. Sign in from Providers & Settings for live data.")
+      : "Backend unreachable right now.";
+  } catch {
+    $("#providerPillText").textContent = "Backend unreachable";
+    $("#providerDot").className = "provider-dot is-off";
+    $("#heroNote").textContent = "Backend unreachable right now.";
+  }
+}
+const quotaDrawer = $("#quotaDrawer"), quotaScrim = $("#quotaScrim");
+$("#quotaClose").innerHTML = icon("x", 18);
+async function openQuota() {
+  quotaDrawer.hidden = false; quotaScrim.hidden = false;
+  const list = $("#quotaList"), note = $("#quotaNote");
+  list.innerHTML = `<p class="fine">Loading live providers...</p>`;
+  let providers = null;
+  if (hasSession()) {
+    try { providers = (await live.routerSettings()).providers; } catch {}
+  }
+  if (providers) {
+    note.textContent = "Live free-quota status. Remaining is observed usage (estimate); unknown stays unknown.";
+    list.innerHTML = providers.map(p => {
+      const used = p.quotaLimit?.unit === "tokens" ? p.usage.tokensEst : p.usage.requests;
+      const pct = p.quotaLimit ? Math.min(100, Math.round(used / p.quotaLimit.limit * 100)) : null;
+      const dot = p.disabled || p.ownerDisabled ? "is-off" : p.health === "cooldown" ? "is-cooldown"
+        : p.keyConfigured ? "is-ok" : "is-off";
+      const cd = quotaResetIn(p.quotaReset);
+      return `<article class="quota-row">
+        <div class="row between"><strong><span class="status-dot ${dot}"></span>${escapeHtml(p.id)}</strong>
+        <span class="status">${p.disabled ? "Disabled" : p.health === "cooldown" ? "Rate-limited" : p.keyConfigured ? "Healthy" : "Not connected"}</span></div>
+        ${pct != null ? `<div class="quota-meter" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${escapeHtml(p.id)} quota used"><span style="width:${pct}%"></span></div>
+        <small class="fine">${used.toLocaleString("en-IN")} / ${p.quotaLimit.limit.toLocaleString("en-IN")} ${p.quotaLimit.unit} this ${p.quotaLimit.window} (observed)</small>`
+        : `<small class="fine">${escapeHtml(p.quota)}</small>`}
+        <small class="fine">Resets ${escapeHtml(p.quotaReset)}${cd ? ` - in about ${cd}` : ""}</small>
+      </article>`;
+    }).join("");
+  } else {
+    const rows = healthData?.providers || [];
+    note.textContent = hasSession() ? "Quota detail unavailable right now."
+      : "Sign in for quota meters. Provider health below is live.";
+    list.innerHTML = rows.map(p => `<article class="quota-row">
+      <div class="row between"><strong><span class="status-dot ${p.keyConfigured && p.health === "ok" ? "is-ok" : "is-off"}"></span>${escapeHtml(p.id)}</strong>
+      <span class="status">${escapeHtml(p.connection)}</span></div>
+      <small class="fine">${p.modelCount} free models</small></article>`).join("") ||
+      `<p class="fine">No provider data yet.</p>`;
+  }
+}
+function closeQuota() { quotaDrawer.hidden = true; quotaScrim.hidden = true; }
+$("#providerPill").onclick = openQuota;
+$("#quotaClose").onclick = closeQuota;
+quotaScrim.onclick = closeQuota;
+$("#quotaEngine").onclick = () => { closeQuota(); ctx.open("engine"); };
+
+// ---- Incognito ----
+const incognitoBtn = $("#incognitoBtn");
+incognitoBtn.innerHTML = icon("eyeOff", 19);
+function syncIncognito() {
+  incognitoBtn.setAttribute("aria-pressed", String(Boolean(incognitoThread)));
+  incognitoBtn.classList.toggle("is-active", Boolean(incognitoThread));
+  $("#incognitoTag").hidden = !incognitoThread;
+}
+incognitoBtn.onclick = () => {
+  if (incognitoThread) {
+    incognitoThread = null;
+    activeThreadId = preIncognitoId && threads.get(preIncognitoId) ? preIncognitoId : activeThreadId;
+    state.view = activeThread().messages.length ? "chat" : "home";
+    state.mode = "inline";
+    toast("Temporary chat discarded. Nothing was saved.");
+  } else {
+    preIncognitoId = activeThreadId;
+    incognitoThread = { id: "incognito", title: "Temporary chat", messages: [],
+      pinned: false, archived: false, target: "chat", mode: "inline", updatedAt: Date.now() };
+    state.view = "home"; state.mode = "inline";
+    toast("Temporary chat: not saved, no backend conversation.");
+  }
+  syncIncognito(); render(); renderMessages(true); composerInput.focus();
+};
+
+// ---- Left rail: 56px collapsed / 260px expanded, drawer on mobile ----
+const rail = $("#sideRail"), railToggle = $("#railToggle"), railScrim = $("#railScrim");
+let railCollapsed = localStorage.getItem("nexus_rail") !== "expanded";
 function applyRail() {
   rail.classList.toggle("is-collapsed", railCollapsed);
-  railToggle.innerHTML = icon(railCollapsed ? "chevronRight" : "chevronLeft");
+  railToggle.innerHTML = `${icon("logo", 22)}<span class="rail-label">NEXUS</span>`;
   railToggle.setAttribute("aria-expanded", String(!railCollapsed));
   railToggle.setAttribute("aria-label", railCollapsed ? "Expand sidebar" : "Collapse sidebar");
   localStorage.setItem("nexus_rail", railCollapsed ? "collapsed" : "expanded");
 }
 railToggle.onclick = () => {
-  if (window.innerWidth <= 820) { closeRailMobile(); return; }
+  if (window.innerWidth < 768) { closeRailMobile(); return; }
   railCollapsed = !railCollapsed; applyRail();
 };
-function closeRailMobile() {
-  rail.classList.remove("is-open-mobile"); railScrim.hidden = true;
+function expandRail() {
+  if (window.innerWidth < 768) { rail.classList.add("is-open-mobile"); railScrim.hidden = false; }
+  else if (railCollapsed) { railCollapsed = false; applyRail(); }
 }
+function closeRailMobile() { rail.classList.remove("is-open-mobile"); railScrim.hidden = true; }
 railScrim.onclick = closeRailMobile;
-const railOpen = document.querySelector("#railOpen");
-railOpen.innerHTML = icon("chat");
+const railOpen = $("#railOpen");
+railOpen.innerHTML = icon("menu", 20);
 railOpen.onclick = () => { rail.classList.add("is-open-mobile"); railScrim.hidden = false; };
-document.querySelector("#newChatBtn").innerHTML = `${icon("plus")}<span>New chat</span>`;
-document.querySelector("#newChatBtn").onclick = newChat;
-const railLabels = { chat: ["chat", "Talk"], activity: ["activity", "Activity"],
-  memory: ["space", "My space"], engine: ["settings", "Providers & Settings"] };
+const railItem = (el, ic, label) => { el.innerHTML = `${icon(ic, 20)}<span class="rail-label">${label}</span>`; };
+railItem($("#newChatBtn"), "plus", "New chat");
+$("#newChatBtn").onclick = newChat;
+railItem($("#railSearchBtn"), "search", "Search");
+$("#railSearchBtn").onclick = () => { expandRail(); $("#railSearch").focus(); };
+railItem($("#workspacesBtn"), "grid", "Workspaces");
+const wsMenu = $("#workspacesMenu");
+const wsLabels = { research: ["search", "Research"], browser: ["history", "Browser task"],
+  dev: ["edit", "Build app"], activity: ["activity", "Activity"] };
+wsMenu.querySelectorAll("[data-open-view]").forEach(b => {
+  const [ic, label] = wsLabels[b.dataset.openView];
+  b.innerHTML = `${icon(ic, 17)} ${label}`;
+  b.onclick = () => { wsMenu.hidden = true; closeRailMobile(); ctx.open(b.dataset.openView); };
+});
+$("#workspacesBtn").onclick = () => {
+  wsMenu.hidden = !wsMenu.hidden;
+  $("#workspacesBtn").setAttribute("aria-expanded", String(!wsMenu.hidden));
+};
+document.addEventListener("click", e => {
+  if (!e.target.closest(".rail-menu-wrap")) wsMenu.hidden = true;
+});
+railItem($("#railHistoryBtn"), "clock", "Recent");
+$("#railHistoryBtn").onclick = () => { expandRail(); renderRailHistory(); };
+const railLabels = { files: ["folder", "Files"], engine: ["settings", "Providers & Settings"] };
 document.querySelectorAll("[data-rail-open]").forEach(b => {
-  const [ic, label] = railLabels[b.dataset.railOpen];
-  b.innerHTML = `${icon(ic)}<span>${label}</span>`;
+  if (railLabels[b.dataset.railOpen]) railItem(b, ...railLabels[b.dataset.railOpen]);
   b.onclick = () => { closeRailMobile(); ctx.open(b.dataset.railOpen); };
 });
-const themeToggle = document.querySelector("#themeToggle");
+const themeToggle = $("#themeToggle");
 function applyTheme() {
   const dark = document.documentElement.dataset.theme === "dark";
-  themeToggle.innerHTML = `${icon(dark ? "sun" : "moon")}<span>${dark ? "Light" : "Dark"} mode</span>`;
+  railItem(themeToggle, dark ? "sun" : "moon", dark ? "Light mode" : "Dark mode");
   themeToggle.setAttribute("aria-pressed", String(dark));
+  themeToggle.title = dark ? "Light mode" : "Dark mode";
 }
 themeToggle.onclick = () => {
   const dark = document.documentElement.dataset.theme === "dark";
@@ -371,7 +602,7 @@ themeToggle.onclick = () => {
 applyTheme(); applyRail();
 
 let railQuery = "";
-document.querySelector("#railSearch").addEventListener("input", e => {
+$("#railSearch").addEventListener("input", e => {
   railQuery = e.target.value.trim().toLowerCase(); renderRailHistory();
 });
 function threadGroups(query, showArchived) {
@@ -383,26 +614,53 @@ function threadGroups(query, showArchived) {
     ["Archived", visible.filter(t => t.archived)]].filter(([, items]) => items.length);
 }
 function renderRailHistory() {
-  const el = document.querySelector("#railHistory");
-  const groups = threadGroups(railQuery, false);
-  el.innerHTML = groups.length ? groups.map(([g, items]) => `
+  const el = $("#railHistory");
+  const groups = threadGroups(railQuery, true);
+  el.innerHTML = (groups.length ? groups.map(([g, items]) => `
     <p class="rail-group">${g}</p>
-    ${items.map(t => `<button type="button" class="rail-thread${t.id === activeThreadId ? " is-active" : ""}"
-      data-thread="${t.id}" ${t.id === activeThreadId ? 'aria-current="page"' : ""} title="${escapeHtml(t.title)}">
-      ${icon("chat", 16)}<span>${escapeHtml(t.title)}</span></button>`).join("")}`).join("")
-    : `<p class="fine rail-empty">No chats match.</p>`;
+    ${items.map(t => `<div class="rail-thread-row${t.id === activeThreadId && !incognitoThread ? " is-active" : ""}">
+      <button type="button" class="rail-thread" data-thread="${t.id}"
+        ${t.id === activeThreadId && !incognitoThread ? 'aria-current="page"' : ""} title="${escapeHtml(t.title)}">
+        ${icon("chat", 16)}<span>${escapeHtml(t.title)}</span></button>
+      <span class="rail-thread-actions">
+        <button type="button" data-rail-act="pin" data-id="${t.id}" aria-label="${t.pinned ? "Unpin" : "Pin"} ${escapeHtml(t.title)}" title="${t.pinned ? "Unpin" : "Pin"}">${icon("pin", 14)}</button>
+        <button type="button" data-rail-act="archive" data-id="${t.id}" aria-label="${t.archived ? "Restore" : "Archive"} ${escapeHtml(t.title)}" title="${t.archived ? "Restore" : "Archive"}">${icon("archive", 14)}</button>
+        <button type="button" data-rail-act="delete" data-id="${t.id}" aria-label="Delete ${escapeHtml(t.title)}" title="Delete">${icon("trash", 14)}</button>
+      </span></div>`).join("")}`).join("")
+    : `<p class="fine rail-empty">No chats match.</p>`) +
+    `<button type="button" class="rail-manage" id="railManage">Manage history</button>`;
   el.querySelectorAll("[data-thread]").forEach(b => b.onclick = () => openThread(b.dataset.thread));
+  el.querySelectorAll("[data-rail-act]").forEach(b => b.onclick = () => {
+    const t = threads.get(b.dataset.id), act = b.dataset.railAct;
+    if (!t) return;
+    const sync = patch => { if (t.liveId && hasSession())
+      live.updateConversation(t.liveId, patch).catch(() => toast("Backend sync failed; change kept on this device.")); };
+    if (act === "pin") { t.pinned = !t.pinned; sync({ pinned: t.pinned }); }
+    if (act === "archive") { t.archived = !t.archived; sync({ archived: t.archived }); }
+    if (act === "delete") {
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.title = "Click again to confirm delete"; toast("Click delete again to confirm."); return; }
+      if (t.liveId && hasSession()) live.deleteConversation(t.liveId).catch(() => toast("Backend delete failed."));
+      threads.remove(t.id);
+      if (activeThreadId === t.id) {
+        const next = threads.list()[0] || threads.create("New chat");
+        activeThreadId = next.id; state.view = "home"; state.mode = "inline"; render();
+      }
+    }
+    persistThreads(); renderRailHistory();
+  });
+  el.querySelector("#railManage").onclick = () => { closeRailMobile(); openHistory(); };
 }
 
-// ---- History drawer (same thread store, full actions) ----
-const drawer = document.querySelector("#historyDrawer");
-const scrim = document.querySelector("#historyScrim");
+// ---- History drawer: rename + full actions ----
+const drawer = $("#historyDrawer"), scrim = $("#historyScrim");
 let historyQuery = "", showArchived = false, confirmDelete = null, renaming = null;
 const historyNote = { text: "" };
+$("#historyClose").innerHTML = icon("x", 18);
+$("#historySearchIcon").innerHTML = icon("search", 16);
 function renderHistory() {
-  document.querySelector("#historyNote").textContent = historyNote.text;
+  $("#historyNote").textContent = historyNote.text;
   const groups = threadGroups(historyQuery, showArchived);
-  document.querySelector("#historyList").innerHTML = (groups.length ? groups.map(([g, items]) => `
+  $("#historyList").innerHTML = (groups.length ? groups.map(([g, items]) => `
     <h3 class="section-title">${g}</h3>
     <div class="list">${items.map(t => `
       <div class="list-item history-row">
@@ -412,7 +670,7 @@ function renderHistory() {
             <button class="primary-btn" type="submit">Save</button></form>`
           : `<button class="history-open" data-open-history="${t.id}">
                <strong>${escapeHtml(t.title)}</strong>
-               <small>${t.archived ? "Archived - " : ""}${t.liveId ? "Synced to backend" : "On this device"} - opens its messages</small></button>`}
+               <small>${t.archived ? "Archived - " : ""}${t.liveId ? "Synced to backend" : "On this device"} - opens its messages and workspace</small></button>`}
         <div class="task-actions">
           <button class="quiet-btn" data-h="pin" data-id="${t.id}">${t.pinned ? "Unpin" : "Pin"}</button>
           <button class="quiet-btn" data-h="rename" data-id="${t.id}">Rename</button>
@@ -428,7 +686,7 @@ function renderHistory() {
        ${showArchived ? "Hide archived" : "Show archived"}</button></div>`;
   drawer.querySelectorAll("[data-open-history]").forEach(b =>
     b.onclick = () => openThread(b.dataset.openHistory));
-  drawer.querySelectorAll("[data-h]").forEach(b => b.onclick = async () => {
+  drawer.querySelectorAll("[data-h]").forEach(b => b.onclick = () => {
     const t = threads.get(b.dataset.id), act = b.dataset.h;
     if (!t) return;
     const sync = patch => { if (t.liveId && hasSession())
@@ -447,7 +705,7 @@ function renderHistory() {
       historyNote.text = `Deleted: ${t.title}`;
       if (activeThreadId === t.id) {
         const next = threads.list()[0] || threads.create("New chat");
-        activeThreadId = next.id; renderMessages(true);
+        activeThreadId = next.id; state.view = "home"; state.mode = "inline"; render();
       }
     }
     persistThreads(); renderHistory(); renderRailHistory();
@@ -480,39 +738,38 @@ async function loadLiveHistory() {
 }
 function openHistory() {
   drawer.hidden = false; scrim.hidden = false;
-  document.body.classList.add("drawer-open");
   renderHistory(); loadLiveHistory();
-  document.querySelector("#historySearch").focus();
+  $("#historySearch").focus();
 }
-function closeHistory() {
-  drawer.hidden = true; scrim.hidden = true;
-  document.body.classList.remove("drawer-open");
-}
-document.querySelector("#historyClose").addEventListener("click", closeHistory);
-document.querySelector("#historyNewChat").addEventListener("click", newChat);
+function closeHistory() { drawer.hidden = true; scrim.hidden = true; }
+$("#historyClose").addEventListener("click", closeHistory);
+$("#historyNewChat").addEventListener("click", newChat);
 scrim.addEventListener("click", closeHistory);
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !drawer.hidden) closeHistory(); });
-document.querySelector("#historySearch").addEventListener("input", e => {
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!drawer.hidden) closeHistory();
+  if (!quotaDrawer.hidden) closeQuota();
+  closeRailMobile();
+});
+$("#historySearch").addEventListener("input", e => {
   historyQuery = e.target.value.trim().toLowerCase(); renderHistory();
 });
 if (params.get("history") === "open") openHistory();
 
-// ---- Voice interface: state reflects actual recognition ----
-const voiceOverlay = document.querySelector("#voiceOverlay");
-const voiceOrb = document.querySelector("#voiceOrb");
-const voiceState = document.querySelector("#voiceState");
-const voiceTranscript = document.querySelector("#voiceTranscript");
-const voiceNote = document.querySelector("#voiceNote");
-document.querySelector("#voiceClose").innerHTML = icon("x");
-document.querySelector("#voiceKeyboard").innerHTML = icon("keyboard", 22);
-document.querySelector("#voiceMic").innerHTML = icon("mic", 26);
-document.querySelector("#voiceStop").innerHTML = icon("stop", 20);
+// ---- Voice: waveform/orb reflect actual recognition state ----
+const voiceOverlay = $("#voiceOverlay"), voiceOrb = $("#voiceOrb"),
+  voiceState = $("#voiceState"), voiceTranscript = $("#voiceTranscript"),
+  voiceNote = $("#voiceNote");
+$("#voiceClose").innerHTML = icon("x", 20);
+$("#voiceKeyboard").innerHTML = icon("keyboard", 22);
+$("#voiceMic").innerHTML = icon("mic", 26);
+$("#voiceStop").innerHTML = icon("stop", 20);
 let recognition = null, voiceTranscriptText = "";
 function setVoice(stateName, label) {
   voiceOrb.dataset.state = stateName;
   voiceState.textContent = label;
-  document.querySelector("#voiceWave").classList.toggle("is-live", stateName === "listening");
-  document.querySelector("#voiceMic").classList.toggle("is-recording", stateName === "listening");
+  $("#voiceWave").classList.toggle("is-live", stateName === "listening");
+  $("#voiceMic").classList.toggle("is-recording", stateName === "listening");
 }
 function stopVoice(label = "Tap the mic to talk.") {
   if (recognition) { try { recognition.stop(); } catch {} recognition = null; }
@@ -522,7 +779,6 @@ function openVoice(sample = false) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR && !sample) { toast("Voice input is not supported in this browser. Type instead."); return; }
   voiceOverlay.hidden = false;
-  document.body.classList.add("drawer-open");
   if (sample) {
     setVoice("listening", "I'm listening.");
     voiceTranscript.textContent = "\u201CFind some project ideas for my data science portfolio...\u201D";
@@ -530,11 +786,7 @@ function openVoice(sample = false) {
   }
   startVoice();
 }
-function closeVoice() {
-  stopVoice();
-  voiceOverlay.hidden = true;
-  document.body.classList.remove("drawer-open");
-}
+function closeVoice() { stopVoice(); voiceOverlay.hidden = true; }
 function startVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
@@ -562,14 +814,13 @@ function startVoice() {
   try { recognition.start(); }
   catch { recognition = null; setVoice("idle", "Voice could not start."); }
 }
-document.querySelector("#voiceClose").addEventListener("click", closeVoice);
-document.querySelector("#voiceStop").addEventListener("click", () => stopVoice("Stopped."));
-document.querySelector("#voiceMic").addEventListener("click", () =>
+$("#voiceClose").addEventListener("click", closeVoice);
+$("#voiceStop").addEventListener("click", () => stopVoice("Stopped."));
+$("#voiceMic").addEventListener("click", () =>
   recognition ? stopVoice("Got it.") : startVoice());
-document.querySelector("#voiceKeyboard").addEventListener("click", () => {
+$("#voiceKeyboard").addEventListener("click", () => {
   const text = voiceTranscriptText;
   closeVoice();
-  ctx.open("chat");
   if (text) prefillComposer(text); else composerInput.focus();
 });
 document.addEventListener("keydown", e => {
@@ -577,8 +828,8 @@ document.addEventListener("keydown", e => {
 });
 if (params.get("voice") === "open") openVoice(true);
 
-renderMessages(true);
-renderRailHistory();
 render();
+renderRailHistory();
 loadModelOptions();
+loadHealth();
 loadLiveHistory();

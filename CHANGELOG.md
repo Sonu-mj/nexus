@@ -1,4 +1,20 @@
 # Changelog
+
+## 2026-12-31 - Minimal frontend rebuild
+- Ultra-clean design system: #F8F9FA + sky ambient glow, dark #131314/#1E1F20,
+  Plus Jakarta/Inter + JetBrains Mono, one 1.75px SVG icon set, no emoji/glyphs.
+- 100dvh shell, collapsible 56px/260px rail (logo, new, search, workspaces,
+  files, recent history, settings, avatar), provider-health pill + quota
+  drawer, incognito temporary chat.
+- Hero greeting + suggestion pill + shared 700px pill composer (plus menu,
+  model selector with quota dots, mic/send/stop morph) + Chat|Task switcher;
+  same composer node moves home -> chat -> split. Resizable split divider.
+- Thread-keyed history with workspace restore, streaming, markdown with
+  syntax highlighting, actions/attribution, auth banners, scroll-to-bottom.
+- Files/Library workspace (live /api/files), Engine Room Quotas tab with
+  reset countdowns. API keys stay Worker-secret only. Rs 0, legacy.html rollback.
+- Tests 241/241; desktop 1280 + mobile 375/390/430 screenshot/QA verified.
+
 ## 2026-12-31 production stabilization
 Blaze REMOVED completely (legacy full-access key unrevocable, no support chase), backup key-check canary, storage integrity/allocation, execution classification, release gate docs/scripts. Tests 193/193, Rs 0. See STABILIZATION.md.
 ## 2026-12-31 extension maintenance v1.4.0
