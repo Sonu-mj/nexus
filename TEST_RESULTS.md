@@ -215,3 +215,4 @@ maintenance pause assigns nothing + idempotency no duplicate,
 pairing migration preserves credential, signed release verifies and
 tampered version/hash/origin/archive rejected, interrupted-update
 recovery + optional permission explicit-only. Full suite 185/185.
+- 2026-12-31 dreamprompting retest: HTTP 429 again. Temporarily disabled from routing/catalog/discovery/health; explicit test 503 no call; secret + registry pending kept.

@@ -328,3 +328,6 @@ Queue-process backup failed Maximum call stack size exceeded: b64() spread the e
 Drive backup queue: upload live-passed 2026-12-31; stale backoff items cleared via Force Process Queue (force:true) or direct Run Encrypted Backup Now. OAuth blocked flag 0 in wrangler.toml.
 
 Daily Driver v1.0 (2026-12-31): freeze on, evaluation running from 2026-12-31, GET /api/daily-driver/status, POST feedback/skill, docs DAILY_DRIVER.md. Tests 212/212.
+
+## 31 Dec 2026 DreamPrompting disabled
+Retest HTTP 429 again. Temporarily disabled from routing/catalog/discovery; health disabled/modelCount 0; secret kept; registry disabled-temporarily-429-pending-live-test, tested=false. Re-enable only after successful explicit live test. Tests 212/212.

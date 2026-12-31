@@ -17,9 +17,8 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <pre id="out">Live backend: nexus-api.crazzyjadu.workers.dev - dynamic registry across Gemini, Groq, OpenRouter, Cohere, Z.AI, Cloudflare Workers AI free models.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
 <section class="card"><h2>Provider Management</h2>
-<input id="testprovider" placeholder="Provider, e.g. dreamprompting"><input id="testmodel" placeholder="Model, e.g. groq/openai/gpt-oss-20b">
+<input id="testprovider" placeholder="Provider, e.g. waterfall"><input id="testmodel" placeholder="Model, e.g. waterfall/free-smart">
 <button onclick="providerTestUI()">Test Provider (no fallback)</button>
-<button class="ghost" onclick="providerPreset('dreamprompting','groq/openai/gpt-oss-20b')">DreamPrompting</button>
 <button class="ghost" onclick="providerPreset('aclide','aclide')">Aclide</button>
 <button class="ghost" onclick="providerPreset('waterfall','waterfall/free-smart')">Waterfall</button>
 <pre id="testout">Explicit test calls exactly one provider+model. No fallback, no cache. Login required.</pre>

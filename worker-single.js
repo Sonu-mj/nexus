@@ -40,7 +40,7 @@ const PROVIDERS = {
   nabh: { env: "NABH_API_KEY", kind: "openai", endpoint: "https://api.nabh.cloud/v1/chat/completions", quotaReset: "monthly", quota: "Free plan 50 credits on signup + 50/month, 5 RPM, 500/day, no card; GPT-OSS 20B only" },
   meldport: { env: "MELDPORT_API_KEY", kind: "openai", endpoint: "https://api.meldport.com/v1/chat/completions", quotaReset: "00:00 UTC on 1st of month", quota: "Eligible accounts 3,000,000 free tokens/month shared across :free models; wallet fallback MUST stay off on account and key" },
   jamai: { env: "JAMAI_API_KEY", kind: "openai", endpoint: "https://api.jamaibase.com/api/v1/chat/completions", quotaReset: "monthly", quota: "Free plan ELLM-hosted chat tokens/month shared per organization (3M reported), no card; PAT + X-PROJECT-ID required" },
-  dreamprompting: { env: "DREAMPROMPTING_API_KEY", kind: "openai", endpoint: "https://dreamprompting.com/api/v1/chat/completions", quotaReset: "rolling 24h", quota: "Free account 5,000 requests + 500,000 tokens/24h, 100 req/min/IP, Google sign-in, no card" },
+  dreamprompting: { env: "DREAMPROMPTING_API_KEY", kind: "openai", disabled: true, disabledReason: "temporarily disabled 2026-12-31 after repeated HTTP 429 retests; secret kept, registry pending live test", endpoint: "https://dreamprompting.com/api/v1/chat/completions", quotaReset: "rolling 24h", quota: "Free account 5,000 requests + 500,000 tokens/24h, 100 req/min/IP, Google sign-in, no card" },
   waterfall: { env: "WATERFALL_API_KEY", kind: "openai", endpoint: "https://api.getwaterfall.org/v1/chat/completions", quotaReset: "community rate limits", quota: "Free Smart route, no card, no daily cap stated, 20 req/min, $0 credits; never switches to paid" },
   aclide: { env: "ACLIDE_API_KEY", kind: "responses", endpoint: "https://aclide.com/v1/responses", quotaReset: "5-hour session / week / month meters", quota: "Free EUR 0, no card, 1 API key, 20 RPM, API quota per 5h/week/month, max answer 8192 tokens, 3 images/request; at limit requests refused, nothing billed" },
 };
@@ -126,11 +126,8 @@ export const CATALOG = [
   { provider: "meldport", model: "mistral-medium-3.5:free", free: true, family: "Mistral", context: 262144, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 3 } },
   { provider: "meldport", model: "gpt-5.6-luna:free", free: true, family: "GPT", context: 272000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
   { provider: "meldport", model: "gpt-6-luna:free", free: true, family: "GPT", context: 262144, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
-  // DreamPrompting pinned free upstream ids from official api-docs; auto excluded.
-  { provider: "dreamprompting", model: "groq/openai/gpt-oss-120b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 4 } },
+  // DreamPrompting seeds removed while temporarily disabled (repeated 429); free gate + registry evidence kept for re-enable.
   { provider: "jamai", model: "ellm/Qwen/Qwen3.6-35B-A3B", free: true, family: "Qwen", openWeight: true, context: 262144, scores: { reasoning: 4, coding: 4, vision: 4, tool: 4, speed: 3 } },
-  { provider: "dreamprompting", model: "groq/openai/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
-  { provider: "dreamprompting", model: "google/gemini-3.1-flash-lite", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
   // ACLIDE: single routed model id "aclide" only (docs: keep name as-is); context unpublished, 128k seed estimate.
   // Waterfall: only free-smart route; context unpublished, 128k seed estimate, tool/vision unverified.
   { provider: "waterfall", model: "waterfall/free-smart", free: true, family: "Waterfall", context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 2, speed: 3 } },
@@ -252,7 +249,7 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://api.meldport.com/v1/models", { Authorization: "Bearer " + cleanKey(env.MELDPORT_API_KEY) });
     (d.data || []).forEach((m) => add("meldport", m.id, { context_length: m.context_length || m.context, pricing: m.pricing }));
   })().catch((e) => errors.meldport = e.message));
-  if (env.DREAMPROMPTING_API_KEY) jobs.push((async () => {
+  if (!PROVIDERS.dreamprompting.disabled && env.DREAMPROMPTING_API_KEY) jobs.push((async () => {
     const d = await fetchJson("https://dreamprompting.com/api/v1/models", { Authorization: "Bearer " + cleanKey(env.DREAMPROMPTING_API_KEY) });
     (d.data || d.models || []).forEach((m) => add("dreamprompting", typeof m === "string" ? m : m.id, { context_length: m.context_length || m.context }));
   })().catch((e) => errors.dreamprompting = e.message));
@@ -306,7 +303,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const w = WEIGHTS[taskType] || WEIGHTS.general;
   const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
-    .filter((m) => m.free && !providerRemoved(m.provider) && isVerifiedFree(m.provider, m.model))
+    .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && isVerifiedFree(m.provider, m.model))
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
     .map((m) => {
       const u = usageFor(m.provider, m.model);
@@ -476,7 +473,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
 function providerStatus(env) {
   const now = Date.now();
   return Object.keys(PROVIDERS).map((id) => {
-    const models = registry.models.filter((m) => m.provider === id).map((m) => {
+    const models = PROVIDERS[id].disabled ? [] : registry.models.filter((m) => m.provider === id).map((m) => {
       const u = usageFor(id, m.model);
       return { model: m.model, family: m.family || null, openWeight: Boolean(m.openWeight), source: m.source || "seed", context: m.context, scores: m.scores, cooldown: u.cooldownUntil > now,
         cooldownUntil: u.cooldownUntil > now ? new Date(u.cooldownUntil).toISOString() : null,
@@ -485,8 +482,9 @@ function providerStatus(env) {
     });
     const anyCooling = models.some((m) => m.cooldown);
     const conf = configured(env, id);
-    return { id, keyConfigured: conf, removed: Boolean(providerRemoved(id)), removedReason: providerRemoved(id)?.reason || null, connection: providerRemoved(id) ? "removed - " + providerRemoved(id).reason : conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
-      health: providerRemoved(id) ? "removed" : !conf ? "unknown" : anyCooling ? "cooldown" : "ok",
+    const secretConfigured = PROVIDERS[id].binding ? Boolean(env && env[PROVIDERS[id].binding]) : Boolean(env && PROVIDERS[id].env && env[PROVIDERS[id].env]);
+    return { id, keyConfigured: conf, secretConfigured, disabled: Boolean(PROVIDERS[id].disabled), disabledReason: PROVIDERS[id].disabledReason || null, removed: Boolean(providerRemoved(id)), removedReason: providerRemoved(id)?.reason || null, connection: providerRemoved(id) ? "removed - " + providerRemoved(id).reason : PROVIDERS[id].disabled ? "disabled temporarily - " + PROVIDERS[id].disabledReason : conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
+      health: providerRemoved(id) ? "removed" : PROVIDERS[id].disabled ? "disabled" : !conf ? "unknown" : anyCooling ? "cooldown" : "ok",
       quota: PROVIDERS[id].quota, quotaReset: PROVIDERS[id].quotaReset, freeEvidence: FREE_EVIDENCE[id], modelCount: models.length, models };
   });
 }
@@ -543,7 +541,7 @@ export const FREELLMAPI_REGISTRY = [
   ["meldport","integrated-tested-live","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
   ["blaze","removed","removed by user order 2026-12-31, legacy full-access key unrevocable, integration deleted, no support chase"],
   ["jamai","integrated-tested-live","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
-  ["dreamprompting","integrated-pending-secret","DREAMPROMPTING_API_KEY secret, OpenAI-compatible https://dreamprompting.com/api/v1, pinned free ids only, 5000 req + 500K tokens/24h no card"],
+  ["dreamprompting","disabled-temporarily-429-pending-live-test","DREAMPROMPTING_API_KEY secret kept, routing/catalog disabled 2026-12-31 after repeated HTTP 429 retests, pinned free ids only, registry pending live test"],
   ["waterfall","integrated-pending-live-test","WATERFALL_API_KEY secret, OpenAI-compatible https://api.getwaterfall.org/v1, waterfall/free-smart only, Free Smart no card 20 req/min"],
   ["silvr","blocked","Discord account must be 90 days old (Double Counter verify failed 2026-12-31, new account 0 days); no key, revisit with older Discord"],
   ["aclide","integrated-pending-live-test","ACLIDE_API_KEY secret, Responses https://aclide.com/v1/responses (no Chat Completions), model aclide only, Free EUR0 no card 20 RPM quota meters, nothing billed at limit"],
@@ -1157,6 +1155,8 @@ export async function modelChat(env, messages, opts = {}) {
   let taskType = opts.image ? "vision" : classifyTask(promptText, opts.taskType || "auto");
   if (cx.complexity === "simple" && taskType === "general") taskType = "fast"; // cheap-fast for trivia
   let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity });
+  if (opts.provider && PROVIDERS[opts.provider]?.disabled) return { ok: false, status: 503, explicit: Boolean(opts.noFallback), fallback: false,
+    provider: opts.provider, model: opts.model || null, error: "provider temporarily disabled: " + PROVIDERS[opts.provider].disabledReason, attempts: [] };
   if (opts.model) {
     const hit = registry.models.find((m) => m.model === opts.model && (!opts.provider || m.provider === opts.provider));
     if (!hit) return { ok: false, status: 400, explicit: Boolean(opts.noFallback), fallback: false,
@@ -2518,6 +2518,8 @@ export default {
           if (!provider || !model) return json(request,{ok:false,explicit:true,fallback:false,error:"provider and model required"},400);
           if (!PROVIDERS[provider] || providerRemoved(provider))
             return json(request,{ok:false,explicit:true,fallback:false,provider,model,error:"unknown or removed provider: "+provider},400);
+          if (PROVIDERS[provider].disabled)
+            return json(request,{ok:false,explicit:true,fallback:false,provider,model,error:"provider temporarily disabled: "+PROVIDERS[provider].disabledReason,attempts:[]},503);
           if (!isVerifiedFree(provider, model))
             return json(request,{ok:false,explicit:true,fallback:false,provider,model,error:"zero-cost guard blocked non-free model "+provider+"/"+model},400);
           const prompt = String(body.prompt || "Reply with exactly: NEXUS OK").slice(0, 500);

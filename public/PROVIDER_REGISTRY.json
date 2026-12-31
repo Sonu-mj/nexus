@@ -1060,13 +1060,13 @@
       "quota": "5000 req+500K tok/24h, 100/min/IP",
       "quotaShared": "unknown",
       "freeModels": "pinned groq/openai/gpt-oss-120b, groq/openai/gpt-oss-20b, google/gemini-3.1-flash-lite",
-      "reason": "secret configured; discovery 3 models ok; chat 429 rate_limited on all pinned ids 2026-12-30, fallback ok; retest pending",
+      "reason": "secret kept; discovery ok; chat HTTP 429 on pinned ids 2026-12-30 and retest 2026-12-31; routing/catalog temporarily disabled, registry pending live test",
       "official": "https://dreamprompting.com/api-docs",
       "envKey": "DREAMPROMPTING_API_KEY",
       "checked": "2026-12-30",
       "account": "Google sign-in no card",
       "verification": "verified-official",
-      "integration": "integrated-pending-live-test"
+      "integration": "disabled-temporarily-429-pending-live-test"
     },
     {
       "n": 51,

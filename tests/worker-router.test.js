@@ -183,24 +183,31 @@ test('aclide Responses adapter: exact model, input format, output_text, 402 quot
   } finally { globalThis.fetch = realFetch; }
 });
 
-test('explicit provider test: one provider only, pass reported, no fallback', async () => {
+test('dreamprompting temporarily disabled: no catalog/routing/discovery/call, secret+registry pending kept', async () => {
+  assert.equal(CATALOG.some(m => m.provider === 'dreamprompting'), false);
+  const env2 = { ...env }; env2['DREAMPROMPTING' + '_API_KEY'] = 'x';
+  assert.equal(rankModels('general', env2).some(m => m.provider === 'dreamprompting'), false);
+  assert.equal(isVerifiedFree('dreamprompting','groq/openai/gpt-oss-20b'), true); // free evidence kept for re-enable
   const calls = []; const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opt) => { const u = String(url);
-    if (u.includes('/models')) return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({data:[]}) };
-    calls.push(u);
-    return { ok:true, status:200, headers:{get:()=>null},
-      json: async()=>({ model:'groq/openai/gpt-oss-20b', choices:[{message:{content:'NEXUS OK'}}], usage:{total_tokens:5} }) }; };
+  globalThis.fetch = async (url) => { calls.push(String(url));
+    return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({data:[]}) }; };
   try {
+    const reg = await refreshRegistry(env2, true);
+    assert.equal(reg.models.some(m => m.provider === 'dreamprompting'), false);
+    assert.equal(calls.some(u => u.includes('dreamprompting.com')), false);
+    const h = await (await worker.fetch(req('/health'), env2)).json();
+    const dp = h.providers.find(x => x.id === 'dreamprompting');
+    assert.equal(dp.disabled, true); assert.equal(dp.health, 'disabled');
+    assert.equal(dp.modelCount, 0); assert.deepEqual(dp.models, []);
+    assert.equal(dp.secretConfigured, true); assert.equal(dp.keyConfigured, false);
+    assert.match(dp.connection, /disabled temporarily/);
     const r = await worker.fetch(req('/api/router/test',
       { provider:'dreamprompting', model:'groq/openai/gpt-oss-20b' }),
-      { ...env, DREAMPROMPTING_API_KEY:'test-dream-key' });
+      env2);
     const out = await r.json();
-    assert.equal(r.status, 200); assert.equal(out.ok, true);
-    assert.equal(out.explicit, true); assert.equal(out.fallback, false);
-    assert.equal(out.provider, 'dreamprompting'); assert.equal(out.model, 'groq/openai/gpt-oss-20b');
-    assert.equal(out.text, 'NEXUS OK'); assert.equal(typeof out.latencyMs, 'number');
-    assert.equal(out.attempts.length, 1);
-    assert.equal(calls.length, 1); assert.ok(calls[0].includes('dreamprompting.com'));
+    assert.equal(r.status, 503); assert.equal(out.ok, false);
+    assert.match(out.error, /temporarily disabled/); assert.deepEqual(out.attempts, []);
+    assert.equal(calls.some(u => u.includes('dreamprompting.com')), false);
     assert.ok(!JSON.stringify(out).includes('test-dream-key'));
   } finally { globalThis.fetch = realFetch; }
 });
