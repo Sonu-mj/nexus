@@ -194,7 +194,7 @@ export function migrateStorage(stored = {}) {
 export const RELEASE_CHANNEL_ORIGIN = "https://nexus-api.crazzyjadu.workers.dev";
 export const RELEASE_ROLLBACK_ORIGIN = "https://sonu-mj.github.io";
 export const EXPECTED_RELEASE_FILES = ["manifest.json", "background.js",
-  "popup.html", "popup.js", "sidepanel.html", "sidepanel.js", "README.md",
+  "popup.html", "popup.js", "sidepanel.html", "sidepanel-host.js", "README.md",
   "content/visual-overlay.js"];
 export function validateArchivePaths(entries = []) {
   for (const e of entries) {

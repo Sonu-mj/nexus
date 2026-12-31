@@ -9,7 +9,7 @@ const FILES = ["index.html", "legacy.html", "privacy.html", "terms.html",
   "styles.css", "app.js", "api.js", "workspaces.js", "companion-core.js",
   "icons.js", "registry.js", "file-parser.js", "qr.js", "chat-storage-client.js", "sw.js", "manifest.webmanifest", "icon.svg",
   "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png",
-  "extension-version.json"];
+  "extension-version.json", "_headers"];
 for (const OUT of OUTS) {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });

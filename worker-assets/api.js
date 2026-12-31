@@ -20,7 +20,8 @@ let ramSessionToken = "";
 let authGeneration = 0;
 let probeInFlight = null;
 const authListeners = new Set();
-const crossOriginApi = () => Boolean(apiBase());
+const crossOriginApi = () => Boolean(apiBase()) ||
+  new URLSearchParams(location.search).get("mode") === "sidepanel"; // extension iframe: Lax cookie may not ride, RAM session only
 export const sessionState = () => authState;
 export const hasSession = () => authState === "authenticated";
 export function onSessionState(listener) {

@@ -31,6 +31,7 @@ import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subre
 import { compilePrompt } from "./src/agent/prompt-compiler.js";
 import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
 import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
+import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT } from "./src/autopilot/index.js";
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
@@ -330,7 +331,7 @@ function corsHeaders(request) {
   };
 }
 function json(request, body, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...corsHeaders(request), ...extraHeaders } });
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Content-Security-Policy": FRAME_ANCESTORS_CSP, ...corsHeaders(request), ...extraHeaders } });
 }
 
 async function recordD1(env, u) {
@@ -4038,6 +4039,13 @@ export default {
         if (deviceTokenFromWsProtocols(request))
           return json(request,{ok:false,error:"invalid or revoked device token"},401);
       }
+      // Frozen driver policy: pure JSON, device token or owner session.
+      if (seg[1] === "extension" && seg[2] === "config" && request.method === "GET" && bearerOf(request)) {
+        const dev = await deviceByToken(env, bearerOf(request));
+        if (dev) return json(request, extensionConfig());
+        // Bearer may be owner session/admin: fall through to session gate,
+        // which 401s fail-closed if invalid. Never serve config unauthenticated.
+      }
       // Side-panel browser task: paired device token only (hashed at rest).
       if (seg[1] === "browser" && seg[2] === "tasks" && request.method === "POST" &&
           bearerOf(request)) {
@@ -4082,6 +4090,8 @@ export default {
       }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
+      if (seg[1] === "extension" && seg[2] === "config" && request.method === "GET")
+        return json(request, extensionConfig());
       if (seg[1] === "auth") {
         const curId = auth.session?.id || null;
         if (seg[2] === "session" && request.method === "GET")
@@ -6721,7 +6731,11 @@ export default {
     // in Worker code and static files bypass the Worker entirely.
     if (env.ASSETS && ["GET","HEAD"].includes(request.method)
         && !url.pathname.startsWith("/api/") && url.pathname !== "/chat")
-      return env.ASSETS.fetch(request);
+      { const r = await env.ASSETS.fetch(request);
+        const h = new Headers(r.headers);
+        h.set("Content-Security-Policy", FRAME_ANCESTORS_CSP);
+        h.delete("X-Frame-Options");
+        return new Response(r.body, { status: r.status, headers: h }); }
     return json(request, { ok: false, error: "not found", routes: ["GET /health","GET /models","POST /chat","GET|POST /api/tasks","GET|POST /api/memory","GET|POST /api/conversations","GET /api/tools","POST /api/tools/run","GET|POST /api/workflows","GET /api/approvals","GET /api/improve/status"] }, 404);
   },
   async scheduled(event, env, ctx) { // autopilot */15 + daily discovery/report

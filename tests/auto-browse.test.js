@@ -50,14 +50,14 @@ test("MV3 lifecycle: sidePanel, top-level listeners, session-only transient, no 
   assert.ok(manifest.permissions.includes("sidePanel"));
   assert.equal(manifest.side_panel.default_path, "sidepanel.html");
   const bg = fs.readFileSync("chrome-extension/background.js", "utf8");
-  const sp = fs.readFileSync("chrome-extension/sidepanel.js", "utf8");
+  const sp = fs.readFileSync("chrome-extension/sidepanel-host.js", "utf8");
   for (const src of [bg, sp]) assert.ok(!/localStorage/.test(src), "zero localStorage");
   assert.match(bg, /chrome\.storage\.session/);
   assert.match(bg, /chrome\.runtime\.onMessage\.addListener/);
   assert.match(bg, /chrome\.tabs\.onUpdated\.addListener/);
   assert.match(bg, /chrome\.alarms\.onAlarm\.addListener/);
   assert.match(bg, /BROWSER_PAGE_STALE/);
-  assert.match(sp, /Include .* selected tabs|selected tabs/);
+  assert.match(sp, /event\.origin !== WORKER_ORIGIN/);
 });
 test("browser routes fail closed 401 and relay offline fallback honest", async () => {
   for (const [m, p] of [["GET", "/api/browser/status"], ["POST", "/api/browser/tasks"],

@@ -9,7 +9,7 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.2.1";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.3.0";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
   navigate: ["url"], gmail_search: ["query"],
@@ -23,12 +23,17 @@ const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   wait_for: ["text", "tabId"], screenshot_tab: ["tabId"],
   upload_ref: ["ref", "fileName", "fileType", "fileDataUrl", "tabId", "urlHash", "domEpoch", "approved"],
   scroll_ref: ["direction", "tabId"],
-  read_page_diagnostics: ["tabId"] };
-const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType"]);
+  read_page_diagnostics: ["tabId"],
+  // Frozen Driver v1 primitive names (aliases; cloud orchestration uses
+  // these, legacy names keep working for queued jobs).
+  snapshot_tab: ["tabId"], capture_frame: ["tabId"],
+  read_diagnostics: ["tabId"],
+  set_overlay_state: ["state", "label", "tabId"] };
+const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType", "label"]);
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
-  if (!fields) throw new Error("unsupported action rejected: " + (job && job.action));
+  if (!fields) throw new Error("UNSUPPORTED_DRIVER_COMMAND: " + String(job && job.action).slice(0, 60));
   const payload = { ...((job.payload && typeof job.payload === "object") ? job.payload : {}) };
   // Chrome tab ids are numbers; the server sends them as numbers while
   // this layer works with strings. Normalize at the boundary (accept
@@ -241,7 +246,16 @@ function somActPage(index, mode, text) {
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return "typed into [" + index + "]";
 }
+const DRIVER_ALIASES = { snapshot_tab: "read_tab", capture_frame: "screenshot_tab",
+  read_diagnostics: "read_page_diagnostics" };
 async function execute(job) {
+  if (job && DRIVER_ALIASES[job.action]) job = { ...job, action: DRIVER_ALIASES[job.action] };
+  if (job && job.action === "set_overlay_state") {
+    const p0 = validateCommand(job);
+    const tab = await resolveTab(p0.tabId);
+    await mountVisual(tab.id, p0.state, p0.label || ""); await visualState(tab.id, p0.state, p0.label || "");
+    return capJson({ ok: true, state: p0.state });
+  }
   const p = validateCommand(job);
   await assertTaskRunnable(job.action); // pause/takeover/stop fence (session state)
   if (V21_ACTIONS.has(job.action)) return executeV21(job, p);
@@ -369,8 +383,30 @@ chrome.runtime.onStartup.addListener(() => { migrateStorage();
   chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
   chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
   chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
-  heartbeatAndPoll(); checkForUpdate();
+  heartbeatAndPoll(); checkForUpdate(); refreshDriverConfig();
 });
+
+// Frozen Driver v1 cloud policy: pure JSON from /api/extension/config,
+// cached ONLY in chrome.storage.session. Rules update on deploy with
+// zero extension reload. Never executable code.
+const DRIVER_VERSION = 1;
+async function refreshDriverConfig() {
+  const c = await cfg();
+  if (!c) return { ok: false, compatible: true, badge: "Driver v1 \u00b7 Cloud Live",
+    note: "not paired yet" };
+  try {
+    const r = await fetch(c.api + "/api/extension/config",
+      { headers: { authorization: "Bearer " + c.token } });
+    if (!r.ok) return { ok: false, compatible: true, status: r.status };
+    const conf = await r.json();
+    if (!conf || conf.workerOrigin !== "https://nexus-api.crazzyjadu.workers.dev" ||
+        !Array.isArray(conf.blockedDomains)) return { ok: false, compatible: true };
+    dynamicBlocked = conf.blockedDomains.map(x => String(x).toLowerCase()).slice(0, 100);
+    await chrome.storage.session.set({ nexusDriverConfig: conf });
+    return { ok: true, compatible: DRIVER_VERSION >= (conf.minProtocolVersion || 1),
+      badge: conf.badge || "Driver v1 \u00b7 Cloud Live" };
+  } catch (e) { return { ok: false, compatible: true, error: String(e.message || e) }; }
+}
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg) return;
   if (msg.type === "nexus-check-update") {
@@ -389,6 +425,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "nexus-preview-subscribe") {
     previewViewers.sidepanel = msg.subscribed === true;
     updateStreamer(); sendResponse({ ok: true, viewers: viewerCount() });
+    return true;
+  }
+  if (msg.type === "nexus-config-refresh") {
+    refreshDriverConfig().then(sendResponse); return true;
+  }
+  if (msg.type === "nexus-driver-command") {
+    execute({ action: msg.action, payload: msg.payload || {} })
+      .then((r) => sendResponse({ ok: true, result: r }))
+      .catch((e) => sendResponse({ ok: false, error: String(e.message || e) }));
     return true;
   }
   if (msg.type === "nexus-get-state") {
@@ -423,10 +468,12 @@ const V21_ACTIONS = new Set(["list_tabs", "read_tab", "read_multiple_tabs",
   "read_page_diagnostics", "upload_ref", "scroll_ref"]);
 // Conservative firewall: banking/UPI/password managers/auth consoles/payment.
 const BLOCKED_RE = /bank|upi|paytm|phonepe|gpay|razorpay|paypal|stripe\.com|checkout|1password|lastpass|bitwarden|dashlane|keepass|accounts\.google\.com|login\.microsoftonline|auth0|okta|console\.aws|console\.cloud\.google|portal\.azure/i;
+let dynamicBlocked = [];
 function assertNotBlocked(url) {
   let u; try { u = new URL(String(url || "")); } catch (e) {
     throw new Error("HUMAN_TAKEOVER: unparseable page URL"); }
-  if (BLOCKED_RE.test(u.hostname + u.pathname))
+  const hay = (u.hostname + u.pathname).toLowerCase();
+  if (BLOCKED_RE.test(hay) || dynamicBlocked.some(d => d && hay.includes(d)))
     throw new Error("HUMAN_TAKEOVER: blocked domain (banking/UPI/password manager/auth/payment): " + u.hostname);
   return u;
 }
@@ -564,10 +611,18 @@ async function visualState(tabId, state, label) {
 // Injected probe: bbox/label/sensitive flags for a ref, values never read.
 function nexusProbeRefPage(ref) {
   const el = ref ? document.querySelector('[data-nexus-ref="' + ref + '"]') : null;
-  const sensitive = !!document.querySelector(
-    'input[type="password"],input[autocomplete="one-time-code"],' +
-    'input[autocomplete^="cc-"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],' +
-    '.g-recaptcha,[class*="captcha" i]');
+  // Tightened: only VISIBLE + FOCUSED password/OTP/payment fields, or a
+  // VISIBLE captcha iframe, count. Hidden login modals, login links and
+  // generic captcha class names must not fence read-only tasks.
+  const vis = (e) => { const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+    return r.width >= 4 && r.height >= 4 && st.display !== "none" &&
+      st.visibility !== "hidden"; };
+  const focused = document.activeElement;
+  const sensitive = Boolean(focused && vis(focused) &&
+      (focused.type === "password" ||
+       /one-time-code|cc-/.test((focused.getAttribute("autocomplete") || "").toLowerCase()))) ||
+    [...document.querySelectorAll('iframe[src*="recaptcha"],iframe[src*="hcaptcha"]')]
+      .some(vis);
   const r = el ? el.getBoundingClientRect() : null;
   return { sensitivePresent: sensitive, captchaPresent: sensitive,
     url: location.href, vw: innerWidth, vh: innerHeight,
@@ -608,12 +663,17 @@ async function capturePreview(tab, telemetry) {
   }
   let probe = null;
   try { probe = await runInTab(tab.id, nexusProbeRefPage, [""]); } catch (e) {}
-  if (!probe || probe.sensitivePresent || BLOCKED_RE.test(tab.url || "")) {
-    // Auto-blur gate: no pixels captured, redacted placeholder + takeover.
+  if (!probe) return; // probe failed: skip this frame, never fence the task
+  if (probe.sensitivePresent || BLOCKED_RE.test(tab.url || "")) {
+    // Auto-blur gate: redact this frame only. Fencing/takeover happens
+    // only on blocked domains or when acting on a sensitive element,
+    // never for read-only snapshot/title work.
     emitPreview({ type: "preview-frame", redacted: true, image: null,
       telemetry: { ...telemetry, redacted: true } });
-    await visualState(tab.id, "takeover", "Sensitive screen: your turn");
-    await applyTaskControl({ action: "takeover" }).catch(() => {});
+    if (BLOCKED_RE.test(tab.url || "")) {
+      await visualState(tab.id, "takeover", "Sensitive screen: your turn");
+      await applyTaskControl({ action: "takeover" }).catch(() => {});
+    }
     return;
   }
   lastCaptureAt = Date.now();

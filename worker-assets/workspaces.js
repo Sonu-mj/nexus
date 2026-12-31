@@ -96,7 +96,7 @@ registerWorkspace({
       ${head("Browser task", "Live Browser Stage",
         "Watch NEXUS browse your paired Chrome live. Frames stream RAM-only and are never stored.",
         ctx.hasSession() ? "Live" : "Sign in", ctx.hasSession() ? "is-working" : "is-pending", ctx.hasSession())}
-      <div class="live-stage" id="liveStage">
+      <p class="fine">Driver v1 \u00b7 Cloud Live</p><div class="live-stage" id="liveStage">
         <div class="live-stage-view">
           <img id="stageImg" alt="Live laptop tab preview" hidden>
           <div class="live-stage-redacted" id="stageRedacted" hidden>

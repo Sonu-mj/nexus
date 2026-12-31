@@ -856,3 +856,16 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: mocked tests/optimization.test.js 5; full suite
   375/375; release-check exit 0; benchmark mocked deterministic
   zero quota, live TTFT unverified until traces accumulate.
+
+## Frozen thin-shell Driver v1 (ext 2.3.0)
+- Side panel = frozen shell iframe to cloud UI (?mode=sidepanel&view=browser),
+  origin-locked postMessage bridge; UI/policy updates live on deploy, zero
+  extension reload. GET /api/extension/config (401 fail-closed, device token
+  or session) serves pure JSON policy cached in chrome.storage.session.
+- CSP frame-ancestors 'self' chrome-extension: via _headers + Worker;
+  no X-Frame-Options. Badge: Driver v1 · Cloud Live.
+- Sensitive probe tightened: visible+focused password/OTP/payment or
+  visible captcha iframe only; frame redaction no longer fences read-only
+  tasks (hidden login modals were false-positiving takeover).
+- Evidence: mocked tests/thin-shell-driver.test.js; owner laptop live
+  side-panel iframe + title task unverified until he reloads once.

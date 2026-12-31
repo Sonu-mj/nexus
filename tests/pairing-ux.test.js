@@ -38,17 +38,12 @@ test("My Space Devices can mint a Chrome extension token, shown once", async () 
   assert.ok(!JSON.stringify(list.j).includes(mint.j.deviceToken));
 });
 
-test("side panel status is visible next to Send and permission buttons", () => {
+test("thin-shell side panel embeds cloud UI, version 2.3.0", () => {
   const html = read("chrome-extension/sidepanel.html");
-  const js = read("chrome-extension/sidepanel.js");
-  const sendAt = html.indexOf('id="send"'), sendStatusAt = html.indexOf('id="sendstatus"');
-  const permAt = html.indexOf('id="hostperm"'), permStatusAt = html.indexOf('id="permstatus"');
-  assert.ok(sendAt > -1 && sendStatusAt > sendAt, "sendstatus under Send");
-  assert.ok(permAt > -1 && permStatusAt > permAt, "permstatus under permission");
-  assert.ok(html.indexOf('id="status"') > -1, "top status kept");
-  assert.match(js, /\["status", "sendstatus", "permstatus"\]/);
-  assert.match(js, /Not paired yet\. Pair in the extension popup first\./);
+  const js = read("chrome-extension/sidepanel-host.js");
+  assert.match(html, /nexus-api\.crazzyjadu\.workers\.dev\/\?mode=sidepanel/);
+  assert.match(js, /event\.origin !== WORKER_ORIGIN/);
   const manifest = JSON.parse(read("chrome-extension/manifest.json"));
-  assert.equal(manifest.version, "2.2.1");
-  assert.match(read("src/extension-update.js"), /version: "2.2.1"/);
+  assert.equal(manifest.version, "2.3.0");
+  assert.match(read("src/extension-update.js"), /version: "2.3.0"/);
 });

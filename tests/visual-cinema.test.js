@@ -130,7 +130,7 @@ test("preview subscription fail-closed 401, authed subscribes RAM-only", async (
   assert.equal(bad.s, 403);
 });
 
-test("phone 390 stage + side panel stage, zero overflow, version 2.2.1", () => {
+test("phone 390 stage + side panel stage, zero overflow, version 2.3.0", () => {
   const ws = read("workspaces.js"), css = read("styles.css");
   assert.match(ws, /Live Browser Stage/);
   assert.match(ws, /stageApprove/); assert.match(ws, /Approve Write/);
@@ -140,12 +140,11 @@ test("phone 390 stage + side panel stage, zero overflow, version 2.2.1", () => {
   assert.match(css, /@media \(max-width:430px\)\{\.live-stage-controls/);
   assert.match(css, /\.live-stage-cursor\{[^}]*transition:left \.45s/);
   const sp = read("chrome-extension/sidepanel.html");
-  const spjs = read("chrome-extension/sidepanel.js");
-  assert.match(sp, /Live Browser Stage/); assert.match(sp, /id="stageimg"/);
-  assert.match(spjs, /nexus-preview-subscribe/);
-  assert.match(spjs, /renderStageFrame/);
+  const spjs = read("chrome-extension/sidepanel-host.js");
+  assert.match(sp, /mode=sidepanel/); assert.match(sp, /Driver v1/);
+  assert.match(spjs, /event\.origin !== WORKER_ORIGIN/);
   assert.ok(!/localStorage/.test(spjs));
   const manifest = JSON.parse(read("chrome-extension/manifest.json"));
-  assert.equal(manifest.version, "2.2.1");
+  assert.equal(manifest.version, "2.3.0");
   assert.match(read("src/extension-protocol.js"), /content\/visual-overlay\.js/);
 });

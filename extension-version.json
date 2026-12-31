@@ -1,6 +1,6 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
   "notes": "v2.2.1: read_tab tabId type fix (numeric Chrome tab ids accepted). Visual Cinema glowing border, AI cursor, live preview. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2026-12-31",
@@ -14,7 +14,7 @@
     "popup.html",
     "popup.js",
     "sidepanel.html",
-    "sidepanel.js",
+    "sidepanel-host.js",
     "README.md",
     "content/visual-overlay.js"
   ],
@@ -34,6 +34,6 @@
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
-  "sha256": "7abc83713227b50ebb41fa04bac5f9b88cce4c65626885502e7690991eb3bc95",
-  "signature": "A9/BXa5rombLspVxP/rBZ+rrqoBh9MTm4kq5F1l80ZHqPC2dcBDBJ/Q83MpNeG3crrEL1+pj+ZNLt1uXvbYxKQ=="
+  "sha256": "3e76456579225c03ba72f9887a45ee72022da9800aff8d8dd40b8a377f93a73c",
+  "signature": "mXgFJ5IaUfZAi290EwxGaNFljwH+FXD7GOl0u+3rHs9Lghxtf/gJhY5gaQEw1rwyQck1/PikTSVp9N3CfX7Nkw=="
 }
