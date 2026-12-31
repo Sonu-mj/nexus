@@ -73,7 +73,9 @@ function showUpdate(info) {
   $("updatetitle").textContent = "Update available: v" + info.current + " -> v" + info.latest;
   $("updatenotes").textContent = info.notes || "";
   $("downloadupdate").onclick = () => chrome.tabs.create({ url: info.downloadUrl });
-  out("Update v" + info.latest + " available. Download, extract over the same folder, reload in chrome://extensions.");
+  $("downloadupdater").onclick = () => chrome.tabs.create({
+    url: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.bat" });
+  out("Update v" + info.latest + " available. Run the one-click updater (fixed folder), then reload in chrome://extensions. Pairing stays.");
 }
 $("openext").onclick = async () => {
   try { await chrome.tabs.create({ url: "chrome://extensions" }); }

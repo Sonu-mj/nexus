@@ -10,11 +10,22 @@ export const EXTENSION_MANIFEST_URL =
   "https://nexus-api.crazzyjadu.workers.dev/extension-version.json";
 export const EXTENSION_DOWNLOAD_URL =
   "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip";
+// One-click updater: always installs into the fixed folder
+// %USERPROFILE%\nexus-companion, so the extension ID and pairing
+// survive every update (no more wrong-folder extracts / re-pairing).
+export const EXTENSION_UPDATER_BAT_URL =
+  "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.bat";
+export const EXTENSION_UPDATER_PS1_URL =
+  "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.ps1";
+export const EXTENSION_FIXED_FOLDER = "%USERPROFILE%\\nexus-companion";
 export const LATEST_EXTENSION = {
   version: "2.2.0",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
-  notes: "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Extract zip over same folder, reload unpacked extension; pairing stays.",
+  updaterBatUrl: EXTENSION_UPDATER_BAT_URL,
+  updaterPs1Url: EXTENSION_UPDATER_PS1_URL,
+  fixedFolder: EXTENSION_FIXED_FOLDER,
+  notes: "Visual Cinema v2.2.0: glowing active-tab border, AI cursor, live preview on phone and side panel. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());
@@ -50,8 +61,7 @@ export function updateStatus(currentVersion, manifest) {
     notes: clean.notes, releasedAt: clean.releasedAt, valid: true };
 }
 export const RELOAD_STEPS = [
-  "Click Download update (zip saves to Downloads).",
-  "Extract it over the SAME folder the extension was loaded from (replace files). Pairing token is kept.",
-  "Open chrome://extensions and click the reload icon on NEXUS Companion.",
-  "Open the popup once and tap Save pairing + heartbeat if it asks.",
+  "Download the one-click updater (update-nexus-companion.bat) and double-click it. It installs into the fixed folder %USERPROFILE%\\nexus-companion and verifies the version.",
+  "Open chrome://extensions and click the reload icon on NEXUS Companion. Done - pairing stays because the folder never changes.",
+  "First time only: Load unpacked once from %USERPROFILE%\\nexus-companion, pair once from My Space > Devices, and never Remove it again.",
 ];

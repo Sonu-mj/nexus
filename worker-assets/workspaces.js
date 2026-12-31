@@ -798,6 +798,23 @@ registerWorkspace({
         const supported = ctx.pushSupported ? ctx.pushSupported() : false;
         const on = Boolean(pushState?.thisDevice);
         return `<div class="list-item">
+            <strong>Update Chrome extension (one click)</strong>
+            <small>No more wrong-folder extracts or re-pairing. The updater
+            always installs into the fixed folder
+            <code>%USERPROFILE%\\nexus-companion</code>, so the extension ID
+            and pairing stay the same every time.</small>
+            <div class="task-actions">
+              <a class="primary-btn" href="https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.bat" download>Download one-click updater</a>
+              <a class="quiet-btn" href="https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.ps1" download>PowerShell script</a>
+            </div>
+            <small>1. Run the updater (double-click the .bat).
+            2. Open chrome://extensions and click the reload icon on
+            NEXUS Companion. 3. Done.
+            First time only: Load unpacked once from
+            %USERPROFILE%\\nexus-companion, pair once below, and never
+            Remove it again.</small>
+          </div>
+          <div class="list-item">
             <strong>Pair Chrome extension</strong>
             <small>Fresh extension install lost its pairing? Mint a new device
             token here. It is shown once only - the server keeps just a hash,

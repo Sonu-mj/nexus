@@ -25,6 +25,13 @@ for (const OUT of OUTS) {
     mkdirSync(OUT + "/chrome-extension", { recursive: true });
     cpSync("chrome-extension/nexus-companion.zip",
       OUT + "/chrome-extension/nexus-companion.zip");
+    // One-click updater (no secrets; installs into the fixed folder
+    // %USERPROFILE%\nexus-companion so pairing survives updates).
+    for (const f of ["update-nexus-companion.bat", "update-nexus-companion.ps1"]) {
+      if (!existsSync("chrome-extension/" + f))
+        throw new Error("missing updater script: " + f);
+      cpSync("chrome-extension/" + f, OUT + "/chrome-extension/" + f);
+    }
   }
   console.log("Static output ready:", OUT, FILES.length, "files");
 }

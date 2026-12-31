@@ -1084,9 +1084,11 @@ async function approvePending(msg) {
 }
 
 // 20s keepalive during an active task: 0.5-min alarm (MV3 minimum period
-// is 30s) plus a WebSocket to /api/brain/ws pinged every 20s. The device
-// token is sent in the first WS message, never in the URL. Reconnect is
-// bounded (5 tries, backoff) and only while a task is running/paused.
+// is 30s) plus a WebSocket to /api/brain/ws pinged every 20s. Browser
+// WebSocket cannot set Authorization, so the device token rides as a
+// subprotocol (["nexus-device", token]); the Worker verifies and strips
+// it before forwarding to the Durable Object. Never in the URL.
+// Reconnect is bounded (5 tries, backoff) and only while a task runs.
 let nexusWs = null, nexusWsPing = null, nexusWsRetries = 0;
 async function ensureWs() {
   if (nexusWs && (nexusWs.readyState === WebSocket.OPEN ||
@@ -1095,12 +1097,12 @@ async function ensureWs() {
   const { state } = await getTaskState();
   if (state !== "running" && state !== "paused") return;
   let ws;
-  try { ws = new WebSocket(c.api.replace(/^http/, "ws") + "/api/brain/ws"); }
+  try { ws = new WebSocket(c.api.replace(/^http/, "ws") + "/api/brain/ws",
+    ["nexus-device", c.token]); }
   catch (e) { return; }
   nexusWs = ws;
   ws.onopen = () => {
     nexusWsRetries = 0;
-    try { ws.send(JSON.stringify({ type: "auth", token: c.token })); } catch (e) {}
     clearInterval(nexusWsPing);
     nexusWsPing = setInterval(() => {
       try { if (ws.readyState === WebSocket.OPEN)

@@ -2790,6 +2790,41 @@ function brainStub(env) {
     return id ? env.NEXUS_BRAIN.get(id) : env.NEXUS_BRAIN.getByName?.("owner");
   } catch { return null; }
 }
+// Browser WebSocket cannot set an Authorization header, so the paired
+// extension presents its device token as a subprotocol:
+//   new WebSocket(url, ["nexus-device", deviceToken])
+// The token is verified here and stripped before forwarding; it never
+// reaches the Durable Object, logs, or the URL.
+export function deviceTokenFromWsProtocols(request) {
+  const offered = String(request.headers.get("Sec-WebSocket-Protocol") || "")
+    .split(",").map(s => s.trim()).filter(Boolean);
+  if (!offered.includes("nexus-device")) return null;
+  return offered.find(p => p !== "nexus-device") || null;
+}
+// Forward an authenticated /api/brain/ws handshake to the DO, whose
+// internal route is /ws (forwarding the public path 404'd the upgrade).
+// Tag is set only here, after auth; client-supplied tag/auth/protocol
+// headers are stripped. Echoes the non-secret subprotocol so Chrome
+// accepts the handshake.
+async function brainWsForward(request, env, tag) {
+  const stub = brainStub(env);
+  if (!stub) return json(request,{ok:false,error:"NEXUS_BRAIN not bound; use HTTP polling fallback",fallback:"polling"},503);
+  const url = new URL(request.url);
+  url.pathname = "/ws"; url.search = "";
+  const headers = new Headers(request.headers);
+  headers.delete("authorization");
+  headers.delete("cookie");
+  headers.delete("sec-websocket-protocol");
+  headers.set("x-nexus-ws-tag", tag);
+  const res = await stub.fetch(new Request(url.href, { method: "GET", headers }));
+  if (res.status === 101 && tag === "device") {
+    try { res.headers.set("Sec-WebSocket-Protocol", "nexus-device"); }
+    catch { const out = new Headers(res.headers);
+      out.set("Sec-WebSocket-Protocol", "nexus-device");
+      return new Response(null, { status: 101, headers: out, webSocket: res.webSocket }); }
+  }
+  return res;
+}
 // Anywhere push triggers: approval pending, schedule fired, background
 // task completed/failed. Generic payload only; deduped per id+status so
 // workflow segment + finish cannot double-notify. No-op until VAPID set.
@@ -3993,17 +4028,15 @@ export default {
         return json(request,{ok:true,job:done,taskFinalized: finalized ? { id: finalized.id, status: finalized.status } : null});
       }
       if (seg[1] === "brain" && seg[2] === "ws" && request.method === "GET" &&
-          bearerOf(request)) {
-        const dev = await deviceByToken(env, bearerOf(request));
-        if (dev) {
-          const stub = brainStub(env);
-          if (!stub) return json(request,{ok:false,error:"NEXUS_BRAIN not bound; use HTTP polling fallback",fallback:"polling"},503);
-          const headers = new Headers(request.headers);
-          headers.set("x-nexus-ws-tag", "device");
-          headers.delete("authorization");
-          return stub.fetch(new Request(request.url,
-            { method: "GET", headers }));
-        }
+          (bearerOf(request) || deviceTokenFromWsProtocols(request))) {
+        const dev = await deviceByToken(env,
+          bearerOf(request) || deviceTokenFromWsProtocols(request));
+        if (dev) return brainWsForward(request, env, "device");
+        // Explicit device subprotocol with a bad token: fail closed.
+        // A bare bearer may be the owner session/admin token, which the
+        // session gate below handles.
+        if (deviceTokenFromWsProtocols(request))
+          return json(request,{ok:false,error:"invalid or revoked device token"},401);
       }
       // Side-panel browser task: paired device token only (hashed at rest).
       if (seg[1] === "browser" && seg[2] === "tasks" && request.method === "POST" &&
@@ -4422,9 +4455,8 @@ export default {
       if (seg[1] === "stop" && request.method === "POST") { await setOrchestrationStopped(env,true); await logEvent(env,"emergency_stop","dashboard"); await brainNotify(env,{type:"system",status:"stopped",label:"emergency stop"}); return json(request,{ok:true,stopped:true}); }
       if (seg[1] === "resume-all" && request.method === "POST") { await setOrchestrationStopped(env,false); return json(request,{ok:true,stopped:false}); }
       if (seg[1] === "brain" && seg[2] === "ws" && request.method === "GET") {
-        const stub = brainStub(env);
-        if (!stub) return json(request,{ok:false,error:"NEXUS_BRAIN not bound; use HTTP polling fallback",fallback:"polling"},503);
-        return stub.fetch(request); }
+        // Owner session (cookie/bearer, already authorized above).
+        return brainWsForward(request, env, "owner"); }
       if (seg[1] === "brain" && seg[2] === "status" && request.method === "GET") {
         const stub = brainStub(env);
         if (!stub) return json(request,{ok:true,bound:false,fallback:"polling",freeLimits:DO_FREE});

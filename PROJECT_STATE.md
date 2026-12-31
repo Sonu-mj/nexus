@@ -1,5 +1,24 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 One-click extension updater + BRAIN WS 404 fix (mocked; owner laptop unverified)
+Root fix for wrong-folder extracts/re-pairing: updater
+chrome-extension/update-nexus-companion.bat/.ps1 always installs into
+fixed %USERPROFILE%\nexus-companion (same folder = same extension ID =
+pairing preserved), downloads signed zip from canonical app, verifies
+SHA-256 + manifest version, fails loudly changing nothing, prints the
+chrome://extensions reload click. Served from live app
+/chrome-extension/update-nexus-companion.bat|.ps1; download buttons in
+My Space > Devices and extension popup update box (popup ships in next
+signed zip; signed 2.2.0 zip unchanged). First-time: Load unpacked
+once from fixed folder, pair once, never Remove.
+BRAIN WS bug: worker forwarded public /api/brain/ws to the DO whose
+internal route is /ws, so every handshake 404'd; also browser WS cannot
+send Authorization. Fix: brainWsForward rewrites to /ws, strips
+auth/cookie/protocol/client tag, sets owner/device tag after auth;
+extension presents device token as subprotocol ["nexus-device", token],
+verified + stripped server-side, subprotocol echoed. Unauth = 401.
+Evidence mocked tests/extension-updater.test.js.
+
 ## 1 Jan 2027 Visual Cinema Mode ext v2.2.0 (mocked; owner laptop/phone live unverified)
 Shadow-DOM overlay (content/visual-overlay.js): glowing border blue
 working/amber approval-paused/red takeover, input-lock shield with
