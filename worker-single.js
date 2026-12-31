@@ -8,6 +8,7 @@ import { validateSchedule, nextRunAt, isDue, staleRecovery, OAUTH_BLOCKED_NOTE }
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
 import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, reconcileExpiredJobs, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
 import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades } from "./src/intelligence.js";
+import { advancedPlan } from "./src/planning.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -1628,7 +1629,7 @@ export default {
       if (seg[1]==="intelligence" && seg[2]==="verify" && request.method==="POST")
         return json(request,{ok:true,selectiveVerification:await selectiveVerify(body.prompt||"", body.answer||"", {complexity:body.complexity, taskType:body.taskType})});
       if (seg[1]==="brain" && seg[2]==="plan" && request.method==="POST")
-        return json(request,{ok:true,...refinePlan(body.goal||"")});
+        return json(request,{ok:true,...refinePlan(body.goal||""),advanced:advancedPlan(body.goal||"",{oauthBlocked:Boolean(env.GOOGLE_DRIVE_OAUTH_BLOCKED)})});
       if (seg[1] === "learn") {
         if (seg[2] === "status" && request.method === "GET") {
           const all = await listLearnings(env);

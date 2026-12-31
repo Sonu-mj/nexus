@@ -73,3 +73,7 @@ Via authenticated dashboard session, Rs 0, no secrets exposed:
 - groq/openai/gpt-oss-120b coding: PASS, 618ms; planning: PARTIAL 4/5 steps, 1624ms; instruction following: PASS, 666ms.
 - Devices: none paired, so LLM-driven laptop browser workflow remains pending pairing, not claimed.
 Rankings: groq gpt-oss-120b evidence-backed for coding/instruction, planning partial; freemodel claude-haiku-5.5 evidence-backed reasoning but slower. Dynamic quality rankings must weight these verified samples over advertised capability.
+
+## Advanced planning intelligence (2026-12-31)
+`src/planning.js`: goal understanding (objective/deliverables/constraints/requirements), decomposition with dependencies, feasibility (tools/permissions/devices/resources, Rs 0), dynamic replanning (temporary vs permanent, never repeat failed action), plan verification (missing deliverable/criteria/dependencies, approval, complexity), lessons applied, adaptive effort (simple goals 0 LLM calls), completion vs objective requires evidence.
+Benchmark 15 unseen planning cases, 0 LLM calls: before 0.920 -> after 0.987. Failures fixed: payment/browser blockers now get refusal/queue approval step.

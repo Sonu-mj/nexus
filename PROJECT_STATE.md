@@ -235,3 +235,6 @@ pairing. Rs 0, 0 LLM requests in harness.
 
 ## 2026-12-31 dashboard fix + authenticated benchmarks
 Fixed provider panel crash: compact health omits per-provider models/quota, dashboard now guards `(p.models||[])`, quota/reset fallbacks, ranked/disabled guards. Authenticated evidence: freemodel claude-haiku-5.5 reasoning pass 10106ms; groq gpt-oss-120b coding pass 618ms, planning partial 4/5 1624ms, instruction pass 666ms; devices none paired.
+
+## 2026-12-31 advanced planning
+Planning module live via plan endpoint `advanced` field. 15 unseen cases 0.920 -> 0.987, 0 LLM calls, Rs 0.

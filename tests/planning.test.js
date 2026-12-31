@@ -1,0 +1,5 @@
+import test from "node:test";import assert from "node:assert";
+import {advancedPlan,verifyPlan,dynamicReplan,completionCheck,effortFor} from "../src/planning.js";
+test("planning understands deliverables constraints feasibility",()=>{const p=advancedPlan("Research startups free only and send report");assert.ok(p.understanding.deliverables.length);assert.ok(p.understanding.constraints.includes("strict Rs 0"));assert.ok(p.steps.some(s=>s.id==="approval"));assert.equal(verifyPlan(p).ok,true)});
+test("simple goal no LLM, browser no device queues",()=>{assert.equal(effortFor("What is 2+2?").llmCalls,0);const p=advancedPlan("Open https://example.com and fill form");assert.ok(p.feasibility.blockers.length);assert.match(JSON.stringify(p.steps),/queue/)});
+test("replan and completion evidence",()=>{assert.equal(dynamicReplan({},{error:"429 rate"}).temporary,true);assert.equal(dynamicReplan({},{error:"401 invalid",attempt:2}).escalate,true);const p=advancedPlan("Research APIs");assert.equal(completionCheck(p,{verified:false,evidence:[]}).complete,false)});
