@@ -2,7 +2,7 @@
   "name": "NEXUS Companion",
   "version": "2.3.0",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "v2.2.1: read_tab tabId type fix (numeric Chrome tab ids accepted). Visual Cinema glowing border, AI cursor, live preview. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  "notes": "v2.3.0: frozen thin-shell Driver v1, cloud-live side panel, JSON policy updates without reload. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
   "channel": "workers-dev",
@@ -35,5 +35,5 @@
     "https://mail.google.com/*"
   ],
   "sha256": "3e76456579225c03ba72f9887a45ee72022da9800aff8d8dd40b8a377f93a73c",
-  "signature": "mXgFJ5IaUfZAi290EwxGaNFljwH+FXD7GOl0u+3rHs9Lghxtf/gJhY5gaQEw1rwyQck1/PikTSVp9N3CfX7Nkw=="
+  "signature": "SkADBzRzZS22niBi3BDtK+A7VAVrpGFPK2X0AzniaHOrImlViEPRUYwxEeshwjzfXPzvZkKUWIs8Zs5sVBhurQ=="
 }
