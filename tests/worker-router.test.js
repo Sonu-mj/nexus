@@ -26,8 +26,8 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 16);
-  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','blaze','dreamprompting','jamai','aclide'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
+  assert.equal(h.providers.length, 15); // blaze removed
+  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','dreamprompting','jamai','aclide'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
 test('simulated 429 fallback preserves context, no real request to simulated provider', async () => {
@@ -110,7 +110,7 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('meldport','mistral-medium-3.5:free'), true);
   assert.equal(isVerifiedFree('meldport','mistral-medium-3.5'), false); // paid wallet model blocked
   assert.equal(isVerifiedFree('meldport','gpt-6-luna:free',{pricing:{prompt:1,completion:1}}), false);
-  assert.equal(isVerifiedFree('blaze','free/qwen3.8-27b'), true);
+  assert.equal(isVerifiedFree('blaze','free/qwen3.8-27b'), false); // blaze removed 2026-12-31
   assert.equal(isVerifiedFree('blaze','claude-sonnet-5'), false); // paid id blocked
   assert.equal(isVerifiedFree('blaze','free/gpt-image-1.5'), false); // image model blocked
   assert.equal(isVerifiedFree('blaze','free/x',{tags:'paid'}), false);
@@ -156,7 +156,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,16);
+    assert.equal(h.providers.length,15) // blaze removed;
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);

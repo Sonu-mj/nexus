@@ -1,15 +1,14 @@
 # NEXUS Production Stabilization (2026-12-31)
 
-Rs 0. Verified results only. Tests: 193/193 (186 preserved + 7 stabilization).
+Rs 0. Verified results only. Tests: 199/199 (186 preserved + 7 stabilization + 6 reliability).
 
 ## Phase 1 - Security
-- Blaze: legacy full-access key has no revoke/delete UI (Reveal/Copy/Reset
-  only). Per user order, Blaze integration DISABLED temporarily in router,
-  discovery, health and explicit-model calls (`src/stabilization.js`
-  DISABLED_PROVIDERS, providerStatus `disabled-security`). Code, free gate
-  and BLAZE_API_KEY secret preserved for re-enable. User action: ask Blaze
-  official support to revoke legacy key, or recreate account; re-enable only
-  after confirmation.
+- Blaze: REMOVED completely by user order 2026-12-31 (legacy full-access
+  key unrevocable in UI, no support chase). Deleted from router, discovery,
+  catalog, free gate, health providers and registry active use
+  (connected 11, tested 4, rejected 40). Historical docs marked removed.
+  User may delete BLAZE_API_KEY secret + Blaze account at leisure; NEXUS
+  never calls it.
 - Backup key: `NEXUS_BACKUP_KEY` (Cloudflare secret only) AES-GCM/PBKDF2
   encrypts D1 backup bundles before Drive upload; decrypt only in isolated
   restore-test. Losing it = backups undecryptable. Recoverability UNCONFIRMED
@@ -68,8 +67,27 @@ Rs 0. Verified results only. Tests: 193/193 (186 preserved + 7 stabilization).
 - `classifyExecution` separates cloud-api (24x7 Worker, no laptop) from
   device-browser (paired Chrome; queues in D1 offline/incompatible with
   lease + idempotency, resumes on reconnect) and hybrid.
-  `GET /api/stabilization/status?goal=...` exposes this + disabled providers
+  `GET /api/stabilization/status?goal=...` exposes this + removed providers
   + backup-key report + release gate.
 - Android: PWA interface-only today, poll refused 403. No background browser
   execution claimed. No 240 cloud-browser-hours claim without verified
   infrastructure capacity.
+
+## Daily-use reliability (added 2026-12-31, after credential security)
+- Central health `GET /api/reliability/status`: providers/devices/storage/
+  scheduling/tools in one view, overall ok/degraded/blocked, auto-recovery
+  policy stated. Daily `GET /api/reliability/daily`, evaluation
+  `GET /api/reliability/evaluation`.
+- Task outcomes completed/partial/blocked/failed/running; completed requires
+  evidence, otherwise downgraded to partial. Retry budgets + deadlines +
+  checkpoints preserved; exhausted budget = blocked, never silent loss.
+- Recovery: 429 fallback, timeout/offline checkpoint-queue-resume, auth
+  blocked (no retry loop), consequential uncertain = approval, never replay.
+- Reusable workflows career/learning/software/research/files/daily,
+  personalized only from explicit preferences/corrections/approved workflows.
+- Improvement evaluated vs previous (completion/correctness/recovery/
+  repeated mistakes/latency); low-risk measured improvement auto-applies,
+  security/permission/consequential always approval.
+- 7-day real-use evaluation instrumented (completion, correctness, repeated
+  mistakes, recovery, latency, requests, human interventions). Started
+  2026-12-31; NOT complete, do not claim 7 days until window elapses.

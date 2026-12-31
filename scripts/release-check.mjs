@@ -1,4 +1,4 @@
-// Release verification (Rs 0): health + models + blaze-disabled check.
+// Release verification (Rs 0): health + models + blaze-removed check.
 // Usage: node scripts/release-check.mjs [baseUrl]
 const base = process.argv[2] || "https://nexus-api.crazzyjadu.workers.dev";
 const h = await (await fetch(base + "/health?compact=1")).json();
@@ -8,7 +8,7 @@ const checks = {
   healthOk: h.ok === true,
   persistenceD1: h.persistence === "d1",
   adminConfigured: h.adminAuthConfigured === true,
-  blazeDisabled: Boolean(h.disabledProviders?.blaze) && blaze?.keyConfigured === false,
+  blazeRemoved: Boolean(h.removedProviders?.blaze) && blaze === undefined,
   blazeNotRanked: !(m.ranked || []).some((x) => x.provider === "blaze"),
   oauthBlockedFlagged: h.drive?.oauthBlocked === true,
 };

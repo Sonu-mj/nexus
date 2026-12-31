@@ -1,7 +1,7 @@
 # Project State - 30 Dec 2026
 
 ## 31 Dec 2026 production stabilization
-Blaze DISABLED temporarily (legacy full-access key no revoke UI; secret/code preserved, support action pending). Backup key canary endpoint, storage integrity, cloud-vs-device classification, release-check script. Drive OAuth still blocked, CI still not live (workflow scope), DreamPrompting/Aclide live tests + provider batches pending parent browser. Tests 193/193. Detail STABILIZATION.md.
+Blaze REMOVED completely (legacy full-access key no revoke UI; integration deleted, no support chase). Backup key canary endpoint, storage integrity, cloud-vs-device classification, release-check script. Drive OAuth still blocked, CI still not live (workflow scope), DreamPrompting/Aclide live tests + provider batches pending parent browser. Tests 193/193. Detail STABILIZATION.md.
 Done: MVP dashboard/API/router/memory/workflows/approvals, tests 10/10, Pages live. Browser engine built+tested locally 41/41 actions.
 Next (his login, 5 min): verify Azure for Students credits/expiry safely: portal.azure.com -> Cost Management -> check credit balance + subscription offer/expiry; Sponsorships portal for $100 balance. Do NOT click Upgrade/PAYG, do NOT remove spending cap. Report: remaining $, expiry date, region.
 Then deploy browser-engine: Azure B2s (credit) or Oracle Always Free A1 2OCPU/12GB; docker compose up, Cloudflare Tunnel, set BROWSER_ENGINE_URL+token in Worker secrets.

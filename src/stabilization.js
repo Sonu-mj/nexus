@@ -1,14 +1,13 @@
 // Production stabilization helpers (2026-12-31). Pure, deterministic, Rs 0.
 // No secret values ever enter or leave these functions.
 
-export const DISABLED_PROVIDERS = {
+export const REMOVED_PROVIDERS = {
   blaze: {
-    reason: "temporarily disabled: legacy full-access key has no revoke/delete in provider UI (only Reveal/Copy/Reset); re-enable only after provider support revokes it or account is recreated",
+    reason: "removed by user order 2026-12-31: legacy full-access key has no revoke/delete in provider UI; integration deleted from router/discovery/registry active use, no support chase",
     since: "2026-12-31",
-    secretRetained: true, // BLAZE_API_KEY stays in Cloudflare secrets, unused
   },
 };
-export const providerDisabled = (id) => DISABLED_PROVIDERS[id] || null;
+export const providerRemoved = (id) => REMOVED_PROVIDERS[id] || null;
 
 // Backup key: AES-GCM (PBKDF2) encryption of D1 backup bundles before Drive
 // upload. Value lives only as Cloudflare secret NEXUS_BACKUP_KEY. Losing it

@@ -3,11 +3,11 @@
   "source": "https://github.com/tashfeenahmed/freellmapi",
   "total": 87,
   "counts": {
-    "connected": 12,
+    "connected": 11,
     "eligible": 26,
-    "rejected": 39,
+    "rejected": 40,
     "unverified": 10,
-    "tested": 5
+    "tested": 4
   },
   "note": "Audit 2026-12-30: every entry checked against official docs where found; unverified = official free/India/account evidence not confirmed, NOT rejected on merit. Tested=false all until live deploy/account tests. Upstream 87 list premium-gated, reconstructed.",
   "accountSetupPriority": [
@@ -15,7 +15,7 @@
     "2 Cloudflare deploy env.AI binding",
     "3 Pollinations optional sk_ Quest key",
     "4 India-explicit eligible: freemodel, nabh, sixtydb",
-    "5 High-quota eligible pending signup test: meldport, blaze, dreamprompting, jamai, airforce, clod, plugsky, typhoon, waterfall, zro"
+    "5 High-quota eligible pending signup test: meldport, dreamprompting, jamai, airforce, clod, plugsky, typhoon, waterfall, zro"
   ],
   "providers": [
     {
@@ -966,23 +966,23 @@
     {
       "n": 46,
       "id": "blaze",
-      "status": "connected",
+      "status": "rejected",
       "discovered": true,
-      "eligible": true,
-      "connected": true,
-      "tested": true,
+      "eligible": false,
+      "connected": false,
+      "tested": false,
       "freeAvailability": "free tier verified",
       "india": "no exclusion found, untested",
       "quota": "1M tok/day free models, 10/min",
       "quotaShared": "unknown",
       "freeModels": "33 free/* in live public catalog 2026-12-30",
-      "reason": "Live 2026-12-30 free/qwen3.8-27b NEXUS OK 1862ms no fallback; api.blazeapi.org/paid/v1 free/* only",
+      "reason": "REMOVED 2026-12-31 by user order: legacy full-access key unrevocable in UI; integration deleted from NEXUS, historical live test 2026-12-30 only",
       "official": "https://blazeapi.org/faq",
-      "envKey": "BLAZE_API_KEY",
+      "envKey": "",
       "checked": "2026-12-30",
       "account": "Google verification no card",
       "verification": "verified-official",
-      "integration": "integrated-tested-live"
+      "integration": "removed"
     },
     {
       "n": 47,
