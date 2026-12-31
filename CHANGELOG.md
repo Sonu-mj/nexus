@@ -9,3 +9,5 @@ Open email/example.com goals queue navigate jobs to paired Chrome extension and 
 MVP: dashboard, agent, router, policy, memory, workflows, approvals, tests, docs, GitHub Pages.
 
 - 2026-12-31: gmail_search claimed/queued loop fixed v1.4.1 (Gmail host permission + compatibility gate + permanent-error checkpoint); tests 186/186.
+
+- 2026-12-31: explicit provider test POST /api/router/test (auth-only, one provider+model, no fallback/cache, provider/model/latency/error reported) + dashboard Provider Management test UI with DreamPrompting/Aclide presets; tests 202/202.

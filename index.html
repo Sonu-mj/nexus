@@ -16,7 +16,13 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <select id="tasktype"><option value="auto">Task: auto-detect</option><option>general</option><option>reasoning</option><option>coding</option><option>vision</option><option>tool</option><option>fast</option><option>long_context</option></select><label><small><input type="checkbox" id="sim429" style="width:auto"> Simulate rate-limit on top providers (fallback test, spends no quota)</small></label><br><button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button><div id="lastmeta"></div>
 <pre id="out">Live backend: nexus-api.crazzyjadu.workers.dev - dynamic registry across Gemini, Groq, OpenRouter, Cohere, Z.AI, Cloudflare Workers AI free models.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>
-<section class="card"><h2>Provider Management</h2><div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
+<section class="card"><h2>Provider Management</h2>
+<input id="testprovider" placeholder="Provider, e.g. dreamprompting"><input id="testmodel" placeholder="Model, e.g. groq/openai/gpt-oss-20b">
+<button onclick="providerTestUI()">Test Provider (no fallback)</button>
+<button class="ghost" onclick="providerPreset('dreamprompting','groq/openai/gpt-oss-20b')">DreamPrompting</button>
+<button class="ghost" onclick="providerPreset('aclide','aclide')">Aclide</button>
+<pre id="testout">Explicit test calls exactly one provider+model. No fallback, no cache. Login required.</pre>
+<div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
 <section class="card"><h2>Provider Registry (87)</h2><select id="regfilter"><option value="">All statuses</option><option>connected</option><option>eligible</option><option>tested</option><option>rejected</option><option>unverified</option></select><div id="registry">loading...</div><small>Checked 30 Dec 2026. Tested = live inference only, pending deploy. Full audit: PROVIDER_REGISTRY.md + PROVIDER_AUDIT.csv</small></section>
 <section class="card"><h2>Memory</h2><input id="memq" placeholder="Search memory"><button onclick="searchMem()">Search</button>
 <input id="memtext" placeholder="Add memory: preference, fact, workflow note"><button onclick="addMem()">Save Memory</button><div id="memory">-</div></section>
@@ -170,6 +176,16 @@ async function chat(){const msg=$('goal').value.trim();if(!msg)return;history.pu
 async function stopAll(){try{await api('/api/stop',{method:'POST',body:'{}'})}catch{} $('out').textContent='Emergency stop sent.'}
 async function addMem(){const text=$('memtext').value;try{await api('/api/memory',{method:'POST',body:JSON.stringify({text})})}catch{local.memory.unshift({text});localStorage.setItem('nexus_memory',JSON.stringify(local.memory))}searchMem()}
 async function searchMem(){let m;try{m=await api('/api/memory?q='+encodeURIComponent($('memq').value))}catch{m=local.memory}$('memory').innerHTML=m.map(x=>`<div class="row"><span>${x.text}</span></div>`).join('')||'No memory yet'}
+function providerPreset(p,m){$('testprovider').value=p;$('testmodel').value=m;providerTestUI()}
+async function providerTestUI(){const provider=$('testprovider').value.trim(),model=$('testmodel').value.trim();
+ if(!provider||!model){$('testout').textContent='Provider and model required.';return}
+ $('testout').textContent='Testing '+provider+'/'+model+' (single attempt, no fallback)...';
+ try{const r=await fetch(apiBase()+'/api/router/test',{method:'POST',credentials:'include',headers:headers(),
+  body:JSON.stringify({provider,model,prompt:'Reply with exactly: NEXUS OK'})});
+  const d=await r.json().catch(()=>({ok:false,error:'non-JSON response '+r.status}));
+  $('testout').textContent=(d.ok?'PASS ':'FAIL ')+provider+'/'+model+' | latency '+(d.latencyMs??'-')+'ms'+(d.servedModel?' | served '+d.servedModel:'')+(d.text?' | reply: '+d.text:'')+(d.error?' | error: '+d.error:'')+'\n'+JSON.stringify(d,null,1);
+ }catch(e){$('testout').textContent='Test failed: '+e.message}
+ loadProviders();}
 async function loadProviders(){try{const h=await (await fetch(apiBase()+'/health?compact=1')).json();const m=await (await fetch(apiBase()+'/models?compact=1&task='+($('tasktype')?$('tasktype').value:'general'))).json();
  $('mode').textContent='live router - '+h.providers.filter(p=>p.keyConfigured).length+'/'+h.providers.length+' providers connected - '+(h.registryTotal||'')+' free models';
  $('providers').innerHTML=h.providers.map(p=>`<div style="border-bottom:1px solid #26335f;padding:8px 0;font-size:13px"><b>${p.id}</b> <small>${p.connection} | ${p.modelCount||(p.models||[]).length} models | health: ${p.health} | quota: ${p.quota||'compact'} | reset: ${p.quotaReset||'-'}</small>`+ (p.models||[]).map(x=>`<br><small>${x.model} ctx ${Math.round(x.context/1000)}k R${x.scores.reasoning} C${x.scores.coding} V${x.scores.vision} T${x.scores.tool} S${x.scores.speed} | req ${x.usage.requests} ok ${x.usage.success} err ${x.usage.errors} 429:${x.usage.rateLimited} tok~${x.usage.tokensEst}${x.usage.lastLatencyMs!=null?' last '+x.usage.lastLatencyMs+'ms':''}${x.cooldown?' COOLDOWN until '+new Date(x.cooldownUntil).toLocaleTimeString():''}${x.usage.lastError?' lastErr: '+x.usage.lastError:''}</small>`).join('')+'</div>').join('')

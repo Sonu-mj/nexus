@@ -126,6 +126,7 @@ export const CATALOG = [
   // DreamPrompting pinned free upstream ids from official api-docs; auto excluded.
   { provider: "dreamprompting", model: "groq/openai/gpt-oss-120b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 4 } },
   { provider: "jamai", model: "ellm/Qwen/Qwen3.6-35B-A3B", free: true, family: "Qwen", openWeight: true, context: 262144, scores: { reasoning: 4, coding: 4, vision: 4, tool: 4, speed: 3 } },
+  { provider: "dreamprompting", model: "groq/openai/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   { provider: "dreamprompting", model: "google/gemini-3.1-flash-lite", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
   // ACLIDE: single routed model id "aclide" only (docs: keep name as-is); context unpublished, 128k seed estimate.
   { provider: "aclide", model: "aclide", free: true, family: "ACLIDE", context: 128000, scores: { reasoning: 4, coding: 4, vision: 3, tool: 4, speed: 3 } },
@@ -1129,7 +1130,7 @@ async function reconcileBrowserTask(env, task) {
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
   const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
-  const cacheCheck = opts.image ? { ok:false } : cacheable(messages, opts);
+  const cacheCheck = (opts.image || opts.noFallback) ? { ok:false } : cacheable(messages, opts); // explicit test never cache-served
   if (cacheCheck.ok && !containsSecret(promptOnly)) {
     const hit = cacheLookup(await cacheEntries(env), promptOnly);
     if (hit) { cacheHits++; await dbRun(env,"UPDATE semantic_cache SET hits=hits+1 WHERE id=?",[hit.entry.id]);
@@ -1145,8 +1146,15 @@ export async function modelChat(env, messages, opts = {}) {
   if (cx.complexity === "simple" && taskType === "general") taskType = "fast"; // cheap-fast for trivia
   let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity });
   if (opts.model) {
-    if (!registry.models.find((m) => m.model === opts.model)) return { ok: false, status: 400, error: "zero-cost guard blocked non-allowlisted model " + opts.model, attempts: [] };
-    ranked = [ranked.find((m) => m.model === opts.model), ...ranked.filter((m) => m.model !== opts.model)];
+    const hit = registry.models.find((m) => m.model === opts.model && (!opts.provider || m.provider === opts.provider));
+    if (!hit) return { ok: false, status: 400, explicit: Boolean(opts.noFallback), fallback: false,
+      provider: opts.provider || null, model: opts.model,
+      error: "zero-cost guard blocked non-allowlisted model " + (opts.provider ? opts.provider + "/" : "") + opts.model, attempts: [] };
+    const entry = ranked.find((m) => m.model === opts.model && m.provider === hit.provider) || hit;
+    // Explicit provider test: exactly one entry, failure reported as-is.
+    // No other provider is tried, so a pass/fail can never be disguised.
+    ranked = opts.noFallback ? [entry]
+      : [entry, ...ranked.filter((m) => !(m.model === opts.model && m.provider === hit.provider))];
   }
   const simulate429 = new Set(opts.simulate?.rateLimitProviders || []);
   const attempts = []; const startedAll = Date.now();
@@ -1157,7 +1165,7 @@ export async function modelChat(env, messages, opts = {}) {
     if (!wg1.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg1.reason }); continue; }
     if (PROVIDERS[entry.provider].optIn && opts[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
     const u = usageFor(entry.provider, entry.model);
-    if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown until " + new Date(u.cooldownUntil).toISOString() }); continue; }
+    if (u.cooldownUntil > Date.now() && !opts.noFallback) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown until " + new Date(u.cooldownUntil).toISOString() }); continue; }
     u.requests++; u.lastUsedAt = nowIso();
     try {
       if (simulate429.has(entry.provider)) throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
@@ -1170,8 +1178,8 @@ export async function modelChat(env, messages, opts = {}) {
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       const structured = validateStructured(out.text, opts.schema);
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
-      if (!opts.image) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
-      return { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
+      if (!opts.image && !opts.noFallback) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
+      return { ok: true, explicit: Boolean(opts.noFallback), fallback: !opts.noFallback, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
         verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
         latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts, compression: compressed.stats,
@@ -1190,7 +1198,12 @@ export async function modelChat(env, messages, opts = {}) {
       if (!err.simulated) await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:false,latencyMs:err.latencyMs??null,verified:true}); // failures teach routing too
     }
   }
-  await recordExperience(env,{kind:"failure",task:messages[messages.length-1]?.content||"",error:"all free providers unavailable",detail:attempts.map(a=>a.provider+":"+a.status).join(", "),taskType,verified:true});
+  await recordExperience(env,{kind:"failure",task:messages[messages.length-1]?.content||"",error:opts.noFallback?"explicit provider test failed":"all free providers unavailable",detail:attempts.map(a=>a.provider+":"+a.status).join(", "),taskType,verified:true});
+  if (opts.noFallback) { const a = attempts[0] || {};
+    return { ok: false, status: a.status === "rate_limited" ? 429 : 502, explicit: true, fallback: false,
+      provider: opts.provider || a.provider || null, model: opts.model || a.model || null, taskType,
+      latencyMs: a.latencyMs ?? null, totalLatencyMs: Date.now() - startedAll,
+      error: a.error || "explicit provider test failed", attempts }; }
   return { ok: false, status: 503, taskType, error: "all free providers unavailable - checkpoint and retry after quota reset", attempts };
 }
 // --- safe tools ---
@@ -2471,6 +2484,24 @@ export default {
               learning:"verified success/failure benchmarks + explicit user feedback, capped routing weight, full weight at 10 samples"},
             performance:benchmarkAggregate(memStore.benchmarks).slice(0,30),
             providers:providerStatus(env).map(p=>({id:p.id,keyConfigured:p.keyConfigured,health:p.health,quota:p.quota,quotaReset:p.quotaReset,modelCount:p.modelCount}))}); }
+        if (seg[2] === "test" && request.method === "POST") {
+          // Auth-only (authorize gate above) explicit provider/model test.
+          // Exactly one provider+model is called; no fallback, no cache.
+          const provider = String(body.provider || "").trim();
+          const model = String(body.model || "").trim();
+          if (!provider || !model) return json(request,{ok:false,explicit:true,fallback:false,error:"provider and model required"},400);
+          if (!PROVIDERS[provider] || providerRemoved(provider))
+            return json(request,{ok:false,explicit:true,fallback:false,provider,model,error:"unknown or removed provider: "+provider},400);
+          if (!isVerifiedFree(provider, model))
+            return json(request,{ok:false,explicit:true,fallback:false,provider,model,error:"zero-cost guard blocked non-free model "+provider+"/"+model},400);
+          const prompt = String(body.prompt || "Reply with exactly: NEXUS OK").slice(0, 500);
+          const out = await modelChat(env,[{role:"user",content:prompt}],
+            {provider, model, noFallback:true, taskType:"fast", sensitive:false});
+          await logEvent(env,"provider_test",provider+"/"+model+" "+(out.ok?"ok":"fail")+" "+(out.latencyMs??"-")+"ms");
+          return json(request,{ok:out.ok,explicit:true,fallback:false,provider,model,
+            servedModel:out.servedModel||null,text:out.text||null,latencyMs:out.latencyMs??null,
+            totalLatencyMs:out.totalLatencyMs??null,error:out.ok?null:(out.error||"test failed"),
+            attempts:out.attempts||[]}, out.ok?200:(out.status||502)); }
         if (seg[2] === "feedback" && request.method === "POST") {
           const hit = registry.models.find(m=>m.provider===body.provider && m.model===body.model);
           if (!hit) return json(request,{ok:false,error:"feedback target not in verified-free registry"},400);
@@ -2481,7 +2512,7 @@ export default {
             dimension:"quality",score,ok:score>=3,verified:true}); // explicit user feedback is verified evidence
           const agg = benchmarkAggregate(memStore.benchmarks.filter(b=>b.provider===body.provider&&b.model===body.model));
           return json(request,{ok:true,saved,performance:agg,note:"feedback moves routing within capped weight; zero-cost/cooldown gates unchanged"}); }
-        return json(request,{ok:false,error:"unknown router route",routes:["GET /api/router/status","POST /api/router/feedback"]},404);
+        return json(request,{ok:false,error:"unknown router route",routes:["GET /api/router/status","POST /api/router/test","POST /api/router/feedback"]},404);
       }
       if (seg[1] === "drive") {
         if (seg[2] === "queue" && request.method === "GET") {

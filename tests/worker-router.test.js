@@ -179,3 +179,51 @@ test('aclide Responses adapter: exact model, input format, output_text, 402 quot
     assert.equal(seen[0].body.messages, undefined); // Responses, not Chat Completions
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('explicit provider test: one provider only, pass reported, no fallback', async () => {
+  const calls = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opt) => { const u = String(url);
+    if (u.includes('/models')) return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({data:[]}) };
+    calls.push(u);
+    return { ok:true, status:200, headers:{get:()=>null},
+      json: async()=>({ model:'groq/openai/gpt-oss-20b', choices:[{message:{content:'NEXUS OK'}}], usage:{total_tokens:5} }) }; };
+  try {
+    const r = await worker.fetch(req('/api/router/test',
+      { provider:'dreamprompting', model:'groq/openai/gpt-oss-20b' }),
+      { ...env, DREAMPROMPTING_API_KEY:'test-dream-key' });
+    const out = await r.json();
+    assert.equal(r.status, 200); assert.equal(out.ok, true);
+    assert.equal(out.explicit, true); assert.equal(out.fallback, false);
+    assert.equal(out.provider, 'dreamprompting'); assert.equal(out.model, 'groq/openai/gpt-oss-20b');
+    assert.equal(out.text, 'NEXUS OK'); assert.equal(typeof out.latencyMs, 'number');
+    assert.equal(out.attempts.length, 1);
+    assert.equal(calls.length, 1); assert.ok(calls[0].includes('dreamprompting.com'));
+    assert.ok(!JSON.stringify(out).includes('test-dream-key'));
+  } finally { globalThis.fetch = realFetch; }
+});
+test('explicit provider test failure is not disguised by fallback', async () => {
+  const calls = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => { const u = String(url);
+    if (u.includes('/models')) return { ok:true, status:200, headers:{get:()=>null}, json: async()=>({data:[]}) };
+    calls.push(u);
+    return { ok:false, status:429, headers:{get:()=>'60'}, json: async()=>({error:{message:'rate limited'}}) }; };
+  try {
+    const r = await worker.fetch(req('/api/router/test', { provider:'aclide', model:'aclide' }),
+      { ...env, ACLIDE_API_KEY:'test-aclide-key' });
+    const out = await r.json();
+    assert.equal(out.ok, false); assert.equal(out.fallback, false);
+    assert.equal(out.provider, 'aclide'); assert.equal(out.model, 'aclide');
+    assert.ok(out.error); assert.equal(out.attempts.length, 1);
+    assert.equal(calls.length, 1); assert.ok(calls[0].includes('aclide.com'));
+    assert.ok(!JSON.stringify(out).includes('test-aclide-key'));
+  } finally { globalThis.fetch = realFetch; }
+});
+test('explicit provider test is auth-only and free-gated', async () => {
+  const unauth = await worker.fetch(new Request('https://nexus-api.crazzyjadu.workers.dev/api/router/test',
+    { method:'POST', headers:{'content-type':'application/json', Origin:'https://sonu-mj.github.io'},
+      body: JSON.stringify({provider:'aclide',model:'aclide'}) }), env);
+  assert.equal(unauth.status, 401);
+  const paid = await worker.fetch(req('/api/router/test', { provider:'openrouter', model:'openai/gpt-5' }), env);
+  assert.equal(paid.status, 400);
+  assert.match((await paid.json()).error, /zero-cost guard/);
+});
