@@ -333,3 +333,22 @@ Daily Driver v1.0 (2026-12-31): freeze on, evaluation running from 2026-12-31, G
 Retest HTTP 429 again. Temporarily disabled from routing/catalog/discovery; health disabled/modelCount 0; secret kept; registry disabled-temporarily-429-pending-live-test, tested=false. Re-enable only after successful explicit live test. Tests 212/212.
 
 Daily operation mode (2026-12-31): src/daily-operation.js, journal/recurring failures/time-saved evidence-labelled, GET /api/daily-driver/journal + POST journal/entry, status includes operation+journal, dashboard updated. Reliability first; security/Rs0 unchanged. Tests 217/217.
+
+
+## 2026-12-31 v2 Phase 1 (feature/phase-1-v2, not deployed)
+Daily Driver freeze lifted by owner for structured v2. AGENTS.md (86 lines)
+encodes Rs0/secrets/approvals/fail-closed/evidence/exit-check invariants.
+Skills: .muse/skills/nexus-eval-to-test, nexus-release-gate, nexus-ui-polish.
+Gap closures (mocked evidence): PATCH /api/memory/:id edit/disable + DELETE
+persist in D1 (memory.enabled/updated_at), disabled hidden from agent search,
+My Space wires live actions and never claims device-only saves; GET
+/api/engine/telemetry authenticated D1 counts, Engine Room panels render it
+with honest unknown states (CI/quota balance unknown); GET /api/router/test
+readiness lists post-rotation retests freemodel/nabh/meldport ready and
+dreamprompting disabled, no provider call, evidence unverified-live.
+Modularization: src/router (catalog/weights/pending tests), src/tools,
+src/memory, src/auth, src/workflows, src/storage domain entries;
+worker-single.js remains wrangler entrypoint and re-exports test surface.
+Live owner checks pending: deploy branch, login click-through My Space +
+Engine Room, explicit live retests above. Drive upload unverified by
+release-check. Tests: see commit report (241 preserved + 7 phase1).

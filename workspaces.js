@@ -576,17 +576,18 @@ registerWorkspace({
           ${ctx.hasSession() ? `<button class="quiet-btn" type="button" id="liveLogout">Log out</button>` : ""}
         </form>
         <p class="fine">Same revocable session as the production dashboard. Token stays out of storage.</p>`;
-      if (id === "preferences") return `<div class="list">${[
-        ["Short replies", "Brief status first"], ["Approval first", "Before sending or submitting"],
-        ["Daily report", "9:00 AM"]].map(([t, d]) => `
-        <label class="switch"><span><strong>${t}</strong><br><small>${d} - sample</small></span>
-        <input type="checkbox" checked aria-label="${t}"></label>`).join("")}</div>`;
+      if (id === "preferences") return plain(ctx.hasSession()
+        ? [["Learned preferences", "See Memory + Engine Room learning"],
+           ["Approval first", "Before sending or submitting"],
+           ["Daily report", "9:00 AM IST cron"]]
+        : [["Short replies", "Sample - sign in for live preferences"],
+           ["Approval first", "Sample"], ["Daily report", "Sample"]]);
       // Memory: inspect source and confidence, correct, disable, remove.
       return `<div class="list">${memories.map((m, i) => `
         <div class="list-item memory-row ${m.on ? "" : "is-off"}">
-          <div class="row between"><strong>${m.text}</strong>
+          <div class="row between"><strong>${escapeHtml(m.text)}</strong>
             <span class="status">${m.on ? m.confidence : "Disabled"}</span></div>
-          <small>Source: ${m.source} - sample</small>
+          <small>Source: ${escapeHtml(m.source)}${m.liveId ? " - live D1" : " - sample"}</small>
           <div class="task-actions">
             <button class="quiet-btn" data-mem="correct" data-i="${i}">Correct</button>
             <button class="quiet-btn" data-mem="toggle" data-i="${i}">${m.on ? "Disable" : "Enable"}</button>
@@ -594,18 +595,18 @@ registerWorkspace({
           </div>
           <form class="memory-edit" data-edit="${i}" hidden>
             <label class="sr" for="memEdit${i}">Corrected memory</label>
-            <input id="memEdit${i}" value="${m.text.replace(/"/g, "&quot;")}">
+            <input id="memEdit${i}" value="${escapeHtml(m.text)}">
             <button class="primary-btn" type="submit">Save correction</button>
           </form>
         </div>`).join("") || `<p class="fine">Nothing remembered right now.</p>`}</div>
-        <p class="fine">Corrections apply from the next conversation. Prototype changes stay on this page.</p>`;
+        <p class="fine">${ctx.hasSession() ? "Corrections, disable and remove save to your NEXUS backend (D1) and apply from the next conversation." : "Sign in to load and edit live memory. Sample rows above are not saved anywhere."}</p>`;
     };
     const renderRows = () => {
       el.querySelector("#spaceNote").textContent = note.text;
       list.innerHTML = rows.map(([id, title, sub]) => `
         <div class="space-row">
           <button class="space-row-head" data-row="${id}" aria-expanded="${openRow === id}">
-            <span><strong>${title}</strong><small>${sub} - sample</small></span>
+            <span><strong>${title}</strong><small>${sub}${ctx.hasSession() ? "" : " - sample"}</small></span>
             <span aria-hidden="true">${icon(openRow === id ? "chevronDown" : "chevronRight", 18)}</span>
           </button>
           ${openRow === id ? `<div class="space-pane">${pane(id)}</div>` : ""}
@@ -613,19 +614,35 @@ registerWorkspace({
       list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
         openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
       });
-      list.querySelectorAll("[data-mem]").forEach(b => b.onclick = () => {
+      list.querySelectorAll("[data-mem]").forEach(b => b.onclick = async () => {
         const i = Number(b.dataset.i), m = memories[i];
         if (b.dataset.mem === "correct") { list.querySelector(`[data-edit="${i}"]`).hidden = false; return; }
-        if (b.dataset.mem === "toggle") { m.on = !m.on; note.text = `${m.on ? "Enabled" : "Disabled"}: ${m.text} (saved on this device only).`; }
-        if (b.dataset.mem === "remove") { memories.splice(i, 1); note.text = `Removed: ${m.text} (saved on this device only).`; }
+        if (!m.liveId) { note.text = "Sign in first: sample memory is not saved anywhere."; renderRows(); return; }
+        try {
+          if (b.dataset.mem === "toggle") {
+            const r = await ctx.live.updateMemory(m.liveId, { enabled: !m.on });
+            m.on = r.saved.enabled !== false;
+            note.text = `${m.on ? "Enabled" : "Disabled"} in D1: ${m.text}`;
+          }
+          if (b.dataset.mem === "remove") {
+            await ctx.live.deleteMemory(m.liveId);
+            memories.splice(i, 1);
+            note.text = `Removed from D1: ${m.text}`;
+          }
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
         renderRows();
       });
-      list.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = e => {
+      list.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = async e => {
         e.preventDefault();
         const i = Number(f.dataset.edit), value = f.querySelector("input").value.trim();
         if (!value) return;
-        memories[i] = { ...memories[i], text: value, source: "Corrected by you", confidence: "Explicit", on: true };
-        note.text = `Corrected: ${value} (saved on this device only).`;
+        const m = memories[i];
+        if (!m.liveId) { note.text = "Sign in first: sample memory is not saved anywhere."; renderRows(); return; }
+        try {
+          const r = await ctx.live.updateMemory(m.liveId, { text: value, enabled: true });
+          memories[i] = { ...m, text: r.saved.text, source: "Corrected by you", confidence: "Explicit", on: true };
+          note.text = `Corrected in D1: ${r.saved.text}`;
+        } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
         renderRows();
       });
     };
@@ -653,14 +670,13 @@ registerWorkspace({
       if (!ctx.hasSession()) return;
       ctx.live.memory("").then(rows => {
         const list = Array.isArray(rows) ? rows : rows.results || rows.memory || [];
-        if (list.length) {
-          memories = list.slice(0, 20).map(m => ({
-            text: m.text || m.content || String(m), source: "Live backend",
-            confidence: "Saved", on: true, liveId: m.id }));
-          note.text = "Live memory from your NEXUS backend.";
-          renderRows();
-        }
-      }).catch(() => {});
+        memories = list.slice(0, 50).map(m => ({
+          text: m.text || m.content || String(m), source: m.tags || "Live backend",
+          confidence: "Saved", on: m.enabled !== false, liveId: m.id }));
+        note.text = list.length ? "Live memory from your NEXUS backend (D1)."
+          : "No live memory saved yet. Nothing is shown as sample while signed in.";
+        renderRows();
+      }).catch(err => { note.text = `Live memory failed to load: ${err.message}`; renderRows(); });
     };
     loadLiveMemory();
     ctx.bindControls(el);
@@ -705,15 +721,13 @@ const ENGINE_GROUPS = [
   ]]
 ];
 const ENGINE_ROWS = {
-  overview: [["Companion", "Available - sample"], ["Daily operation", "Day 1 of 7 evaluation"],
-    ["Operating cost", "Rs 0"], ["Needs attention", "2 approvals waiting - sample"]],
+  overview: [["Companion", "Loading live telemetry"], ["Operating cost", "Rs 0"], ["Needs attention", "Unknown until loaded"]],
   future: [["Voice companion", "Future - not built"], ["Android companion app", "Future - PWA is interface only"],
     ["More free providers", "Deferred by user"], ["Cloud browser capacity", "Optional, never a dependency"],
     ["Production companion UI", "After prototype approval"]],
   providers: [["Gemini", "Connected - free"], ["Groq", "Connected - free"],
     ["Waterfall", "Connected - free-smart"], ["DreamPrompting", "Disabled - repeated 429"]],
-  history: [["Groq gpt-oss-120b", "618 ms sample"], ["Waterfall free-smart", "1,057 ms sample"],
-    ["Aclide", "2,688 ms sample"], ["Cooldowns", "Respected, never paid fallback"]],
+  history: [["Observed usage", "Loading live provider history"], ["Cooldowns", "Respected, never paid fallback"]],
   routing: [["Simple tasks", "Cheap-fast models"], ["Complex tasks", "Strongest verified model"],
     ["Fallback", "429 cooldown, context preserved"], ["Evidence", "5+ samples before adjustment"]],
   workflows: [["Gmail read-only search", "Verified"], ["Drive backup + restore", "Verified"],
@@ -722,7 +736,7 @@ const ENGINE_ROWS = {
     ["Memory search", "Private, scoped"], ["Shell", "Never available"]],
   scheduling: [["Daily report", "9:00 AM IST"], ["Stale task recovery", "Checkpoint, no replay"],
     ["Offline device queue", "Resumes on reconnect"], ["Retry budgets", "Exhausted becomes blocked"]],
-  dev: [["Tests", "All passing - sample"], ["GitHub CI", "Syntax, secret scan, tests"],
+  dev: [["Tests / CI", "Unknown here - not queried from the Worker"], ["GitHub CI", "Syntax, secret scan, tests"],
     ["Deployment", "Controlled, approval first"], ["Rollback", "Revert or Cloudflare rollback"]],
   improvement: [["Daily journal", "Recording"], ["Recurring failures", "Evidence only"],
     ["Time saved", "Measured vs estimated, labelled"], ["Safe optimisation", "Low risk auto, rest approval"]],
@@ -732,8 +746,7 @@ const ENGINE_ROWS = {
     ["Drive backup", "Encrypted, restore tested"], ["Chrome extension", "v1.4.1 paired"]],
   security: [["Admin session", "Revocable, hash-only storage"], ["Step-up", "Required for security actions"],
     ["Device tokens", "Hashed, revocable"], ["Secrets", "Worker secrets only, never shown"]],
-  audit: [["Engine Room unlocked", "Prototype sample"], ["Backup completed", "Restore tested"],
-    ["Provider disabled", "DreamPrompting 429 evidence"], ["Approval granted", "One-time, scoped"]],
+  audit: [["Audit log", "Loading live events"]],
   emergency: [["Emergency stop", "Pauses execution, keeps checkpoints"],
     ["Revoke sessions", "Step-up required"], ["Lock Engine Room", "Immediate"],
     ["Disable provider", "Routing only, secret kept"]]
@@ -784,6 +797,7 @@ registerWorkspace({
     let theme = sessionStorage.getItem("nexus-engine-theme") || "light";
     let stopped = false;
     let routerData = null; // live /api/router/settings payload
+    let telemetry = null; // live /api/engine/telemetry payload
     el.innerHTML = `<div class="workspace engine" data-theme="${theme}">
       ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done")}
       <div class="engine-layout">
@@ -802,7 +816,7 @@ registerWorkspace({
     const root = el.querySelector(".engine");
     const pane = el.querySelector("#enginePane");
     const rowsHtml = rows => `<div class="list">${rows.map(([name, state]) => `
-      <div class="list-item row between"><strong>${name}</strong><span class="status">${state}</span></div>`).join("")}</div>`;
+      <div class="list-item row between"><strong>${escapeHtml(name)}</strong><span class="status">${escapeHtml(state)}</span></div>`).join("")}</div>`;
 
     const quotaMeter = p => {
       const used = p.quotaLimit?.unit === "tokens" ? p.usage.tokensEst : p.usage.requests;
@@ -968,7 +982,7 @@ registerWorkspace({
         </div>` : "";
       pane.innerHTML = `<h2>${label}</h2><p class="lede">${sub}</p>${emergency}
         ${rowsHtml(ENGINE_ROWS[id] || [])}
-        <p class="fine">${sensitive ? "Authenticated session required by the server for these controls." : "Live where wired; remaining rows are labelled sample until their endpoint is connected."}</p>`;
+        <p class="fine">${sensitive ? "Authenticated session required by the server for these controls." : telemetry ? `Live telemetry (${escapeHtml(telemetry.evidence)}), generated ${escapeHtml(telemetry.generatedAt)}. Unknowns stay unknown.` : "Loading live telemetry... if it fails, rows stay labelled unknown, never invented."}</p>`;
       const toggle = pane.querySelector("#emergencyToggle");
       if (toggle) toggle.onclick = async () => {
         try {
@@ -980,8 +994,56 @@ registerWorkspace({
     el.querySelectorAll("[data-section]").forEach(b => b.onclick = () => show(b.dataset.section));
     show(ctx.engineTab || "overview");
     // Live router data + overview counts from the same source as Activity.
-    Promise.allSettled([ctx.live.routerSettings(), ctx.live.approvals(), ctx.live.reliability()])
-      .then(([r, a, rel]) => {
+    Promise.allSettled([ctx.live.routerSettings(), ctx.live.approvals(), ctx.live.reliability(), ctx.live.engineTelemetry()])
+      .then(([r, a, rel, tel]) => {
+        if (tel.status === "fulfilled") {
+          telemetry = tel.value;
+          const t = telemetry, by = o => Object.entries(o || {}).map(([k, v]) => `${k} ${v}`).join(", ") || "none recorded";
+          ENGINE_ROWS.overview = [
+            ["Providers enabled", `${t.overview.providersEnabled} of ${t.overview.providersTotal} (live)`],
+            ["Operating cost", "Rs 0"],
+            ["Needs attention", `${t.overview.approvalsPending} approval${t.overview.approvalsPending === 1 ? "" : "s"} waiting`],
+            ["Tasks", by(t.overview.tasksByStatus)],
+            ["Devices online", `${t.overview.devicesOnline} of ${t.overview.devicesTotal}`],
+            ["Execution", t.overview.stopped ? "Stopped by owner" : "Running"]];
+          ENGINE_ROWS.workflows = [["Saved workflows", String(t.workflows.total)],
+            ["Tasks by status", by(t.tasks.byStatus)],
+            ["Approvals pending", String(t.approvals.pending)]];
+          ENGINE_ROWS.tools = [["Allowlisted tools", t.tools.names.join(", ")],
+            ["Browser engine", t.tools.browserConfigured ? "Configured" : "Not configured (paired extension is the browser worker)"],
+            ["Shell", "Never available"]];
+          ENGINE_ROWS.scheduling = [["Schedules", `${t.schedules.enabled} enabled of ${t.schedules.total}`],
+            ["Next run", t.schedules.nextRunAt || "Unknown - none scheduled"],
+            ["Offline device queue", "Resumes on reconnect"]];
+          ENGINE_ROWS.dev = [["Tests / CI", "Unknown here - not queried from the Worker"],
+            ["Deployment", "Controlled, approval first"], ["Rollback", "Revert or Cloudflare rollback"],
+            ["Benchmarks recorded", String(t.improvement.benchmarks)]];
+          ENGINE_ROWS.improvement = [["Experience records", String(t.improvement.experience)],
+            ["Benchmarks", String(t.improvement.benchmarks)], ["Proposals", String(t.improvement.proposals)],
+            ["Safe optimisation", "Low risk auto, rest approval"]];
+          ENGINE_ROWS.learning = [["Active learnings", `${t.learning.active} of ${t.learning.total}`],
+            ["By system", by(t.learning.bySystem)],
+            ["Confirmed / inferred", `${t.learning.confirmed} / ${t.learning.inferred}`],
+            ["Memory entries", `${t.memory.total} (${t.memory.disabled} disabled)`],
+            ["Secrets", "Never learned or stored"]];
+          ENGINE_ROWS.infra = [["Persistence", t.persistence],
+            ["Drive", t.storage.driveConfigured ? (t.storage.driveOauthBlocked ? "Configured, OAuth blocked" : "Configured") : "Not configured"],
+            ["Backup records", t.storage.backupRecords == null ? "Unknown" : String(t.storage.backupRecords)],
+            ["Last backup", t.storage.lastBackupAt || "Unknown - none recorded"],
+            ["Drive queue", by(t.storage.driveQueue)],
+            ["Files indexed", String(t.storage.filesIndexed)],
+            ["Devices", t.devices.length ? t.devices.map(d => `${d.name} ${d.online ? "online" : "offline"}`).join(", ") : "None paired"]];
+          ENGINE_ROWS.security = [["Admin configured", t.security.adminConfigured ? "Yes" : "No - fail closed"],
+            ["Active sessions", String(t.security.activeSessions)],
+            ["Approvals", "One-time, detail-bound, expiring"],
+            ["Secrets", "Worker secrets only, never shown"]];
+          ENGINE_ROWS.audit = t.audit.length
+            ? t.audit.slice(0, 12).map(x => [x.event, `${x.at || ""} ${x.detail || ""}`.trim()])
+            : [["Audit log", "Empty - no events recorded"]];
+          ENGINE_ROWS.emergency = [["Execution", t.overview.stopped ? "Stopped" : "Running"],
+            ["Emergency stop", "Pauses execution, keeps checkpoints"],
+            ["Revoke sessions", "Step-up required"], ["Lock Engine Room", "Sign out"]];
+        }
         if (r.status === "fulfilled") routerData = r.value;
         const pending = a.status === "fulfilled" && Array.isArray(a.value)
           ? a.value.filter(x => x.status === "pending").length : null;
@@ -995,8 +1057,7 @@ registerWorkspace({
         }
         if (rel.status === "fulfilled" && rel.value?.health)
           ENGINE_ROWS.overview.push(["Reliability", "Live status loaded"]);
-        if (["providers", "routing", "history", "quotas", "overview"].includes(ctx.engineTab))
-          show(ctx.engineTab);
+        show(ctx.engineTab || "overview");
       }).catch(() => {});
     const themeBtn = el.querySelector("#engineTheme");
     themeBtn.onclick = () => {
