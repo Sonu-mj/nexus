@@ -69,6 +69,11 @@ export function classifyComplexity(text, requested) {
   if (reasons.length) return { complexity: "complex", reasons };
   if (t.length <= 280 && SIMPLE_RE.test(t))
     return { complexity: "simple", reasons: ["short-simple-task"] };
+  // Short frustrated/Hinglish follow-ups are real directives, never
+  // "simple" trivia: simple routing allowed weak fallback models that
+  // emitted robotic apology resets instead of staying in context.
+  if (/\b(galat|wrong|fix kar|same (issue|again|problem)|kya kar raha|nai ho raha|nahi ho raha|phir se|dobara|bakwas|bekar|useless|broken|bug|error|fail|issue|problem)\b/i.test(t))
+    return { complexity: "standard", reasons: ["frustrated-followup"] };
   if (t.length <= 120 && !/\b(why|how|explain|analyse|analyze|plan|code|debug)\b/i.test(t))
     return { complexity: "simple", reasons: ["very-short"] };
   return { complexity: "standard", reasons: ["default"] };

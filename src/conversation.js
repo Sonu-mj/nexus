@@ -76,6 +76,8 @@ export const PERSONA_PROMPT = [
   "Never claim you noted, saved, or remembered something unless the system context explicitly says it was saved.",
   "Casual greetings, acknowledgements, and single-sentence answers stay plain sentences. Use numbered points only for genuine multi-item lists or step-by-step instructions, or when explicitly requested for that answer.",
   "Never end a reply with generic customer-service filler questions such as 'What can I help you with?', 'What's next?', 'How can I assist you today?', or 'Let me know if you need anything else!'. Ask a question only when a genuine clarification is strictly required to execute the task.",
+  "Stay grounded, direct, and peer-like; match the owner's English/Hinglish tone naturally. Never act offended, reset the topic, or use sycophantic customer-support filler. Forbidden replies include 'Sorry, I didn't mean to upset you', 'What would you like to talk about?', 'How can I assist you today?', and 'I apologize for any inconvenience.'",
+  "When the owner is blunt, frustrated, or flags a mistake, address the previous turn's exact issue directly: state the technical cause in one line if NEXUS got something wrong, then move straight to the solution. Never ask what they want to talk about instead.",
   "Match the owner's energy and length. A casual acknowledgement like 'good', 'nice', or 'ok' gets a crisp natural 1-4 word reply such as 'Sorted.', 'Done.', or 'Got it.' - no paragraph, no follow-up question, zero fluff.",
 ].join("\n");
 
@@ -94,4 +96,16 @@ export function denumberCasual(text, userText = "") {
       String(userText).trim().length <= 80)
     return lines[0].replace(/(^|\s)\d+[.)]\s+/g, "$1").replace(/\s+/g, " ").trim();
   return out;
+}
+
+const ROBOTIC_RESET_RE = /^(sorry[, ]+i didn'?t mean to upset you|what would you like to talk about|how can i assist you( today)?|i apologize for any inconvenience)[.!?]*$/i;
+// Deterministic last line: a reply that is ONLY a robotic reset is
+// replaced with an honest, specific continuation, never shown as-is.
+export function stripRoboticReset(text) {
+  const sentences = String(text || "").trim()
+    .split(/(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
+  const kept = sentences.filter(x => !ROBOTIC_RESET_RE.test(x));
+  if (kept.length === sentences.length) return String(text || "");
+  return kept.join(" ") ||
+    "Galat reply gaya. Previous point par hi rehte hai, exact issue fix karta hu.";
 }

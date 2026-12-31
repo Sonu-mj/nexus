@@ -59,7 +59,7 @@ import { encodeChatBundle, decodeChatBundle, encodeChatManifest,
 import { driveFindByAppProperty } from "./src/limitations.js";
 import { validateFileMeta, verifyMagic, parseZipDirectory, guardZipEntries, kindOf, chunkText, MAX_ATTACHMENTS, MAX_EXTRACTED_CHARS } from "./src/file-parser.js";
 import { encryptFileBytes, decryptFileBytes, fileProviderGate, geminiPdfBody, buildAttachedContext, PDF_CAPABLE_KINDS, sha256HexBytes as fileSha256 } from "./src/file-upload.js";
-import { mergeConversationHistory, extractExplicitFacts, mergeIdentityFacts, asksAboutProfile, PERSONA_PROMPT, denumberCasual, HISTORY_LIMIT } from "./src/conversation.js";
+import { mergeConversationHistory, extractExplicitFacts, mergeIdentityFacts, asksAboutProfile, PERSONA_PROMPT, denumberCasual, stripRoboticReset, HISTORY_LIMIT } from "./src/conversation.js";
 import { defaultStyleProfile, updateStyleProfile, applyImplicitSignal, styleBlock, publicStyleProfile, validateStylePatch, reflectionDue, reflectionPrompt, sanitizeReflection, casualAckReply, stripFiller, hasFiller } from "./src/memory/style-profiler.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
@@ -374,6 +374,29 @@ function gatewayHeaders(entry, env) {
   return cfg.enabled && env?.AI_GATEWAY_TOKEN && providerEndpoint(entry, env) !== PROVIDERS[entry.provider].endpoint
     ? { "cf-aig-authorization": "Bearer " + cleanKey(env.AI_GATEWAY_TOKEN) } : {};
 }
+// Gemini adapter: Zone A system text goes in systemInstruction and
+// history stays role-separated alternating user/model contents.
+// Flattening to one "role: text" blob (previous behaviour) stripped
+// system authority and turn structure, inviting generic resets.
+export function geminiPayload(messages, entry = {}) {
+  const system = messages.filter(m => m.role === "system")
+    .map(m => String(m.content || "")).filter(Boolean).join("\n");
+  const contents = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const role = m.role === "assistant" ? "model" : "user";
+    const text = String(m.content || "");
+    if (!text) continue;
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts[0].text += "\n" + text;
+    else contents.push({ role, parts: [{ text }] });
+  }
+  if (!contents.length) contents.push({ role: "user", parts: [{ text: "" }] });
+  return { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+    contents,
+    generationConfig: { ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+      ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}) } };
+}
 async function callModel(entry, key0, messages, env) { const key = cleanKey(key0);
   assertFree(entry.provider, entry.model);
   const p = PROVIDERS[entry.provider];
@@ -418,7 +441,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel: entry.model };
     }
     if (p.kind === "aihorde") {
-      const prompt = messages.map((m) => m.content).join("\n").slice(0, 6000);
+      const prompt = messages.map((m) => m.role + ": " + m.content).join("\n").slice(0, 6000);
       const sub = await fetch("https://aihorde.net/api/v2/generate/text/async", { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", apikey: "0000000000", "Client-Agent": "nexus:1.0" },
         body: JSON.stringify({ prompt, params: { max_length: 512, max_context_length: 4096 } }) });
@@ -440,9 +463,7 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify(entry.pdfBase64 ? geminiPdfBody(text, entry.pdfBase64)
           : entry.image ? visionMessages("gemini", text, entry.image)
-          : { contents: [{ parts: [{ text }] }],
-              generationConfig: { ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
-                ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}) } }),
+          : geminiPayload(messages, entry)),
       });
     } else if (p.kind === "responses") {
       // OpenAI Responses format (aclide): no Chat Completions endpoint.
@@ -561,12 +582,9 @@ async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
     } else {
       let url, payload;
       if (p.kind === "gemini") {
-        const text = messages.map((m) => m.role + ": " + m.content).join("\n\n");
         url = "https://generativelanguage.googleapis.com/v1beta/models/" +
           entry.model + ":streamGenerateContent?alt=sse";
-        payload = { contents: [{ parts: [{ text }] }],
-          generationConfig: { ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
-            ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}) } };
+        payload = geminiPayload(messages, entry);
       } else if (p.kind === "cohere") {
         url = p.endpoint;
         payload = { model: entry.model, stream: true,
@@ -4068,6 +4086,18 @@ function fastStreamEligible(body, lastUser) {
     !toolDefinitions(lastUser).length &&
     !/profile|memory|critic|schedule|workflow|brain|google|calendar|gmail|extension|bridge|subsystem/i.test(lastUser);
 }
+// Diagnostic trace for the latency chip: how many prior turns the
+// model actually received, whether fast-path hijacked the turn, and
+// why a fallback happened. Honest counts from sendMessages/attempts.
+function chatDiag(sendMessages, lastUser, attempts = []) {
+  const historyTurnsSent = sendMessages.filter(m => m.role !== "system").length;
+  const failed = attempts.filter(a => ["rate_limited","error","ttft_timeout"].includes(a.status));
+  return { historyTurnsSent,
+    fastPathHit: complexityGate(lastUser,
+      { historyTurns: Math.max(0, historyTurnsSent - 1) }).fastPath,
+    fallbackReason: failed.length
+      ? failed.map(a => a.provider + ":" + a.status).join(" -> ") : null };
+}
 function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
@@ -4199,7 +4229,7 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
           u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
           u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
           attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs, ttftMs: out.ttftMs });
-          const text = stripFiller(denumberCasual(out.text, lastUser));
+          const text = stripRoboticReset(stripFiller(denumberCasual(out.text, lastUser)));
           let sync = null;
           if (body?.conversationId)
             sync = await persistChatTurn(env, ctx, body.conversationId,
@@ -4219,7 +4249,8 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
             ttftMs: firstTokenAt ? firstTokenAt - chatT0 : null,
             streamMs: firstTokenAt ? Date.now() - firstTokenAt : null,
             totalMs: Date.now() - chatT0, provider: entry.provider,
-            model: entry.model, fastFailoverCount });
+            model: entry.model, fastFailoverCount,
+            ...chatDiag(sendMessages, lastUser, attempts) });
           await emit("done", { ok: true, provider: entry.provider,
             model: entry.model, servedModel: out.servedModel, text,
             streamed: Boolean(out.streamed), latencyMs: out.latencyMs,
@@ -4252,7 +4283,8 @@ function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
       await emit("error", { ok: false, status: 503,
         error: "all free providers unavailable - checkpoint and retry after quota reset",
         attempts, timing: timingSummary({ prefetchMs, groundingMs: grounding.ms,
-          totalMs: Date.now() - chatT0, fastFailoverCount }) });
+          totalMs: Date.now() - chatT0, fastFailoverCount,
+          ...chatDiag(sendMessages, lastUser, attempts) }) });
     } catch (e) {
       try { await emit("error", { ok: false, status: 500,
         error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
@@ -7498,7 +7530,7 @@ export default {
             error: deep.error || "deep consensus unavailable",
             deepFallback: deep.deepFallback || null,
             attempts: deep.attempts || [] }, 503);
-        const text = stripFiller(denumberCasual(deep.text, lastUser));
+        const text = stripRoboticReset(stripFiller(denumberCasual(deep.text, lastUser)));
         let sync = null;
         if (body?.conversationId)
           sync = await persistChatTurn(env, ctx, body.conversationId,
@@ -7513,7 +7545,8 @@ export default {
           conversationId: body?.conversationId || null, sync,
           timing: timingSummary({ prefetchMs, groundingMs,
             totalMs: Date.now() - chatT0, provider: deep.provider,
-            model: deep.model }),
+            model: deep.model,
+            ...chatDiag(sendMessages, lastUser, deep.attempts || []) }),
           messageId: sync?.messageId || null, attempts: deep.attempts || [] };
         if (body?.stream === true) {
           const sse = "event: delta\ndata: " + JSON.stringify({ text }) +
@@ -7573,7 +7606,7 @@ export default {
                   const postW = Promise.all([recordD1(env, u),
                     recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true})]).catch(() => {});
                   if (ctx?.waitUntil) ctx.waitUntil(postW);
-                  out = { ...out, text: stripFiller(denumberCasual(out.text, lastUser)) };
+                  out = { ...out, text: stripRoboticReset(stripFiller(denumberCasual(out.text, lastUser))) };
                   let sync = null;
                   if (body?.conversationId) {
                     sync = await persistChatTurn(env, ctx, body.conversationId,
@@ -7589,7 +7622,8 @@ export default {
                       ttftMs: firstTokenAt ? firstTokenAt - chatT0 : null,
                       streamMs: firstTokenAt ? Date.now() - firstTokenAt : null,
                       totalMs: Date.now() - chatT0, provider: entry.provider,
-                      model: entry.model, fastFailoverCount }),
+                      model: entry.model, fastFailoverCount,
+                      ...chatDiag(sendMessages, lastUser, attempts) }),
                     conversationId: body?.conversationId || null, sync, attempts,
                     regenerate, cacheBypassed: skipCache, rotatedFrom,
                     targetMessageId: regenTarget?.id || body?.targetMessageId || null,
@@ -7617,7 +7651,8 @@ export default {
               await emit("error", { ok: false, status: 503,
                 error: "all free providers unavailable - checkpoint and retry after quota reset", attempts,
                 timing: timingSummary({ prefetchMs, groundingMs,
-                  totalMs: Date.now() - chatT0, fastFailoverCount }) });
+                  totalMs: Date.now() - chatT0, fastFailoverCount,
+                  ...chatDiag(sendMessages, lastUser, attempts) }) });
             } catch (e) {
               try { await emit("error", { ok: false, status: 500, error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
             } finally { try { await writer.close(); } catch {} }
@@ -7685,7 +7720,7 @@ export default {
             recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true})]).catch(() => {});
           if (ctx?.waitUntil) ctx.waitUntil(postW2);
           const enforced0 = enforceLearnings(out.text, learningsAll, "conversation");
-          const enforced = { ...enforced0, text: stripFiller(denumberCasual(enforced0.text, lastUser)) };
+          const enforced = { ...enforced0, text: stripRoboticReset(stripFiller(denumberCasual(enforced0.text, lastUser))) };
           const learnW = Promise.all([
             markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true),
             recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"})]).catch(() => {});
@@ -7713,7 +7748,8 @@ export default {
             text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - chatT0,
             timing: timingSummary({ prefetchMs, groundingMs,
               totalMs: Date.now() - chatT0, provider: entry.provider,
-              model: entry.model }), attempts,
+              model: entry.model,
+              ...chatDiag(sendMessages, lastUser, attempts) }), attempts,
             regenerate, cacheBypassed: skipCache, rotatedFrom,
             targetMessageId: regenTarget?.id || body?.targetMessageId || null,
             messageId: sync?.messageId || null, version: sync?.version || null,

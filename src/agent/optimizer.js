@@ -1,16 +1,27 @@
 // Agent Optimization Engine pure logic: fast-path, parallel
 // prefetch, tool pruning/masking, anti-loop, memoization, budgets.
 // Zero LLM calls here; Workers Free CPU/subrequest aware.
-export function complexityGate(text) {
+export const FRUSTRATED_FOLLOWUP_RE =
+  /\b(galat|wrong|fix kar|same (issue|again|problem)|kya kar raha|nai ho raha|nahi ho raha|phir se|dobara|bakwas|bekar|useless|broken|bug|error|fail|issue|problem|upset|angry|frustrat\w*)\b/i;
+// Fast-path is ONLY a pure pleasantry with no active context. Short
+// length alone never qualifies: "fix kar" / "same again" are real
+// directives in an ongoing thread, not trivia.
+export function complexityGate(text, context = {}) {
   const t = String(text || "").trim();
-  if (/^(hi|hello|hey|ok|okay|good|thanks|thank you|haan|ha|yes|no|bye)[.!,\s]*$/i
-    .test(t) || t.length <= 12)
-    return { fastPath: true, reason: "trivial/social/ack",
+  const hasContext = Boolean(context.hasHistory ||
+    context.historyTurns > 0 || context.troubleshooting ||
+    context.activeQuestion);
+  const pleasantry =
+    /^(hi|hello|hey|thanks|thank you|ok|okay|bye)[.!,\s]*$/i.test(t);
+  if (pleasantry && !hasContext && !FRUSTRATED_FOLLOWUP_RE.test(t))
+    return { fastPath: true, reason: "pure-pleasantry-no-context",
       skip: ["reranker", "skills", "golden", "tools"],
       prefer: ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"],
-      historyKeep: 4 };
-  return { fastPath: false, reason: "non-trivial", skip: [],
-    historyKeep: 10 };
+      historyKeep: 6 };
+  return { fastPath: false,
+    reason: FRUSTRATED_FOLLOWUP_RE.test(t) ? "frustrated-followup"
+      : hasContext ? "active-context" : "non-trivial",
+    skip: [], historyKeep: 10 };
 }
 export async function parallelPrefetch(tasks, timeoutMs = 600) {
   const started = Date.now();
@@ -44,7 +55,7 @@ const TOOL_INTENTS = [
 ];
 export function pruneTools(tools = [], text) {
   const t = String(text || "");
-  if (/^(hi|ok|thanks|good|hello)/i.test(t.trim()) || t.length <= 12)
+  if (/^(hi|hello|hey|thanks|thank you|ok|okay|bye)[.!,\s]*$/i.test(t.trim()))
     return { tools: [], pruned: tools.length };
   const wanted = new Set();
   for (const [re, names] of TOOL_INTENTS)

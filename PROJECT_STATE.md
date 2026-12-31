@@ -946,3 +946,18 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   flux-1-schnell, stable-diffusion-xl-lightning,
   stable-diffusion-v1-5-img2img, stable-diffusion-v1-5-inpainting.
   Live owner Studio click-through unverified until deploy check.
+
+## Robotic apology reset fix (2027-01-01)
+- Root causes (code audit): complexityGate fast-pathed any text
+  <=12 chars ("fix kar", "same again"); classifyComplexity marked
+  short Hinglish follow-ups simple, allowing weak fallback models;
+  Gemini adapter flattened system+history into one text blob with no
+  systemInstruction; persona had no anti-sycophancy rule.
+- Fixes: fast-path only pure pleasantry with no active context;
+  frustrated follow-ups standard complexity; Gemini systemInstruction
+  + alternating user/model contents; Zone A anti-reset persona;
+  stripRoboticReset deterministic guard; capable-model floor
+  (reasoning<3 penalised, pending-live-test models stay excluded);
+  latency chip historyTurnsSent/fastPathHit/fallbackReason.
+- Evidence: mocked tests/robotic-reset.test.js 7. Live owner retry
+  unverified until deploy check.

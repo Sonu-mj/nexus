@@ -180,7 +180,10 @@ const timingText = t => {
     t.groundingMs ? part("Grounding", t.groundingMs) : null,
     t.ttftMs == null ? "First token n/a" : part("First token", t.ttftMs),
     t.totalMs == null ? null : `Total ${t.totalMs >= 1000 ? (t.totalMs / 1000).toFixed(1) + "s" : Math.round(t.totalMs) + "ms"}`,
-    t.fastFailoverCount ? `Failovers ${t.fastFailoverCount}` : null]
+    t.fastFailoverCount ? `Failovers ${t.fastFailoverCount}` : null,
+    t.historyTurnsSent != null ? `History ${t.historyTurnsSent} turns` : null,
+    t.fastPathHit ? "Fast-path" : null,
+    t.fallbackReason ? `Fallback: ${t.fallbackReason}` : null]
     .filter(Boolean).join(" · ");
 };
 const attribution = m => {

@@ -66,6 +66,12 @@ export function speedAdjustment(entry, opts = {}) {
     p === entry.provider && m === entry.model);
   if (idx >= 0) return 60 - idx * 8;
   if (HEAVY_MODELS.has(key)) return -80;
+  // Capable-model floor: tiny/weak reasoning models sit below every
+  // capable verified-free option, so TTFT failover never silently
+  // degrades to a contextless robotic small model. Pending-live-test
+  // models (qwen3.8-27b/helium/hydrogen) stay excluded by rankModels
+  // until verified; the floor uses verified capable models only.
+  if ((entry.scores?.reasoning || 0) < 3) return -40;
   // Other verified-free models: mild speed preference only.
   return Math.min(6, Math.max(0, (entry.scores?.speed || 0) - 3) * 3);
 }
@@ -100,6 +106,9 @@ export function timingSummary(t = {}) {
     totalMs: ms(t.totalMs), provider: t.provider || null,
     model: t.model || null,
     fastFailoverCount: t.fastFailoverCount || 0,
+    historyTurnsSent: t.historyTurnsSent ?? null,
+    fastPathHit: Boolean(t.fastPathHit),
+    fallbackReason: t.fallbackReason || null,
   };
 }
 
@@ -109,7 +118,11 @@ export function formatTiming(t = {}) {
   return [part("Prep", s.prefetchMs), part("Grounding", s.groundingMs || null),
     part("First token", s.ttftMs),
     s.totalMs == null ? null
-      : `Total ${s.totalMs >= 1000 ? (s.totalMs / 1000).toFixed(1) + "s" : s.totalMs + "ms"}`]
+      : `Total ${s.totalMs >= 1000 ? (s.totalMs / 1000).toFixed(1) + "s" : s.totalMs + "ms"}`,
+    s.fastFailoverCount ? `Failovers ${s.fastFailoverCount}` : null,
+    s.historyTurnsSent != null ? `History ${s.historyTurnsSent} turns` : null,
+    s.fastPathHit ? "Fast-path" : null,
+    s.fallbackReason ? `Fallback: ${s.fallbackReason}` : null]
     .filter(Boolean).join(" · ");
 }
 
