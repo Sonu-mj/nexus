@@ -1,6 +1,6 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
-import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
+import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, clearRamSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
 import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
@@ -934,6 +934,7 @@ function startBrain() {
   });
 }
 const clearRamChat = () => {
+  clearRamSession();
   threads.clear();
   if (incognitoThread) incognitoThread.messages.length = 0;
   incognitoThread = null;

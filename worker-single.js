@@ -270,7 +270,7 @@ function corsHeaders(request) {
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request, X-Nexus-Cookie-Only",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request, X-Nexus-Cookie-Only, X-Nexus-Ram-Session",
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Expose-Headers": "Retry-After",
     "Vary": "Origin",
@@ -1676,7 +1676,7 @@ export async function v2Status(env) {
   const heartbeats = await deviceHeartbeatStatus(env).catch(() =>
     ({ extension: [], localBridge: [], all: [] }));
   const schedules = await listSchedules(env).catch(() => []);
-  return { ok: true, build: "auth-limit-reset-2027-01-01",
+  return { ok: true, build: "phone-ram-auth-2027-01-01",
     gitSha: env.GIT_SHA || null,
     deploymentVersion: env.CF_VERSION_METADATA?.id || null,
     deploymentTag: env.CF_VERSION_METADATA?.tag || null,
@@ -2841,7 +2841,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "auth-limit-reset-2027-01-01", features: { routerTest: true, chatStorage: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "phone-ram-auth-2027-01-01", features: { routerTest: true, chatStorage: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2850,7 +2850,7 @@ export default {
           .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
         note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", build: "auth-limit-reset-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", build: "phone-ram-auth-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
@@ -2890,10 +2890,12 @@ export default {
         const { token, row, ttlDays, persistence: sessPersistence } = await createSession(env, request, body);
         await logEvent(env, "admin_login", row.id + " " + row.label); // id only, never token
         const cookieOnly = request.headers.get("X-Nexus-Cookie-Only") === "1";
+        const ramSession = request.headers.get("X-Nexus-Ram-Session") === "1";
         return json(request, { ok:true, ...(cookieOnly ? {} : { sessionToken: token }),
           session: publicSession(row, row.id),
           expiresAt: row.expires_at, persistence: sessPersistence,
           note: cookieOnly ? "session in HttpOnly cookie only; nothing stored in localStorage"
+            : ramSession ? "revocable session returned once for volatile RAM Authorization use; HttpOnly cookie also set; never persist it"
             : "store session token only; admin token is not stored by the dashboard" },
           200, { "Set-Cookie": sessionCookie(token, ttlDays, request) });
       }
@@ -2931,10 +2933,12 @@ export default {
         await logEvent(env,"device_paired_session",sess.id+" "+label);
         await brainNotify(env,{type:"device",id:sess.id,status:"paired",label});
         const cookieOnly = request.headers.get("X-Nexus-Cookie-Only") === "1";
+        const ramSession = request.headers.get("X-Nexus-Ram-Session") === "1";
         return json(request,{ok:true,...(cookieOnly?{}:{sessionToken:token}),
           session:publicSession(sess,sess.id),expiresAt:sess.expires_at,
           persistence:sessPersistence,
-          note:"independent revocable 30-day session; revoke anytime in My Space > Security"},
+          note:"independent revocable 30-day session; revoke anytime in My Space > Security" +
+            (ramSession ? "; returned once for volatile RAM Authorization use, HttpOnly cookie also set, never persist it" : "")},
           200,{"Set-Cookie":sessionCookie(token,ttlDays,request)});
       }
       // Device heartbeat/snapshot: device token only (hashed at rest), never admin.

@@ -75,9 +75,9 @@ test("legacy wipe removes chat/session keys, keeps UI prefs, deletes nexus IDB",
   assert.equal(isLegacyChatKey("my_memory_draft"), true);
 });
 
-test("SW shell-only v8, api/chat excluded, client shell included", () => {
+test("SW shell-only v9, api/chat excluded, client shell included", () => {
   const sw = read("sw.js");
-  assert.match(sw, /nexus-shell-v8-zero-local/);
+  assert.match(sw, /nexus-shell-v9-phone-ram-auth/);
   assert.match(sw, /chat-storage-client\.js/);
   assert.match(sw, /\/api\//);
   assert.match(sw, /endsWith\("\/chat"\)/);

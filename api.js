@@ -1,14 +1,41 @@
-// Live backend connector. Zero-local chat: the session lives only in an
-// HttpOnly cookie (SameSite=Strict same-origin; Secure+None only for the
-// cross-origin GitHub Pages rollback). Nothing chat/session related is
-// written to web storage or IndexedDB; hasSession is volatile RAM set by
-// login/pair/session probe. Admin token exchanged once, never stored. Rs 0.
+// Live backend connector. Zero-local chat. Same-origin (Pages) sessions
+// stay HttpOnly-cookie-only. The cross-origin GitHub Pages surface cannot
+// rely on third-party cookies on phones/PWAs, so login/pair-redeem return
+// the revocable session once and it is kept ONLY in this module's volatile
+// RAM for Authorization headers. It is never written to web storage,
+// IndexedDB, Cache Storage, or the service worker, and is cleared on
+// logout, 401, pagehide, and beforeunload. The HttpOnly cookie is still
+// set as a second path. Admin token exchanged once, never stored. Rs 0.
 const DEFAULT_API = "https://nexus-api.crazzyjadu.workers.dev";
 export const apiBase = () =>
   (location.hostname.endsWith(".pages.dev") ? "" : DEFAULT_API);
 let sessionPresent = false;
+let ramSessionToken = "";
+const crossOriginApi = () => Boolean(apiBase());
 export const hasSession = () => sessionPresent;
-export const setSessionPresent = v => { sessionPresent = Boolean(v); };
+export const clearRamSession = () => {
+  ramSessionToken = ""; sessionPresent = false;
+};
+export const setSessionPresent = v => {
+  sessionPresent = Boolean(v);
+  if (!sessionPresent) ramSessionToken = "";
+};
+const authHeaders = (extra = {}) => ({
+  "x-nexus-request": "1",
+  ...(ramSessionToken ? { authorization: "Bearer " + ramSessionToken } : {}),
+  ...extra
+});
+const sessionModeHeaders = () => crossOriginApi()
+  ? { "x-nexus-ram-session": "1" }
+  : { "x-nexus-cookie-only": "1" };
+function acceptSession(data) {
+  const token = typeof data?.sessionToken === "string" ? data.sessionToken : "";
+  ramSessionToken = crossOriginApi() && token.startsWith("nxs_") && token.length >= 40
+    ? token : "";
+  sessionPresent = true;
+  const { sessionToken: _discarded, ...safe } = data || {};
+  return safe;
+}
 let pairCodeRam = "";
 export const setPairCode = code => { pairCodeRam = String(code || ""); };
 export const getPairCode = () => pairCodeRam;
@@ -16,19 +43,19 @@ export const clearPairCode = () => { pairCodeRam = ""; };
 export async function probeSession() {
   try {
     const res = await fetch(apiBase() + "/api/auth/session",
-      { credentials: "include", cache: "no-store",
-        headers: { "x-nexus-request": "1" } });
-    sessionPresent = res.ok;
-  } catch { sessionPresent = false; }
+      { credentials: "include", cache: "no-store", headers: authHeaders() });
+    if (res.status === 401) clearRamSession();
+    else sessionPresent = res.ok;
+  } catch { sessionPresent = Boolean(ramSessionToken); }
   return sessionPresent;
 }
 export async function api(path, opt = {}) {
   const res = await fetch(apiBase() + path, {
     ...opt, credentials: "include", cache: "no-store",
-    headers: { "content-type": "application/json", "x-nexus-request": "1",
+    headers: { "content-type": "application/json", ...authHeaders(),
       ...(opt.headers || {}) }
   });
-  if (res.status === 401) sessionPresent = false;
+  if (res.status === 401) clearRamSession();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
     { status: res.status, data });
@@ -37,30 +64,29 @@ export async function api(path, opt = {}) {
 export async function login(adminToken) {
   const res = await fetch(apiBase() + "/api/auth/login", {
     method: "POST", credentials: "include",
-    headers: { "content-type": "application/json", "x-nexus-cookie-only": "1" },
+    headers: { "content-type": "application/json", ...sessionModeHeaders() },
     body: JSON.stringify({ adminToken, label: "companion" })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  sessionPresent = true;
-  return data;
+  return acceptSession(data);
 }
 export async function logout() {
   try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch {}
-  sessionPresent = false; clearPairCode();
+  clearRamSession(); clearPairCode();
 }
 // SSE chat: real provider deltas relayed by the Worker. Status events
 // surface routing/failover (e.g. 429 -> switching provider) live.
 export async function chatStream(prompt, opts = {}) {
   const res = await fetch(apiBase() + "/chat", {
     method: "POST", credentials: "include", cache: "no-store", signal: opts.signal,
-    headers: { "content-type": "application/json", "x-nexus-request": "1",
+    headers: { "content-type": "application/json", ...authHeaders(),
       accept: "text/event-stream" },
     body: JSON.stringify({ prompt, stream: true, model: opts.model || undefined,
       provider: opts.provider || undefined, conversationId: opts.conversationId || undefined,
       messages: opts.messages || undefined })
   });
-  if (res.status === 401) sessionPresent = false;
+  if (res.status === 401) clearRamSession();
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
@@ -154,12 +180,12 @@ export async function currentPushEndpoint() {
 export async function pairRedeem(code, label) {
   const res = await fetch(apiBase() + "/api/auth/pair-redeem", {
     method: "POST", credentials: "include", cache: "no-store",
-    headers: { "content-type": "application/json", "x-nexus-cookie-only": "1" },
+    headers: { "content-type": "application/json", ...sessionModeHeaders() },
     body: JSON.stringify({ code, label: label || navigator.platform || "paired device" }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  sessionPresent = true; clearPairCode();
-  return data;
+  clearPairCode();
+  return acceptSession(data);
 }
 export const live = {
   health: () => api("/health?compact=1"),

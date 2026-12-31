@@ -1,5 +1,23 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 phone cross-site auth RAM fallback (mocked; owner phone unverified)
+Laptop worked but phone did not after the CORS fix. Root cause: the
+GitHub Pages frontend calls workers.dev cross-site and login/pair-redeem
+used cookie-only mode, so when the phone/PWA blocked the third-party
+HttpOnly cookie the browser had no session credential for later API/chat
+calls. Fix: cross-origin login/pair-redeem send X-Nexus-Ram-Session and
+receive the revocable session once; api.js keeps it only in volatile RAM,
+sends Authorization on probe/API/chat-stream, strips it from caller
+results, and clears it on logout, 401, pagehide, and beforeunload. It is
+never written to localStorage, sessionStorage, IndexedDB, Cache Storage,
+or the service worker. The HttpOnly Secure SameSite=None cookie is still
+set cross-origin; same-origin Pages remains cookie-only SameSite=Strict.
+SW shell bumped to v9 so installed PWAs refresh api.js. Evidence: mocked
+mobile-origin regression in tests/anywhere.test.js (preflight, login,
+no-cookie session/tasks/chat, pair redeem, frontend storage contract),
+full suite 313/313, secret scan zero. Live owner phone sign-in remains
+unverified until he refreshes/reinstalls the PWA and retries.
+
 ## 1 Jan 2027 admin login whitespace fix (mocked tests; owner login unverified)
 Owner reported correct admin token rejected, then login rate limit.
 Admin token check now trims copy/paste whitespace from the supplied

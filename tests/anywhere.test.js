@@ -280,3 +280,68 @@ test('regression phone signin: CORS preflight allows cookie-only login header', 
     { Origin: 'https://sonu-mj.github.io', 'X-Nexus-Cookie-Only': '1' }), env, {});
   assert.equal(bad.status, 401); // fail-closed preserved
 });
+
+
+test('regression phone auth: RAM bearer fallback when third-party cookie blocked', async () => {
+  const env = { NEXUS_ADMIN_TOKEN: TOKEN };
+  const mobile = { Origin: 'https://sonu-mj.github.io',
+    'X-Nexus-Ram-Session': '1', 'CF-Connecting-IP': '203.0.113.77', 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Mobile' };
+  const pre = await worker.fetch(new Request(
+    'https://nexus-api.crazzyjadu.workers.dev/api/auth/login', { method: 'OPTIONS',
+      headers: { Origin: mobile.Origin, 'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type,authorization,x-nexus-ram-session' } }),
+    env, {});
+  assert.equal(pre.status, 204);
+  assert.match(pre.headers.get('access-control-allow-headers'), /Authorization/);
+  assert.match(pre.headers.get('access-control-allow-headers'), /X-Nexus-Ram-Session/);
+
+  // Login still sets the HttpOnly cross-site cookie, but also returns the
+  // revocable session once for volatile RAM because phones/PWAs may block
+  // the third-party workers.dev cookie entirely.
+  let r = await worker.fetch(req('/api/auth/login', 'POST',
+    { adminToken: TOKEN, label: 'phone' }, mobile), env, {});
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('set-cookie') || '', /HttpOnly; Secure; SameSite=None/);
+  const login = await r.json();
+  assert.match(login.sessionToken, /^nxs_/);
+  assert.match(login.note, /volatile RAM Authorization/);
+  const bearer = { Origin: mobile.Origin,
+    Authorization: 'Bearer ' + login.sessionToken, 'X-Nexus-Request': '1' };
+  // No Cookie header at all: subsequent API + chat must still authorize.
+  r = await worker.fetch(req('/api/auth/session', 'GET', undefined, bearer), env, {});
+  assert.equal(r.status, 200);
+  r = await worker.fetch(req('/api/tasks', 'GET', undefined, bearer), env, {});
+  assert.equal(r.status, 200);
+  r = await worker.fetch(req('/chat', 'POST',
+    { prompt: 'Run v2 live self-verification for all 4 subsystems' }, bearer), env, {});
+  assert.equal(r.status, 200);
+  assert.match((await r.json()).text || '', /Memory|Workflow|Google|Extension/);
+
+  // Pair redeem gets the same RAM fallback; cookie-only stays token-free.
+  r = await worker.fetch(req('/api/auth/pair-code', 'POST', {}, auth), env, {});
+  const minted = await r.json();
+  r = await worker.fetch(req('/api/auth/pair-redeem', 'POST',
+    { code: minted.code, label: 'paired phone' }, mobile), env, {});
+  assert.equal(r.status, 200);
+  const paired = await r.json();
+  assert.match(paired.sessionToken, /^nxs_/);
+  r = await worker.fetch(req('/api/auth/session', 'GET', undefined,
+    { Authorization: 'Bearer ' + paired.sessionToken }), env, {});
+  assert.equal(r.status, 200);
+
+  // Frontend contract: RAM-only token, Authorization on api/chat/probe,
+  // cleared on logout/401/unload, never web storage or SW persistence.
+  const api = readFileSync('api.js', 'utf8');
+  const app = readFileSync('app.js', 'utf8');
+  const sw = readFileSync('sw.js', 'utf8');
+  assert.match(api, /let ramSessionToken = ""/);
+  assert.match(api, /authorization: "Bearer " \+ ramSessionToken/);
+  assert.match(api, /x-nexus-ram-session/);
+  assert.match(api, /x-nexus-cookie-only/); // same-origin stays cookie-only
+  assert.match(api, /sessionToken: _discarded/); // not handed to UI callers
+  assert.doesNotMatch(api, /localStorage\.|sessionStorage\.|indexedDB/);
+  assert.match(app, /clearRamSession\(\);\s+threads\.clear\(\)/);
+  assert.match(app, /addEventListener\("pagehide", clearRamChat\)/);
+  assert.match(app, /addEventListener\("beforeunload", clearRamChat\)/);
+  assert.doesNotMatch(sw, /ramSessionToken|Authorization/);
+});
