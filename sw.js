@@ -3,7 +3,7 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v15-regenerate-style";
+const CACHE = "nexus-shell-v16-instant-chat";
 // Precache only the boot-critical shell (file-parser.js is a boot import
 // of app.js). Lazy/heavy assets runtime-cache on first use (SWR below).
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",

@@ -37,6 +37,10 @@ const TOOL_INTENTS = [
     "browser_observe", "browser_click", "http_read"]],
   [/forge|build app|code|repo/i, ["http_read", "memory_search"]],
   [/memory|remember/i, ["memory_search", "memory_add"]],
+  [/profile|who am i|my name/i, ["owner_profile_read", "owner_profile_write",
+    "entities_read", "entities_write"]],
+  [/device|extension|bridge|heartbeat|laptop/i, ["device_heartbeat_status"]],
+  [/system|subsystem|status/i, ["system_v2_status", "schedule_status"]],
 ];
 export function pruneTools(tools = [], text) {
   const t = String(text || "");
@@ -47,7 +51,7 @@ export function pruneTools(tools = [], text) {
     if (re.test(t)) names.forEach(n => wanted.add(n));
   if (!wanted.size)
     return { tools: tools.slice(0, 3), pruned: Math.max(0, tools.length - 3) };
-  const picked = tools.filter(x => wanted.has(x.name)).slice(0, 6);
+  const picked = tools.filter(x => wanted.has(x.name)).slice(0, 10);
   return { tools: picked, pruned: tools.length - picked.length };
 }
 export function maskObservation(text, maxChars = 4000) {

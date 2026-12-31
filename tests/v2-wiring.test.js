@@ -20,7 +20,7 @@ test('v2 wiring: chat payload injects profile and tools (mocked provider)',async
   globalThis.fetch=async(url,opt)=>{seen.push({url:String(url),body:JSON.parse(opt.body)});
     return {ok:true,status:200,headers:{get:()=>null},json:async()=>String(url).includes('generativelanguage')?{candidates:[{content:{parts:[{text:'hello answer'}]}}]}:{choices:[{message:{content:'hello answer'}}],message:{content:[{text:'hello answer'}]}}};};
   try{
-    const out=await (await worker.fetch(req('/chat','POST',{prompt:'hi'}),env())).json();
+    const out=await (await worker.fetch(req('/chat','POST',{prompt:'check my profile, schedule, calendar, gmail draft and device heartbeat'}),env())).json();
     assert.equal(out.ok,true); assert.equal(out.personalMemory.profileInjected,true);
     const payload=JSON.stringify(seen[0].body);
     assert.match(payload,/Jadhav Srinivas Maruti|Tier-1 Core Profile/);

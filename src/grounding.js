@@ -2,7 +2,10 @@
 // Live/current/price/news/API/URL/latest questions must be verified
 // against fetched web content (untrusted delimiters, cited URLs)
 // before answering; never fabricate when lookup fails.
-const FRESH_RE = /\b(live|current|currently|latest|today|now|news|price|pricing|cost|rate|release|released|version|api docs|documentation|weather|score|stock|exchange rate|deadline|schedule)\b/i;
+// Tightened (instant-chat grill): only clearly live/current data
+// stalls chat behind a web fetch. Evergreen coding/general questions
+// mentioning "now", "version", "cost" or "documentation" never do.
+const FRESH_RE = /\b(live|current|currently|latest|today|news|price|pricing|weather|score|stock|exchange rate|search|look up|lookup)\b/i;
 export function freshnessTrigger(text) {
   const t = String(text || "");
   const urls = t.match(/https:\/\/[^\s)]+/g) || [];

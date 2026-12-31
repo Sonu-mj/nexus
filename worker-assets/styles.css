@@ -248,6 +248,8 @@ html[data-theme="dark"] .msg-body a{color:#8AB4F8}
 .md-table table{border-collapse:collapse;width:100%;font-size:14px}
 .md-table th,.md-table td{border-bottom:1px solid var(--line);padding:8px 12px;text-align:left}
 .msg-meta{font-size:12px;color:var(--muted);margin-top:6px}
+.timing-chip{font:inherit;color:inherit;background:none;border:0;padding:2px 0;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere}
+.timing-pop{margin-top:4px;padding:8px 10px;border:1px solid var(--border,#ddd);border-radius:10px;max-width:min(340px,calc(100vw - 48px));overflow-wrap:anywhere}
 .msg-status{margin-top:6px}
 .status-chip{display:inline-block;background:var(--surface-2);border-radius:999px;
   padding:5px 13px;font-size:13px;color:var(--muted)}

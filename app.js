@@ -173,14 +173,28 @@ async function refreshActiveTab() {
   return state.activeTab;
 }
 
+const timingText = t => {
+  if (!t) return "";
+  const part = (label, v) => v == null ? null : `${label} ${Math.round(v)}ms`;
+  return [part("Prep", t.prefetchMs),
+    t.groundingMs ? part("Grounding", t.groundingMs) : null,
+    part("First token", t.ttftMs),
+    t.totalMs == null ? null : `Total ${t.totalMs >= 1000 ? (t.totalMs / 1000).toFixed(1) + "s" : Math.round(t.totalMs) + "ms"}`,
+    t.fastFailoverCount ? `Failovers ${t.fastFailoverCount}` : null]
+    .filter(Boolean).join(" · ");
+};
 const attribution = m => {
   if (m.role !== "assistant" || !m.meta?.provider) return "";
+  const t = m.meta.timing;
   const parts = [m.meta.provider, m.meta.model,
-    m.meta.latencyMs != null ? `${m.meta.latencyMs}ms` : null,
+    t?.totalMs != null ? `${Math.round(t.totalMs)}ms`
+      : m.meta.latencyMs != null ? `${m.meta.latencyMs}ms` : null,
     m.meta.cached ? "cached" : null, m.meta.skills?.length ? "Skills: " + m.meta.skills.join(",") : null].filter(Boolean);
-  const failed = (m.meta.attempts || []).filter(a => a.status === "rate_limited" || a.status === "error");
+  const failed = (m.meta.attempts || []).filter(a => ["rate_limited", "error", "ttft_timeout"].includes(a.status));
   const fb = failed.length ? `Fallback: ${failed.map(a => a.provider).join(" -> ")} -> ${m.meta.provider}` : "";
-  return `<div class="msg-meta">${escapeHtml(parts.join(" · "))}${fb ? ` · ${escapeHtml(fb)}` : ""}</div>`;
+  const label = escapeHtml(parts.join(" · ")) + (fb ? ` · ${escapeHtml(fb)}` : "");
+  if (!t) return `<div class="msg-meta">${label}</div>`;
+  return `<div class="msg-meta"><button type="button" class="timing-chip" data-timing aria-expanded="${Boolean(m.timingOpen)}" aria-label="Show timing breakdown">${label}</button>${m.timingOpen ? `<div class="timing-pop" role="status">${escapeHtml(timingText(t))}</div>` : ""}</div>`;
 };
 
 const mapBackendMessage = m => ({ id: m.id || null, role: m.role, text: m.content,
@@ -227,6 +241,11 @@ function renderMessages(stick = false) {
   }).join("");
   // Sign in goes straight to Providers & Settings (Engine Room gate).
   messagesEl.querySelectorAll("[data-signin]").forEach(b => b.onclick = () => ctx.open("engine"));
+  messagesEl.querySelectorAll("[data-timing]").forEach(b => b.onclick = () => {
+    const msg = b.closest(".msg");
+    const i = [...messagesEl.querySelectorAll(".msg")].indexOf(msg);
+    if (msgs[i]) { msgs[i].timingOpen = !msgs[i].timingOpen; renderMessages(); }
+  });
   messagesEl.querySelectorAll("[data-copy-code]").forEach(b => b.onclick = async () => {
     const code = b.closest(".code-block")?.querySelector("code")?.textContent || "";
     try { await navigator.clipboard.writeText(code); b.textContent = "Copied"; }

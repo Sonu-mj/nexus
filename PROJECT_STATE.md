@@ -1,5 +1,17 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Instant chat performance (mocked; live owner check pending)
+Stage-first SSE (TransformStream) for normal chat, true delta streaming
+(OpenAI/Gemini/WorkersAI/Cohere/Responses), speed-first verified-free
+routing (groq gpt-oss-20b first; pending-live-test qwen3.8/helium stay
+excluded), heavy models APEX/Forge/Research/complex only, TTFT watchdog
+3.5s normal/7s heavy with failover + 5min speed cooldown, one D1 batch
+prefetch, reranker/embedding conditional (>6 candidates/files/APEX),
+450ms enrichment cap, grounding live-data only + parallel, registry
+discovery backgrounded, post-turn writes in waitUntil, timing waterfall
+in done + tappable popover. Critic/consensus APEX/Forge/explicit only.
+Detail INSTANT_CHAT.md. Evidence mocked tests/instant-chat.test.js.
+
 ## 1 Jan 2027 read_tab tabId type fix ext v2.2.1 (mocked; owner laptop unverified)
 Owner log: job read_tab failed: read_tab needs string tabId. Root cause:
 server sent numeric Chrome tabId, extension validation demanded string.

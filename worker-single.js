@@ -20,6 +20,7 @@ import { modelFamily, pickCritic, rubricPrompt, parseRubric, deepPlan, deepSynth
 import { optimizePrompt, OPTIMIZER_MIN_GOLDEN_CRON } from "./src/improvement/prompt-optimizer.js";
 import { classifyTier, tierAdjustment, bayesianAdjustment } from "./src/router/tiers.js";
 import { freshnessTrigger, groundingPrompt, parseSearchResults } from "./src/grounding.js";
+import { speedAdjustment, ttftDeadlineMs, rerankWanted, withCap, timingSummary, SPEED_COOLDOWN_MS, ENRICHMENT_CAP_MS } from "./src/perf.js";
 import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
 import { extractUsage, parseRateLimitHeaders, usageSummary } from "./src/telemetry/usage.js";
 import { estimateNeurons as estimateModelNeurons, neuronGuard, nextNeuronReset, NEURON_DAILY_LIMIT } from "./src/telemetry/neurons.js";
@@ -82,7 +83,7 @@ const TIMEOUT_MS = 30000;
 const usage = new Map();
 function usageFor(provider, model) {
   const k = provider + ":" + model;
-  if (!usage.has(k)) usage.set(k, { provider, model, requests: 0, success: 0, errors: 0, rateLimited: 0, tokensEst: 0, totalLatencyMs: 0, lastLatencyMs: null, lastError: null, cooldownUntil: 0, lastUsedAt: null, consecutiveFailures: 0 });
+  if (!usage.has(k)) usage.set(k, { provider, model, requests: 0, success: 0, errors: 0, rateLimited: 0, tokensEst: 0, totalLatencyMs: 0, lastLatencyMs: null, lastError: null, cooldownUntil: 0, speedCooldownUntil: 0, lastUsedAt: null, consecutiveFailures: 0 });
   return usage.get(k);
 }
 
@@ -220,6 +221,20 @@ export async function refreshRegistry(env, force = false) {
   return registry;
 }
 export function registryModels() { return registry.models; }
+// Instant-chat: seed catalog is verified-free and sufficient to route;
+// live discovery (12 provider list fetches) never blocks a chat turn.
+// Stale registry refreshes in waitUntil; explicit /models?refresh=1
+// and cron still await refreshRegistry directly.
+let registryRefreshing = null;
+export function refreshRegistryBackground(env, ctx) {
+  if (registry.discoveredAt && Date.now() - registry.discoveredAt < REGISTRY_TTL_MS)
+    return false;
+  if (!registryRefreshing)
+    registryRefreshing = refreshRegistry(env).catch(() => registry)
+      .finally(() => { registryRefreshing = null; });
+  if (ctx?.waitUntil) ctx.waitUntil(registryRefreshing);
+  return true;
+}
 // Owner routing preferences (authenticated Engine Room controls).
 // Loaded from D1, cached per isolate; can only disable/reorder
 // verified-free providers, never enable paid/removed routes.
@@ -279,6 +294,9 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       const capabilities = capabilityFor(m, PROVIDERS[m.provider]);
       score += complexityAdjustment(capabilities, complexity); // cheap-fast simple, strongest complex
       score += specialistAdjustment(capabilities, taskType, complexity);
+      score += speedAdjustment(m, { mode: opts.mode, deep: opts.deep,
+        complexity, taskType, promptText: opts.promptText,
+        explicitModel: opts.explicitModel });
       const tier = opts.tier || classifyTier(opts.promptText || "",
         { taskType, complexity, hasFiles: opts.hasFiles }).tier;
       score += tierAdjustment(capabilities, tier);
@@ -301,8 +319,8 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       if (m.provider === "aihorde") score -= 50; // low-priority crowdsourced fallback only
       if (m.provider === "pollinations") score -= 10; // best-effort / balance-gated
       const keyConfigured = configured(env, m.provider);
-      const cooling = u.cooldownUntil > now;
-      return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(u.cooldownUntil).toISOString() : null,
+      const cooling = u.cooldownUntil > now || (u.speedCooldownUntil || 0) > now;
+      return { ...m, score: Math.round(score * 10) / 10, keyConfigured, cooldown: cooling, cooldownUntil: cooling ? new Date(Math.max(u.cooldownUntil, u.speedCooldownUntil || 0)).toISOString() : null,
         capabilities, reliability, quality, weakBlocked: !weakProviderGate(m.provider, { complexity, taskType }).allowed, performance: performanceFor(m.provider, m.model, taskType) };
     })
     .sort((a, b) => (a.weakBlocked - b.weakBlocked) || (b.keyConfigured - a.keyConfigured) || (a.cooldown - b.cooldown) || (b.score - a.score));
@@ -492,27 +510,107 @@ const QUOTA_LIMITS = {
 // Real token streaming for OpenAI-compatible providers (stream:true,
 // SSE delta parsing). Other kinds throw {unsupportedStream:true} so the
 // caller can fall back honestly instead of faking token deltas.
-async function callModelStream(entry, key0, messages, env, onDelta) {
+// True chunk-by-chunk streaming: OpenAI-compatible SSE, Gemini
+// streamGenerateContent?alt=sse, Workers AI stream, Cohere stream,
+// Responses stream. Deltas are forwarded the moment they arrive via
+// onDelta (TransformStream in the chat handler) - never buffered.
+// TTFT watchdog: abort + fail over ONLY before the first token, so a
+// partial reply is never duplicated by the next provider.
+async function callModelStream(entry, key0, messages, env, onDelta, opts = {}) {
   const p = PROVIDERS[entry.provider]; const key = cleanKey(key0);
-  if (p.kind !== "openai") throw Object.assign(new Error("provider does not stream"), { unsupportedStream: true });
+  assertFree(entry.provider, entry.model);
+  const ttftMs = opts.ttftMs || ttftDeadlineMs(opts);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   const started = Date.now();
+  let firstTokenAt = null, ttftFired = false;
+  const overall = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const watchdog = setTimeout(() => {
+    if (firstTokenAt == null) { ttftFired = true; ctrl.abort(); }
+  }, ttftMs);
+  const emit = (d) => {
+    if (!d) return;
+    if (firstTokenAt == null) {
+      firstTokenAt = Date.now() - started;
+      clearTimeout(watchdog);
+      opts.onFirstToken?.(firstTokenAt);
+    }
+    onDelta(d);
+  };
   try {
-    const res = await fetch(providerEndpoint(entry, env), { method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env),
-        ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
-        ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
-          ? { reasoning_effort: entry.reasoningEffort ||
-              (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
-        ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
-    if (res.status === 429) throw Object.assign(new Error("rate limited"),
-      { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
-    if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
-      { status: res.status, latencyMs: Date.now() - started });
-    const reader = res.body.getReader(), decoder = new TextDecoder();
-    let buf = "", text = "", servedModel = entry.model;
+    let bodyStream = null, servedModel = entry.model;
+    if (p.kind === "workersai") {
+      if (!env?.AI) throw Object.assign(new Error("env.AI binding missing"), { status: 503, latencyMs: 0 });
+      const out = await env.AI.run(entry.model, { messages, stream: true,
+        ...(entry.temperature != null ? { temperature: entry.temperature } : {}) });
+      if (out && typeof out.getReader === "function") bodyStream = out;
+      else { // binding returned a full object: honest single delta
+        const text = typeof out === "string" ? out
+          : (out?.choices?.[0]?.message?.content || out?.response || "");
+        if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
+        emit(text);
+        const su = extractUsage(entry.provider, out, { inputText: messages.map(m => m.content).join(" "), outputText: text });
+        return { text, latencyMs: Date.now() - started, ttftMs: firstTokenAt,
+          tokensEst: su.totalTokens, usage: su, servedModel, streamed: false };
+      }
+    } else {
+      let url, payload;
+      if (p.kind === "gemini") {
+        const text = messages.map((m) => m.role + ": " + m.content).join("\n\n");
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+          entry.model + ":streamGenerateContent?alt=sse";
+        payload = { contents: [{ parts: [{ text }] }],
+          ...(entry.temperature != null ? { generationConfig: { temperature: entry.temperature } } : {}) };
+      } else if (p.kind === "cohere") {
+        url = p.endpoint;
+        payload = { model: entry.model, stream: true,
+          messages, ...(entry.temperature != null ? { temperature: entry.temperature } : {}) };
+      } else if (p.kind === "responses") {
+        url = p.endpoint;
+        payload = { model: entry.model, stream: true, max_output_tokens: 8192,
+          input: messages.map((m) => ({ role: m.role === "system" ? "developer" : m.role, content: String(m.content || "") })),
+          ...(entry.temperature != null ? { temperature: entry.temperature } : {}) };
+      } else if (p.kind === "openai") {
+        url = providerEndpoint(entry, env);
+        payload = { model: entry.model, messages, stream: true,
+          ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+          ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
+            ? { reasoning_effort: entry.reasoningEffort ||
+                (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
+          ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) };
+      } else {
+        throw Object.assign(new Error("provider does not stream"), { unsupportedStream: true });
+      }
+      const res = await fetch(url, { method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json",
+          ...(p.kind === "gemini" ? { "x-goog-api-key": key }
+            : { Authorization: "Bearer " + key }),
+          ...gatewayHeaders(entry, env),
+          ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
+        body: JSON.stringify(payload) });
+      if (res.status === 429) throw Object.assign(new Error("rate limited"),
+        { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
+      if (res.status === 402 && p.kind === "responses")
+        throw Object.assign(new Error("aclide free quota used up (402), nothing billed"),
+          { status: 429, retryAfter: 3600, latencyMs: Date.now() - started });
+      if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
+        { status: res.status, latencyMs: Date.now() - started });
+      bodyStream = res.body;
+    }
+    const reader = bodyStream.getReader(), decoder = new TextDecoder();
+    let buf = "", text = "";
+    const deltaOf = (j) => {
+      if (j.model) servedModel = j.model;
+      if (p.kind === "gemini")
+        return (j.candidates?.[0]?.content?.parts || []).map(x => x.text || "").join("");
+      if (p.kind === "cohere")
+        return j.type === "content-delta" ? (j.delta?.message?.content?.text || "")
+          : (j.delta?.text || "");
+      if (p.kind === "responses")
+        return j.type === "response.output_text.delta" ? (j.delta || "") : "";
+      if (p.kind === "workersai")
+        return j.response || j.choices?.[0]?.delta?.content || "";
+      return j.choices?.[0]?.delta?.content || "";
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -522,26 +620,26 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
         const line = buf.slice(0, cut).trim(); buf = buf.slice(cut + 1);
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
-        try {
-          const j = JSON.parse(data);
-          if (j.model) servedModel = j.model;
-          const d = j.choices?.[0]?.delta?.content || "";
-          if (d) { text += d; onDelta(d); }
-        } catch { /* partial SSE line */ }
+        if (!data || data === "[DONE]") continue;
+        try { const d = deltaOf(JSON.parse(data)); if (d) { text += d; emit(d); } }
+        catch { /* partial SSE line */ }
       }
     }
     if (!text.trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
     const su = extractUsage(entry.provider, null,
       { inputText: messages.map(m => m.content).join(" "), outputText: text });
-    return { text, latencyMs: Date.now() - started, tokensEst: su.totalTokens,
-      usage: su, servedModel, streamed: true };
+    return { text, latencyMs: Date.now() - started, ttftMs: firstTokenAt,
+      tokensEst: su.totalTokens, usage: su, servedModel, streamed: true };
   } catch (err) {
+    if (ttftFired && firstTokenAt == null)
+      throw Object.assign(new Error("ttft timeout " + ttftMs + "ms: no first token, failing over"),
+        { status: 504, ttftTimeout: true, latencyMs: Date.now() - started });
     if (err.name === "AbortError") throw Object.assign(new Error("provider timeout " + TIMEOUT_MS + "ms"), { status: 504, latencyMs: Date.now() - started });
     if (!err.latencyMs) err.latencyMs = Date.now() - started;
     throw err;
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(overall); clearTimeout(watchdog); }
 }
+export { callModelStream };
 function providerStatus(env) {
   const now = Date.now();
   return Object.keys(PROVIDERS).map((id) => {
@@ -1190,7 +1288,14 @@ async function handleFileUpload(env, body) {
 async function resolveAttachedFiles(env, body) {
   const ids = [...new Set((Array.isArray(body?.fileIds) ? body.fileIds : [])
     .map(x => String(x).slice(0, 100)))].slice(0, MAX_ATTACHMENTS);
-  const all = await listFiles(env);
+  if (!ids.length && !body?.conversationId) return [];
+  let all;
+  if (env.DB) {
+    const rows = ids.length
+      ? await dbAll(env, `SELECT * FROM file_index WHERE id IN (${ids.map(() => "?").join(",")})`, ids)
+      : await dbAll(env, "SELECT * FROM file_index WHERE conversation_id=? ORDER BY updated_at DESC LIMIT ?", [body.conversationId, MAX_ATTACHMENTS]);
+    all = rows ? rows.map(fileRow) : memStore.fileIndex;
+  } else all = memStore.fileIndex;
   let picked = ids.map(id => all.find(e => e.id === id && e.status !== "deleted")).filter(Boolean);
   if (!picked.length && body?.conversationId)
     picked = all.filter(e => e.conversationId === body.conversationId && e.status !== "deleted")
@@ -1473,13 +1578,15 @@ export async function modelChat(env, messages, opts = {}) {
         verification:verifyResponse(promptOnly,hit.entry.response,opts), note:"semantic cache hit, zero provider quota spent" }; }
   }
   const compressed = compressMessages(messages);
-  await refreshRegistry(env); await loadRouterSettings(env);
+  refreshRegistryBackground(env, opts.ctx); await loadRouterSettings(env);
   const promptText = messages.map((m) => m.content).join(" ");
   const rr = opts.role ? roleRouting(opts.role) : null;
   const cx = classifyComplexity(promptText, opts.complexity || rr?.complexity);
   let taskType = opts.image ? "vision" : classifyTask(promptText, opts.taskType || rr?.taskType || "auto");
   if (cx.complexity === "simple" && taskType === "general") taskType = "fast"; // cheap-fast for trivia
-  let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity, role: opts.role });
+  let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity, role: opts.role,
+    mode: opts.mode, deep: opts.deep, promptText: promptOnly,
+    explicitModel: Boolean(opts.model) });
   if (opts.provider && PROVIDERS[opts.provider]?.disabled) return { ok: false, status: 503, explicit: Boolean(opts.noFallback), fallback: false,
     provider: opts.provider, model: opts.model || null, error: "provider temporarily disabled: " + PROVIDERS[opts.provider].disabledReason, attempts: [] };
   if (opts.model) {
@@ -1518,9 +1625,10 @@ export async function modelChat(env, messages, opts = {}) {
       recordHealth(entry.provider, true, out.latencyMs);
       u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
-      await recordD1(env, u);
-      await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-      await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+      const postWrites = Promise.all([recordD1(env, u),
+        recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,dimension:taskType==="coding"?"coding":taskType==="vision"?"vision":taskType==="tool"?"tool":"quality",ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true}),
+        recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true})]).catch(() => {});
+      if (opts.ctx?.waitUntil) opts.ctx.waitUntil(postWrites); else await postWrites;
       await recordUsageLog(env, opts.ctx, { provider: entry.provider,
         model: entry.model, taskType, usage: out.usage,
         latencyMs: out.latencyMs, conversationId: opts.conversationId,
@@ -1999,8 +2107,12 @@ export async function retrieveMemory(env, query, opts = {}) {
       mode: "keyword-fallback" };
   }
   candidates = candidates.slice(0, RERANK_CANDIDATE_LIMIT);
-  let queryVec = null, mode = "fts5";
-  if (candidates.some(c => c.embedding)) {
+  // Instant-chat: Workers AI embedding + reranker only when FTS5
+  // returns >6 noisy candidates, files are referenced, or APEX.
+  const enrich = rerankWanted({ candidates: candidates.length,
+    hasFiles: opts.hasFiles, mode: opts.mode, deep: opts.deep });
+  let queryVec = null, mode = enrich ? "fts5" : "fts5-fast";
+  if (enrich && candidates.some(c => c.embedding)) {
     const qEmb = await embedText(env, query);
     if (qEmb) { queryVec = dequantizeVector(qEmb); mode = "fts5+cosine"; }
     else mode = "fts5-only (embedding budget/binding)";
@@ -2008,6 +2120,9 @@ export async function retrieveMemory(env, query, opts = {}) {
   const hybrid = hybridRank(candidates, queryVec, RERANK_CANDIDATE_LIMIT);
   // Stage 2: cross-encoder rerank when budget allows; hybrid fallback
   // is automatic and honest in the mode string. Top 3-5 above threshold.
+  if (!enrich)
+    return { retrieved: thresholdHybrid(hybrid, { topK: opts.topK || 5 }),
+      mode: mode + " (reranker skipped: conditional)" };
   const usage = await aiUsageToday(env);
   const gate = rerankBudgetDecision({ usedNeurons: usage.neuronsEst,
     calls: usage.rerankCalls || 0, candidates: hybrid.length, query });
@@ -2129,17 +2244,83 @@ async function logFailureLesson(env, { prompt, rejectedReply, kind, provider, mo
   if (v.error) return null;
   return saveGolden(env, v.golden);
 }
+
+// Instant-chat prefetch: ONE D1 batch roundtrip for profile, entities,
+// learnings, skills, approved prompt addon, style, router settings and
+// conversation history. Falls back to parallel dbAll when batch is
+// unavailable (mocked DB / memory mode). FTS retrieval stays separate
+// because its source-row query depends on FTS hits.
+export async function chatPrefetchBatch(env, { conversationId = null } = {}) {
+  const queries = [
+    ["profile", "SELECT * FROM owner_profile WHERE id=1", []],
+    ["entities", "SELECT * FROM entities ORDER BY updated_at DESC LIMIT 100", []],
+    ["learnings", "SELECT * FROM learning_entries ORDER BY updated_at DESC LIMIT 500", []],
+    ["skills", "SELECT * FROM agent_skills ORDER BY installed_at DESC LIMIT 200", []],
+    ["candidates", "SELECT * FROM prompt_candidates ORDER BY created_at DESC LIMIT 50", []],
+    ["style", "SELECT * FROM owner_style_profile WHERE id=1", []],
+    ["router", "SELECT settings FROM router_settings WHERE id=1", []],
+    ["conv", "SELECT * FROM conversations WHERE id=?", [conversationId || ""]],
+    ["messages", "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid", [conversationId || ""]],
+  ];
+  let rowsByKey = null;
+  if (env.DB && typeof env.DB.batch === "function") {
+    try {
+      const results = await env.DB.batch(queries.map(([, sql, binds]) =>
+        env.DB.prepare(sql).bind(...binds)));
+      rowsByKey = {};
+      queries.forEach(([key], i) => { rowsByKey[key] = results[i]?.results || []; });
+    } catch { rowsByKey = null; }
+  }
+  if (!rowsByKey) {
+    const all = await Promise.all(queries.map(([, sql, binds]) => dbAll(env, sql, binds)));
+    if (all.some(r => r === null)) return null; // memory mode: legacy paths
+    rowsByKey = {};
+    queries.forEach(([key], i) => { rowsByKey[key] = all[i]; });
+  }
+  const styleRow = rowsByKey.style[0];
+  let styleRec = { profile: defaultStyleProfile(), driveStatus: "pending", revision: 0 };
+  if (styleRow) {
+    try { styleRec = { profile: { ...defaultStyleProfile(),
+        ...JSON.parse(styleRow.profile || "{}") },
+      driveStatus: styleRow.drive_status || "pending",
+      revision: Number(styleRow.revision) || 0 }; } catch {}
+  }
+  if (rowsByKey.router[0]?.settings && !routerSettingsLoaded) {
+    try { routerSettings = validateRouterSettings(
+      JSON.parse(rowsByKey.router[0].settings), Object.keys(PROVIDERS));
+      routerSettingsLoaded = true; } catch {}
+  }
+  const convRow = rowsByKey.conv[0] ? normalizeConv(rowsByKey.conv[0]) : null;
+  return {
+    profile: profileRow(rowsByKey.profile[0]),
+    entities: rowsByKey.entities.map(entityRow),
+    learnings: rowsByKey.learnings.map(learnRow),
+    skills: rowsByKey.skills,
+    candidates: rowsByKey.candidates.map(candidateRow),
+    styleRec, convRow,
+    storedMessages: rowsByKey.messages.map(r => ({ id: r.id, role: r.role,
+      content: r.content, provider: r.provider, model: r.model,
+      at: r.created_at,
+      usage: r.usage_json ? JSON.parse(r.usage_json) : null })),
+    batched: true,
+  };
+}
+
 // Personal context for one prompt. Simple prompts skip retrieval entirely
 // (CPU + quota grill). Latest explicit user text stays outside/above this.
-export async function personalContext(env, prompt) {
+export async function personalContext(env, prompt, opts = {}) {
   // Wiring fix: Tier-1/entities/retrieval load on EVERY authenticated
   // chat/task, including trivial prompts. Empty profile is stated as
   // accessible-but-empty so models never claim it is inaccessible.
+  const pre = opts.prefetch || {};
   const [profile, entitiesAll, retrieval, styleRec, golden] =
     await Promise.all([
-    getOwnerProfile(env), listEntities(env), retrieveMemory(env, prompt),
-    getStyleProfile(env),
-    retrieveGolden(env, prompt).catch(() => [])]);
+    pre.profile !== undefined ? pre.profile : getOwnerProfile(env),
+    pre.entities !== undefined ? pre.entities : listEntities(env),
+    withCap(retrieveMemory(env, prompt, opts), ENRICHMENT_CAP_MS,
+      { retrieved: [], mode: "fts5-cap-timeout" }),
+    pre.styleRec !== undefined ? pre.styleRec : getStyleProfile(env),
+    withCap(retrieveGolden(env, prompt), ENRICHMENT_CAP_MS, [])]);
   const entities = mentionedEntities(prompt, entitiesAll);
   const populated = Boolean(profile && Object.values(profile).some(v =>
     typeof v === "string" && v.trim()));
@@ -3600,17 +3781,18 @@ async function persistChatTurn(env, ctx, conversationId, messages,
   const rows = [];
   if (lastUser) rows.push({ role:"user", content:lastUser.content });
   rows.push({ role:"assistant", content:assistantText });
-  for (const m of rows) {
-    const msgRow = { id:uid("msg"), conversationId, role:m.role,
-      content:m.content, provider, model, at:nowIso(),
-      usage: m.role === "assistant" ? (opts.usage || null) : null };
-    memStore.messages.push(msgRow);
-    await dbRun(env,
-      "INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at,usage_json) VALUES(?,?,?,?,?,?,?,?)",
-      [msgRow.id, conversationId, msgRow.role, msgRow.content,
-       provider, model, msgRow.at,
-       msgRow.usage ? JSON.stringify(msgRow.usage) : null]);
-  }
+  const msgRows = rows.map(m => ({ id:uid("msg"), conversationId,
+    role:m.role, content:m.content, provider, model, at:nowIso(),
+    usage: m.role === "assistant" ? (opts.usage || null) : null }));
+  memStore.messages.push(...msgRows);
+  const insertSql = "INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at,usage_json) VALUES(?,?,?,?,?,?,?,?)";
+  const bindsOf = (r) => [r.id, conversationId, r.role, r.content,
+    provider, model, r.at, r.usage ? JSON.stringify(r.usage) : null];
+  if (env.DB && typeof env.DB.batch === "function") {
+    try { await env.DB.batch(msgRows.map(r =>
+      env.DB.prepare(insertSql).bind(...bindsOf(r)))); }
+    catch { for (const r of msgRows) await dbRun(env, insertSql, bindsOf(r)); }
+  } else for (const r of msgRows) await dbRun(env, insertSql, bindsOf(r));
   chatHotCache.invalidate("conv:");
   const sync = await bumpAndQueueChatSync(env, ctx, conversationId);
   const assistantRow = [...memStore.messages].reverse()
@@ -3851,6 +4033,221 @@ async function engineTelemetry(env) {
     audit: logs,
     unknown: ["CI run status (not queried from Worker)", "provider-reported quota balance (observed usage only)"] };
 }
+// Instant normal-chat SSE: stage event is the FIRST bytes on the wire
+// (auth already passed, fail-closed), then one batched D1 prefetch,
+// capped enrichment, speed-first ranking, TTFT-watchdog failover and
+// progressive token deltas through a TransformStream. Critic/consensus
+// never run here; APEX/Forge/explicit-critic keep their own paths.
+// Post-turn writes (usage, benchmark, learning, Drive queue process)
+// go to ctx.waitUntil; only the minimal D1 message save is awaited.
+function fastStreamEligible(body, lastUser) {
+  return body?.stream === true && body?.deep !== true &&
+    body?.mode !== "apex" && body?.mode !== "forge" &&
+    body?.regenerate !== true && !body?.attachments?.length &&
+    !body?.fileIds?.length && !body?.schema && !body?.tools &&
+    !casualAckReply(lastUser) && !parseTier1SaveCommand(lastUser) &&
+    !isV2SelfCheck(lastUser) && !extractExplicitFacts(lastUser).length &&
+    !/profile|memory|critic|schedule|workflow|brain|google|calendar|gmail|extension|bridge|subsystem/i.test(lastUser);
+}
+function streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0) {
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const emit = (event, data) => writer.write(
+    encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  const lastUser = [...incoming].reverse().find(m => m.role === "user")?.content || prompt;
+  const fresh = freshnessTrigger(lastUser);
+  const run = (async () => {
+    const attempts = [];
+    let fastFailoverCount = 0, firstTokenAt = null;
+    try {
+      await emit("stage", { type: "stage",
+        label: fresh.needed ? "Searching web..." : "Thinking...",
+        stageMs: Date.now() - chatT0 });
+      const lastUserFast = [...incoming].reverse()
+        .find(m => m.role === "user")?.content || prompt;
+      if (fastStreamEligible(body, lastUserFast))
+        return streamNormalChat(request, env, ctx, body, incoming, prompt, chatT0);
+      const prefetchT0 = Date.now();
+      const prefetch = await chatPrefetchBatch(env,
+        { conversationId: body?.conversationId || null }).catch(() => null);
+      let storedHistory = [];
+      if (prefetch && body?.conversationId && prefetch.convRow &&
+          !prefetch.convRow.deleted_at)
+        storedHistory = prefetch.storedMessages.slice(-30)
+          .map(m => ({ role: m.role, content: m.content }));
+      else if (body?.conversationId)
+        storedHistory = await loadConversationHistory(env, body.conversationId);
+      const messages = mergeConversationHistory(storedHistory, incoming,
+        prompt.slice(0, MAX_PROMPT_CHARS));
+      if (!messages.length) {
+        await emit("error", { ok: false, status: 400,
+          error: "prompt or messages required", attempts });
+        return;
+      }
+      const learningsAll = prefetch?.learnings || await listLearnings(env);
+      const lp = learningPrompt(learningsAll, "conversation");
+      const [personal, grounding] = await Promise.all([
+        personalContext(env, lastUser, { prefetch: prefetch || undefined,
+          mode: body?.mode, deep: body?.deep }),
+        (async () => {
+          if (!fresh.needed) return { note: "", ms: 0 };
+          const gT0 = Date.now();
+          const results = await withCap((async () => {
+            let urls = fresh.urls;
+            if (!urls.length) {
+              const sr = await fetch("https://html.duckduckgo.com/html/?q=" +
+                encodeURIComponent(lastUser.slice(0, 200)),
+                { signal: AbortSignal.timeout(2500) });
+              if (sr.ok) urls = parseSearchResults(await sr.text());
+            }
+            const reads = await Promise.all(urls.slice(0, 3)
+              .map(u => toolHttpRead({ url: u }).catch(() => null)));
+            return reads.map((read, i) => read && !read.error && read.text
+              ? { url: urls[i], text: read.text } : null).filter(Boolean);
+          })(), 3500, []);
+          return { note: groundingPrompt(results), ms: Date.now() - gT0 };
+        })(),
+      ]);
+      const prefetchMs = Date.now() - prefetchT0;
+      const installedSkills = prefetch?.skills || [];
+      const pickedSkills = selectSkills(installedSkills, lastUser);
+      const skillsNote = pickedSkills.length ? skillPrompt(pickedSkills)
+        : (installedSkills.length ? "Skill catalog:\n" +
+            compactCatalog(installedSkills).slice(0, 2000) : "");
+      const approved = prefetch?.candidates.find(c => c.status === "approved");
+      const approvedAddon = approved
+        ? "Owner-approved prompt improvement: " +
+          (approved.promptText.startsWith(PERSONA_PROMPT)
+            ? approved.promptText.slice(PERSONA_PROMPT.length).trim()
+            : approved.promptText.slice(0, 600)).slice(0, 600)
+        : "";
+      const sysParts = [PERSONA_PROMPT,
+        body?.voiceMode ? voicePrompt(body.voiceLanguage || "auto") : "",
+        approvedAddon, skillsNote, grounding.note, lp.prompt, personal.prompt]
+        .filter(Boolean).join("\n");
+      const sendMessages = compressMessages(
+        [{ role: "system", content: sysParts }, ...messages]).messages;
+      refreshRegistryBackground(env, ctx);
+      if (!prefetch) await loadRouterSettings(env);
+      const cx = classifyComplexity(messages.map(m => m.content).join(" "),
+        body?.complexity);
+      let taskType = classifyTask(lastUser, body?.taskType || "auto");
+      if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
+      let ranked = rankModels(taskType, env, Date.now(),
+        { complexity: cx.complexity, mode: body?.mode, deep: body?.deep,
+          promptText: lastUser, explicitModel: Boolean(body?.model) });
+      if (body?.model) {
+        const hit = registry.models.find(m => m.model === body.model);
+        if (!hit) {
+          await emit("error", { ok: false, status: 400,
+            error: "zero-cost guard blocked non-allowlisted model " + body.model,
+            attempts });
+          return;
+        }
+        ranked = [{ ...(ranked.find(m => m.model === body.model) || hit),
+            capabilities: capabilityFor(hit, PROVIDERS[hit.provider]) },
+          ...ranked.filter(m => m.model !== body.model)];
+      }
+      if (body?.provider && !body?.model) {
+        if (!PROVIDERS[body.provider] || providerRemoved(body.provider) ||
+            PROVIDERS[body.provider].disabled) {
+          await emit("error", { ok: false, status: 400,
+            error: "zero-cost guard blocked provider " + body.provider, attempts });
+          return;
+        }
+        ranked = [...ranked.filter(m => m.provider === body.provider),
+                  ...ranked.filter(m => m.provider !== body.provider)];
+      }
+      const ttftDeadline = ttftDeadlineMs({ mode: body?.mode, deep: body?.deep,
+        complexity: cx.complexity, taskType, promptText: lastUser });
+      for (const entry of ranked) {
+        const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
+        if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "no key configured" }); continue; }
+        const wg = weakProviderGate(entry.provider, { sensitive: body?.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: body?.allowWeakCrowdsourced });
+        if (!wg.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg.reason }); continue; }
+        if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required" }); continue; }
+        const u = usageFor(entry.provider, entry.model);
+        if (u.cooldownUntil > Date.now() || (u.speedCooldownUntil || 0) > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown" }); continue; }
+        u.requests++; u.lastUsedAt = new Date().toISOString();
+        let streamedText = "";
+        try {
+          const out = await callModelStream(
+            { ...entry, tools: toolDefinitions(lastUser) }, key, sendMessages, env,
+            d => { streamedText += d; emit("delta", { text: d }); },
+            { ttftMs: ttftDeadline,
+              onFirstToken: () => { firstTokenAt = Date.now(); } });
+          recordHealth(entry.provider, true, out.latencyMs);
+          u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
+          u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
+          attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs, ttftMs: out.ttftMs });
+          const text = stripFiller(denumberCasual(out.text, lastUser));
+          let sync = null;
+          if (body?.conversationId)
+            sync = await persistChatTurn(env, ctx, body.conversationId,
+              messages, text, entry.provider, entry.model,
+              { usage: out.usage || null });
+          const postWrites = Promise.all([
+            recordD1(env, u),
+            recordBenchmark(env, { provider: entry.provider, model: entry.model, taskType, ok: true, latencyMs: out.latencyMs, tokensEst: out.tokensEst, verified: true }),
+            recordUsageLog(env, ctx, { provider: entry.provider, model: entry.model, taskType, usage: out.usage, latencyMs: out.latencyMs, conversationId: body?.conversationId || null, rateLimit: out.rateLimit }),
+            body?.conversationId ? brainNotify(env, { type: "thread", id: body.conversationId, status: "updated", label: "conversation" }) : null,
+            observeOwnerStyle(env, lastUser),
+            learnFromMessage(env, lastUser, { context: "conversation" }),
+          ]).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(postWrites);
+          const timing = timingSummary({ prefetchMs,
+            groundingMs: grounding.ms,
+            ttftMs: firstTokenAt ? firstTokenAt - chatT0 : null,
+            streamMs: firstTokenAt ? Date.now() - firstTokenAt : null,
+            totalMs: Date.now() - chatT0, provider: entry.provider,
+            model: entry.model, fastFailoverCount });
+          await emit("done", { ok: true, provider: entry.provider,
+            model: entry.model, servedModel: out.servedModel, text,
+            streamed: Boolean(out.streamed), latencyMs: out.latencyMs,
+            totalLatencyMs: Date.now() - chatT0, timing,
+            conversationId: body?.conversationId || null, sync, attempts,
+            messageId: sync?.messageId || null,
+            skills: pickedSkills.map(x => x.slug) });
+          return;
+        } catch (err) {
+          recordHealth(entry.provider, false, err.latencyMs || 0);
+          u.errors++; u.lastError = String(err?.message || err).slice(0, 160);
+          u.consecutiveFailures = (u.consecutiveFailures || 0) + 1;
+          if (err.ttftTimeout) {
+            fastFailoverCount++;
+            u.speedCooldownUntil = Date.now() + SPEED_COOLDOWN_MS;
+            await emit("stage", { type: "stage",
+              label: "Thinking... (switching to a faster model)" });
+          }
+          if (err.status === 429) u.rateLimited++;
+          const cd = cooldownFor(err, u.consecutiveFailures, entry.provider + ":" + entry.model);
+          if (cd) u.cooldownUntil = Date.now() + cd;
+          attempts.push({ provider: entry.provider, model: entry.model,
+            status: err.ttftTimeout ? "ttft_timeout" : err.status === 429 ? "rate_limited" : "error",
+            error: u.lastError });
+          const w = recordD1(env, u).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(w);
+          if (streamedText) break; // never duplicate a partial reply
+        }
+      }
+      await emit("error", { ok: false, status: 503,
+        error: "all free providers unavailable - checkpoint and retry after quota reset",
+        attempts, timing: timingSummary({ prefetchMs, groundingMs: grounding.ms,
+          totalMs: Date.now() - chatT0, fastFailoverCount }) });
+    } catch (e) {
+      try { await emit("error", { ok: false, status: 500,
+        error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
+    } finally {
+      try { await writer.close(); } catch {}
+    }
+  })();
+  if (ctx?.waitUntil) ctx.waitUntil(run.catch(() => {}));
+  return new Response(readable, { headers: {
+    "content-type": "text/event-stream", "cache-control": "no-cache",
+    "x-accel-buffering": "no", ...corsHeaders(request) } });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -6235,6 +6632,7 @@ export default {
     }
 
     if (url.pathname === "/chat" && request.method === "POST") {
+      const chatT0 = Date.now();
       await ensureSchema(env);
       const auth = await authorize(request, env);
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
@@ -6246,7 +6644,20 @@ export default {
         ? body.messages.filter((m) => m && typeof m.content === "string")
             .map((m) => ({ role: m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user", content: m.content.slice(0, MAX_PROMPT_CHARS) }))
         : [];
-      const storedHistory = await loadConversationHistory(env, body?.conversationId);
+      const prefetchT0 = Date.now();
+      const prefetch = await chatPrefetchBatch(env,
+        { conversationId: body?.conversationId || null }).catch(() => null);
+      let storedHistory;
+      if (prefetch && body?.conversationId) {
+        const row = prefetch.convRow;
+        storedHistory = (!row || row.deleted_at) ? []
+          : prefetch.storedMessages.slice(-30)
+              .map(m => ({ role: m.role, content: m.content }));
+        if (row && !row.deleted_at && !prefetch.storedMessages.length &&
+            row.hot_pruned_at)
+          storedHistory = await loadConversationHistory(env, body.conversationId);
+      } else storedHistory = await loadConversationHistory(env, body?.conversationId);
+      const prefetchMs = Date.now() - prefetchT0;
       let messages = mergeConversationHistory(storedHistory, incoming,
         prompt.slice(0, MAX_PROMPT_CHARS));
       // Regenerate: replace the target assistant reply in place. The
@@ -6258,7 +6669,9 @@ export default {
       if (regenerate) {
         previousReply = String(body?.previousReply || "").slice(0, 8000);
         if (body?.conversationId) {
-          const stored = await messagesForConv(env, body.conversationId);
+          const stored = prefetch?.storedMessages?.length
+            ? prefetch.storedMessages
+            : await messagesForConv(env, body.conversationId);
           regenTarget = stored.find(m => m.id === body?.targetMessageId &&
               m.role === "assistant") ||
             [...stored].reverse().find(m => m.role === "assistant") || null;
@@ -6309,22 +6722,29 @@ export default {
       }
       if (!messages.length) return json(request, { ok: false, error: "prompt or messages required" }, 400);
 
-      await ensureSchema(env);
       const lastUserEarly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
-      if (!regenerate) {
-        // Passive style adaptation: every owner turn, deterministic.
-        await observeOwnerStyle(env, lastUserEarly);
-        if (body?.editSignal?.original && body?.editSignal?.edited)
-          await recordStyleSignal(env, { type: "edit",
-            original: String(body.editSignal.original).slice(0, 2000),
-            edited: String(body.editSignal.edited).slice(0, 2000) });
-      }
-      const learnedNow = await learnFromMessage(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "", {context:"conversation"});
-      const learningsAll = await listLearnings(env);
+      // Post-turn learning/style writes never block the reply.
+      const learningWrites = (async () => {
+        if (!regenerate) {
+          await observeOwnerStyle(env, lastUserEarly).catch(() => {});
+          if (body?.editSignal?.original && body?.editSignal?.edited)
+            await recordStyleSignal(env, { type: "edit",
+              original: String(body.editSignal.original).slice(0, 2000),
+              edited: String(body.editSignal.edited).slice(0, 2000) }).catch(() => {});
+        }
+        return learnFromMessage(env, lastUserEarly, {context:"conversation"})
+          .catch(() => []);
+      })();
+      if (ctx?.waitUntil) ctx.waitUntil(learningWrites);
+      const learnedNow = [];
+      const learningsAll = prefetch?.learnings || await listLearnings(env);
       const lp = learningPrompt(learningsAll, "conversation");
       const lastUser = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
       const factCapture = await captureExplicitFacts(env, lastUser);
-      const personal = await personalContext(env, lastUser);
+      const personal = await personalContext(env, lastUser,
+        { prefetch: prefetch || undefined,
+          hasFiles: Boolean(body?.fileIds?.length || body?.attachments?.length),
+          mode: body?.mode, deep: body?.deep });
       const ack = !regenerate && !body?.attachments?.length && !body?.fileIds?.length
         ? casualAckReply(lastUser) : null;
       if (ack) {
@@ -6421,7 +6841,15 @@ export default {
         ? "The user regenerated your previous reply because it was not satisfactory. Produce a noticeably better, different response without repeating the same phrasing." +
           (previousReply ? "\nRejected previous reply (do not repeat it): " + previousReply.slice(0, 1500) : "")
         : "";
-      const approvedAddon = await approvedPromptAddon(env).catch(() => "");
+      const approvedAddon = prefetch
+        ? (() => { const approved = prefetch.candidates
+              .find(c => c.status === "approved");
+            if (!approved) return "";
+            const extra = approved.promptText.startsWith(PERSONA_PROMPT)
+              ? approved.promptText.slice(PERSONA_PROMPT.length).trim()
+              : approved.promptText.slice(0, 600);
+            return extra ? "Owner-approved prompt improvement: " + extra.slice(0, 600) : ""; })()
+        : await approvedPromptAddon(env).catch(() => "");
       let groundingNote = "", bridgeNote = "";
       if (classifyTask(lastUser, body?.taskType || "auto") === "coding") {
         const devs = await listDevices(env).catch(() => []);
@@ -6432,24 +6860,27 @@ export default {
           ". Never claim local tests passed without a device result.";
       }
       const fresh = freshnessTrigger(lastUser);
+      let groundingMs = 0;
       if (fresh.needed && !hasFiles) {
-        const results = [];
-        try {
+        const gT0 = Date.now();
+        const results = await withCap((async () => {
           let urls = fresh.urls;
           if (!urls.length) {
             const sr = await fetch("https://html.duckduckgo.com/html/?q=" +
-              encodeURIComponent(lastUser.slice(0, 200)));
+              encodeURIComponent(lastUser.slice(0, 200)),
+              { signal: AbortSignal.timeout(2500) });
             if (sr.ok) urls = parseSearchResults(await sr.text());
           }
-          for (const u of urls.slice(0, 3)) {
-            const read = await toolHttpRead({ url: u });
-            if (read && !read.error && read.text)
-              results.push({ url: u, text: read.text });
-          }
-        } catch {}
+          const reads = await Promise.all(urls.slice(0, 3)
+            .map(u => toolHttpRead({ url: u }).catch(() => null)));
+          return reads.map((read, i) => read && !read.error && read.text
+            ? { url: urls[i], text: read.text } : null).filter(Boolean);
+        })(), 3500, []);
+        groundingMs = Date.now() - gT0;
         groundingNote = groundingPrompt(results);
       }
-      const installedSkills = await listAgentSkills(env).catch(() => []);
+      const installedSkills = prefetch?.skills ||
+        await listAgentSkills(env).catch(() => []);
       const pickedSkills = selectSkills(installedSkills, lastUser);
       const skillsNote = pickedSkills.length
         ? skillPrompt(pickedSkills)
@@ -6465,13 +6896,17 @@ export default {
       const withLearning = sysParts ? [{role:"system",content:sysParts}, ...messagesWithFiles] : messagesWithFiles;
       const compressed = compressMessages(withLearning);
       const sendMessages = compressed.messages;
-      await refreshRegistry(env); await loadRouterSettings(env);
+      refreshRegistryBackground(env, ctx);
+      if (!prefetch) await loadRouterSettings(env);
       const chatText = messages.map((m) => m.content).join(" ");
       const cx = classifyComplexity(chatText, body?.complexity);
       let taskType = classifyTask(lastUser, body?.taskType || "auto");
       if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
       let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity,
-        role: body?.role || (cx.complexity === "complex" ? "plan" : undefined) });
+        mode: body?.mode, deep: body?.deep, promptText: lastUser,
+        explicitModel: Boolean(body?.model),
+        role: body?.role || (cx.complexity === "complex" &&
+          (body?.mode === "apex" || body?.deep) ? "plan" : undefined) });
       if (body?.model) { // explicit model: allowlist or refuse, never silently pay
         const hit = registry.models.find((m) => m.model === body.model);
         if (!hit) return json(request, { ok: false, error: "zero-cost guard blocked non-allowlisted model " + body.model }, 400);
@@ -6525,6 +6960,9 @@ export default {
           deepFallback: deep.deepFallback || null,
           verdict: deep.verdict || null, prechecks: deep.prechecks || null,
           conversationId: body?.conversationId || null, sync,
+          timing: timingSummary({ prefetchMs, groundingMs,
+            totalMs: Date.now() - chatT0, provider: deep.provider,
+            model: deep.model }),
           messageId: sync?.messageId || null, attempts: deep.attempts || [] };
         if (body?.stream === true) {
           const sse = "event: delta\ndata: " + JSON.stringify({ text }) +
@@ -6540,11 +6978,16 @@ export default {
         // single-response fallback for others. 429 failover is surfaced
         // as a status event, context preserved, never paid.
         const encoder = new TextEncoder();
-        const stream = new ReadableStream({
-          async start(controller) {
-            const emit = (event, data) => controller.enqueue(
-              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-            const attempts = []; const startedAll = Date.now();
+        const { readable: stream, writable } = new TransformStream();
+        const writer = writable.getWriter();
+        const emit = (event, data) => writer.write(
+          encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        const attempts = []; const startedAll = Date.now();
+        let fastFailoverCount = 0, firstTokenAt = null;
+        const runStream = (async () => {
+            await emit("stage", { type: "stage",
+              label: hasFiles ? "Checking files..." : "Thinking...",
+              stageMs: Date.now() - chatT0 });
             try {
               for (const entry of ranked) {
                 const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
@@ -6553,7 +6996,7 @@ export default {
                 if (!wg.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg.reason }); continue; }
                 if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required" }); continue; }
                 const u = usageFor(entry.provider, entry.model);
-                if (u.cooldownUntil > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown" }); continue; }
+                if (u.cooldownUntil > Date.now() || (u.speedCooldownUntil || 0) > Date.now()) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "cooldown" }); continue; }
                 u.requests++; u.lastUsedAt = new Date().toISOString();
                 emit("status", { text: `Asking ${entry.provider}...`, provider: entry.provider, model: entry.model });
                 try {
@@ -6561,7 +7004,9 @@ export default {
                   try {
                     out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(lastUser), pdfBase64: pdfFile.pdfBase64, temperature: regenTemperature }, key, sendMessages, env)
                       : await callModelStream({ ...entry, tools: toolDefinitions(lastUser), temperature: regenTemperature }, key, sendMessages, env,
-                      d => emit("delta", { text: d }));
+                      d => emit("delta", { text: d }),
+                      { ttftMs: ttftDeadlineMs({ mode: body?.mode, deep: body?.deep, complexity: cx.complexity, taskType, promptText: lastUser }),
+                        onFirstToken: () => { firstTokenAt = Date.now(); } });
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
@@ -6572,30 +7017,39 @@ export default {
                   recordHealth(entry.provider, true, out.latencyMs);
                   u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
                   u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
-                  attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
-                  await recordD1(env, u);
-                  await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+                  attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs, ttftMs: out.ttftMs ?? null });
+                  const postW = Promise.all([recordD1(env, u),
+                    recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true})]).catch(() => {});
+                  if (ctx?.waitUntil) ctx.waitUntil(postW);
                   out = { ...out, text: stripFiller(denumberCasual(out.text, lastUser)) };
                   let sync = null;
                   if (body?.conversationId) {
                     sync = await persistChatTurn(env, ctx, body.conversationId,
                       messages, out.text, entry.provider, entry.model,
                       regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {});
-                    await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
+                    const bn = brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"}).catch(() => {});
+                    if (ctx?.waitUntil) ctx.waitUntil(bn);
                   }
-                  emit("done", { ok: true, provider: entry.provider, model: entry.model,
+                  await emit("done", { ok: true, provider: entry.provider, model: entry.model,
                     servedModel: out.servedModel, text: out.text, streamed: Boolean(out.streamed),
-                    latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll,
+                    latencyMs: out.latencyMs, totalLatencyMs: Date.now() - chatT0,
+                    timing: timingSummary({ prefetchMs, groundingMs,
+                      ttftMs: firstTokenAt ? firstTokenAt - chatT0 : null,
+                      streamMs: firstTokenAt ? Date.now() - firstTokenAt : null,
+                      totalMs: Date.now() - chatT0, provider: entry.provider,
+                      model: entry.model, fastFailoverCount }),
                     conversationId: body?.conversationId || null, sync, attempts,
                     regenerate, cacheBypassed: skipCache, rotatedFrom,
                     targetMessageId: regenTarget?.id || body?.targetMessageId || null,
                     messageId: sync?.messageId || null,
                     version: sync?.version || null, versions: sync?.versions || null });
-                  controller.close(); return;
+                  return;
                 } catch (err) {
                   recordHealth(entry.provider, false, err.latencyMs || 0);
                   u.errors++; u.lastError = String(err?.message || err).slice(0, 160);
                   u.consecutiveFailures = (u.consecutiveFailures || 0) + 1;
+                  if (err.ttftTimeout) { fastFailoverCount++;
+                    u.speedCooldownUntil = Date.now() + SPEED_COOLDOWN_MS; }
                   if (err.status === 429) {
                     u.rateLimited++;
                     emit("status", { text: `${entry.provider} hit its free limit. Switching to the next free provider...` });
@@ -6603,20 +7057,22 @@ export default {
                   const cd = cooldownFor(err, u.consecutiveFailures, entry.provider + ":" + entry.model);
                   if (cd) u.cooldownUntil = Date.now() + cd;
                   attempts.push({ provider: entry.provider, model: entry.model,
-                    status: err.status === 429 ? "rate_limited" : "error", error: u.lastError });
-                  await recordD1(env, u);
+                    status: err.ttftTimeout ? "ttft_timeout" : err.status === 429 ? "rate_limited" : "error", error: u.lastError });
+                  const rw = recordD1(env, u).catch(() => {});
+                  if (ctx?.waitUntil) ctx.waitUntil(rw);
                 }
               }
-              emit("error", { ok: false, status: 503,
-                error: "all free providers unavailable - checkpoint and retry after quota reset", attempts });
+              await emit("error", { ok: false, status: 503,
+                error: "all free providers unavailable - checkpoint and retry after quota reset", attempts,
+                timing: timingSummary({ prefetchMs, groundingMs,
+                  totalMs: Date.now() - chatT0, fastFailoverCount }) });
             } catch (e) {
-              try { emit("error", { ok: false, status: 500, error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
-            }
-            try { controller.close(); } catch {}
-          }
-        });
+              try { await emit("error", { ok: false, status: 500, error: String(e?.message || e).slice(0, 160), attempts }); } catch {}
+            } finally { try { await writer.close(); } catch {} }
+        })();
+        if (ctx?.waitUntil) ctx.waitUntil(runStream.catch(() => {}));
         return new Response(stream, { headers: { "content-type": "text/event-stream",
-          "cache-control": "no-cache", ...corsHeaders(request) } });
+          "cache-control": "no-cache", "x-accel-buffering": "no", ...corsHeaders(request) } });
       }
       if (!hasFiles && !body?.conversationId && !body?.tools && !body?.schema && !body?.model && !skipCache) {
         const cc = cacheable(messages, body||{});
@@ -6672,13 +7128,16 @@ export default {
           recordHealth(entry.provider, true, out.latencyMs);
           u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
           attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
-          await recordD1(env, u);
-          await recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
-          await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
+          const postW2 = Promise.all([recordD1(env, u),
+            recordBenchmark(env,{provider:entry.provider,model:entry.model,taskType,ok:true,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true}),
+            recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"chat served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true})]).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(postW2);
           const enforced0 = enforceLearnings(out.text, learningsAll, "conversation");
           const enforced = { ...enforced0, text: stripFiller(denumberCasual(enforced0.text, lastUser)) };
-          await markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true);
-          await recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"});
+          const learnW = Promise.all([
+            markApplied(env, [...new Set([...lp.applied, ...enforced.applied])], true),
+            recordOutcomeLearning(env,{ok:true,task:messages[messages.length-1]?.content,strategy:entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,context:"conversation"})]).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(learnW);
           const structured = validateStructured(enforced.text, body?.schema);
           if (body?.schema && !structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
           let sync = null;
@@ -6699,7 +7158,10 @@ export default {
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, sync, persistence: persistence(env),
             learning:{learnedNow:learnedNow.map(e=>e.key),applied:lp.applied,enforced:enforced.applied}, factCapture:{saved:factCapture.saved,facts:factCapture.facts}, personalMemory:{mode:personal.mode,profileInjected:true,profilePopulated:personal.profilePopulated,retrieved:personal.retrieved.length,entities:personal.entities.map(e=>e.name)}, tools:TOOLS.map(t=>t.name),
-            text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - startedAll, attempts,
+            text: enforced.text, latencyMs: out.latencyMs, totalLatencyMs: Date.now() - chatT0,
+            timing: timingSummary({ prefetchMs, groundingMs,
+              totalMs: Date.now() - chatT0, provider: entry.provider,
+              model: entry.model }), attempts,
             regenerate, cacheBypassed: skipCache, rotatedFrom,
             targetMessageId: regenTarget?.id || body?.targetMessageId || null,
             messageId: sync?.messageId || null, version: sync?.version || null,

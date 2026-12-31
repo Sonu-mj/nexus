@@ -187,6 +187,7 @@ export async function chatStream(prompt, opts = {}) {
       const payload = JSON.parse(data);
       if (event === "delta" && payload.text) opts.onDelta?.(payload.text);
       else if (event === "status") opts.onStatus?.(payload.text || "");
+      else if (event === "stage") opts.onStage?.(payload.label || "Thinking...");
       else if (event === "done") final = payload;
       else if (event === "error")
         throw Object.assign(new Error(payload.error || "stream failed"),

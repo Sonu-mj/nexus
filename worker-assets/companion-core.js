@@ -64,7 +64,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       return true;
     }
     const slot = regenSlot || { role: "assistant", text: "", status: "working",
-      statusText: "Working...", meta: null };
+      statusText: "Thinking...", meta: null };
     if (regenSlot) {
       slot.versions = [...(slot.versions?.length ? slot.versions
         : [{ version: 1, content: slot.text,
@@ -82,7 +82,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       slot.meta = { provider: r.provider || null, model: r.servedModel || r.model || null,
         latencyMs: r.latencyMs ?? r.totalLatencyMs ?? null,
         attempts: Array.isArray(r.attempts) ? r.attempts : [],
-        cached: Boolean(r.cached), sync: r.sync || null, usage: r.usage || null, skills: r.skills || [] };
+        cached: Boolean(r.cached), sync: r.sync || null, usage: r.usage || null, skills: r.skills || [], timing: r.timing || null };
       if (r.messageId) slot.id = r.messageId;
       if (Array.isArray(r.versions) && r.versions.length) {
         slot.versions = r.versions;
@@ -103,7 +103,8 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
         // failover ("Switching to groq...") instead of hiding it.
         const r = await chatStream(clean, { ...opts,
           onDelta: d => { slot.text += d; slot.statusText = ""; render(); },
-          onStatus: st => { slot.statusText = st; render(); } });
+          onStatus: st => { slot.statusText = st; render(); },
+          onStage: st => { if (!slot.text) slot.statusText = st; render(); } });
         finish(r);
       } else {
         finish(await chat(clean, opts));

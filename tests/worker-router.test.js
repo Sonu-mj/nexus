@@ -45,7 +45,7 @@ test('simulated 429 fallback preserves context, no real request to simulated pro
     // simulate rate limit on every provider except zai: router must walk the ranked list to zai
     const r = await worker.fetch(req('/chat', {
       messages:[{role:'user',content:'first'},{role:'assistant',content:'reply'},{role:'user',content:'debug python code'}],
-      taskType:'auto', simulate:{ rateLimitProviders:['gemini','groq','openrouter','cohere'] },
+      taskType:'auto', simulate:{ rateLimitProviders:['gemini','groq','openrouter','cohere','nabh','cloudflare'] } // speed-first lane exhausted first,
     }), env);
     const out = await r.json();
     assert.equal(out.ok, true); assert.equal(out.provider, 'zai'); assert.equal(out.taskType, 'coding');
