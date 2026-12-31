@@ -551,3 +551,24 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   pass, secret scan zero, release-check exit 0. Live push/pairing
   unverified until deploy + VAPID keys + owner device check. iOS push
   needs 16.4+ and Home Screen install (stated in UI).
+
+## 2027-01-01 same-origin auth state consistency fix (mocked; live pending owner refresh)
+- Owner-observed failure: Engine initially showed unauthorized/sign-in despite
+  a live session expiring 2027-01-29, header said Not synced, a Sign in
+  needed entry appeared, and navigation later showed authenticated.
+- Root cause (mocked/source evidence): frontend rendered signed-out before
+  the boot `/api/auth/session` probe returned (`sessionPresent=false`
+  default), and probe completion never re-rendered the workspace; only
+  navigation re-rendered with the resolved session. Sync badge also mapped
+  authenticated-but-no-thread-sync to Not synced.
+- Fix: deterministic auth state machine in api.js
+  (checking -> authenticated | unauthenticated | unknown after one bounded
+  retry), single-flight probe, generation guard so stale probe results
+  cannot overwrite newer login/logout/API outcomes, listener that
+  re-renders workspace/history/messages/badge on every transition, Engine
+  checking/retry gate (no admin-token form while checking), send() awaits
+  ensureSession(), stale auth-kind messages purged once authenticated,
+  badge Checking session / Ready to sync, SW cache v11-auth-state.
+- Evidence: tests/auth-state.test.js (mocked fetch + UI contract), full
+  suite 319/319 pass. Live owner refresh/click-through unverified until
+  owner reloads the same-origin app after deploy.

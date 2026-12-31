@@ -1,6 +1,6 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
-import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, clearRamSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
+import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem, probeSession, ensureSession, sessionState, onSessionState, clearRamSession, setPairCode, getPairCode, clearPairCode } from "./api.js";
 import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
@@ -26,10 +26,16 @@ function renderSyncBadge() {
   const el = document.querySelector("#syncBadge");
   if (!el) return;
   const t = incognitoThread ? null : threads.get(activeThreadId);
+  const auth = sessionState();
   el.textContent = incognitoThread ? "Not saved"
-    : !hasSession() ? "Not synced" : syncBadgeLabel(t?.sync);
+    : auth === "checking" ? "Checking session"
+    : auth === "unknown" ? "Session unknown"
+    : !hasSession() ? "Not synced"
+    : t?.sync ? syncBadgeLabel(t.sync) : "Ready to sync";
   el.dataset.state = incognitoThread ? "not_synced"
-    : (t?.sync?.status || "not_synced");
+    : auth === "checking" || auth === "unknown" ? "checking"
+    : !hasSession() ? "not_synced"
+    : (t?.sync?.status || "ready");
 }
 let syncPollTimer = null;
 async function refreshSyncBadge() {
@@ -94,6 +100,10 @@ const attribution = m => {
 const mapBackendMessage = m => ({ role: m.role, text: m.content,
   meta: m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [] } : null });
 function renderMessages(stick = false) {
+  if (hasSession()) {
+    for (const t of threads.list())
+      t.messages = t.messages.filter(m => m.kind !== "auth");
+  }
   const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
   const msgs = activeThread().messages;
   $("#topbarTitle").textContent = state.view === "home" ? "NEXUS" : (activeThread().title || "NEXUS");
@@ -170,6 +180,7 @@ scrollBottomBtn.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight
 // out of order can never overwrite each other.
 let abortCurrent = null;
 async function send(text, attachment = null) {
+  await ensureSession(); // never emit Sign in needed while boot probe runs
   const thread = activeThread();
   const clean = String(text || "").trim();
   if ((clean || attachment) && thread.messages.every(m => m.role !== "user"))
@@ -393,7 +404,7 @@ function newChat() {
 }
 
 const ctx = {
-  send, api, live, login, logout, hasSession, toast, prefillComposer, newChat, openThread,
+  send, api, live, login, logout, hasSession, sessionState, probeSession, toast, prefillComposer, newChat, openThread,
   getPairCode, clearPairCode,
   onSessionChanged(loggedIn) {
     if (loggedIn) { loadLiveHistory(); startBrain(); pollSyncBadge(); }
@@ -794,8 +805,15 @@ function renderHistory() {
   });
   drawer.querySelector("#toggleArchived").onclick = () => { showArchived = !showArchived; renderHistory(); };
 }
-async function loadLiveHistory() {
-  if (!hasSession()) return;
+let liveHistoryInFlight = null;
+function loadLiveHistory() {
+  if (!hasSession()) return Promise.resolve();
+  if (liveHistoryInFlight) return liveHistoryInFlight;
+  liveHistoryInFlight = loadLiveHistoryOnce()
+    .finally(() => { liveHistoryInFlight = null; });
+  return liveHistoryInFlight;
+}
+async function loadLiveHistoryOnce() {
   try {
     const rows = await live.conversations();
     if (!Array.isArray(rows)) return;
@@ -943,15 +961,20 @@ const clearRamChat = () => {
 addEventListener("pagehide", clearRamChat);
 addEventListener("beforeunload", clearRamChat);
 
+onSessionState(auth => {
+  // One authoritative transition re-renders every auth-dependent surface:
+  // Engine gate, My Space, history, messages and sync badge can no longer
+  // disagree until the owner happens to navigate.
+  render(); renderRailHistory(); renderSyncBadge();
+  if (auth === "authenticated") {
+    loadLiveHistory(); startBrain(); pollSyncBadge();
+  }
+});
 render();
 renderRailHistory();
 renderSyncBadge();
 loadModelOptions();
-probeSession().then(ok => {
-  loadHealth();
-  if (ok) { loadLiveHistory(); startBrain(); pollSyncBadge(); }
-  else renderSyncBadge();
-});
+probeSession().then(() => { loadHealth(); render(); renderSyncBadge(); });
 // Pairing QR deep link: ?pair=123456 -> open My Space > Security with the
 // code prefilled, then strip it from the URL/history immediately.
 if (/^\d{6}$/.test(params.get("pair") || "")) {

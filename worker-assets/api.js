@@ -10,16 +10,39 @@ const DEFAULT_API = "https://nexus-api.crazzyjadu.workers.dev";
 export const apiBase = () =>
   (location.hostname.endsWith(".pages.dev")
     || location.hostname.endsWith(".workers.dev") ? "" : DEFAULT_API);
-let sessionPresent = false;
+// Deterministic auth state: never render "signed out" merely because the
+// boot probe has not returned yet. checking -> authenticated |
+// unauthenticated | unknown (network/5xx after one retry). A generation
+// counter makes stale probe results unable to overwrite a newer
+// login/logout/API outcome.
+let authState = "checking";
 let ramSessionToken = "";
+let authGeneration = 0;
+let probeInFlight = null;
+const authListeners = new Set();
 const crossOriginApi = () => Boolean(apiBase());
-export const hasSession = () => sessionPresent;
+export const sessionState = () => authState;
+export const hasSession = () => authState === "authenticated";
+export function onSessionState(listener) {
+  authListeners.add(listener);
+  return () => authListeners.delete(listener);
+}
+function setAuthState(next) {
+  if (next === "unauthenticated") ramSessionToken = "";
+  if (authState === next) return authState;
+  authState = next;
+  for (const listener of [...authListeners]) {
+    try { listener(authState); } catch { /* UI listener must not break auth */ }
+  }
+  return authState;
+}
 export const clearRamSession = () => {
-  ramSessionToken = ""; sessionPresent = false;
+  authGeneration++;
+  setAuthState("unauthenticated");
 };
 export const setSessionPresent = v => {
-  sessionPresent = Boolean(v);
-  if (!sessionPresent) ramSessionToken = "";
+  authGeneration++;
+  setAuthState(v ? "authenticated" : "unauthenticated");
 };
 const authHeaders = (extra = {}) => ({
   "x-nexus-request": "1",
@@ -33,7 +56,8 @@ function acceptSession(data) {
   const token = typeof data?.sessionToken === "string" ? data.sessionToken : "";
   ramSessionToken = crossOriginApi() && token.startsWith("nxs_") && token.length >= 40
     ? token : "";
-  sessionPresent = true;
+  authGeneration++;
+  setAuthState("authenticated");
   const { sessionToken: _discarded, ...safe } = data || {};
   return safe;
 }
@@ -41,14 +65,31 @@ let pairCodeRam = "";
 export const setPairCode = code => { pairCodeRam = String(code || ""); };
 export const getPairCode = () => pairCodeRam;
 export const clearPairCode = () => { pairCodeRam = ""; };
-export async function probeSession() {
-  try {
-    const res = await fetch(apiBase() + "/api/auth/session",
-      { credentials: "include", cache: "no-store", headers: authHeaders() });
-    if (res.status === 401) clearRamSession();
-    else sessionPresent = res.ok;
-  } catch { sessionPresent = Boolean(ramSessionToken); }
-  return sessionPresent;
+export function probeSession() {
+  if (probeInFlight) return probeInFlight;
+  const generation = authGeneration;
+  if (authState !== "authenticated") setAuthState("checking");
+  probeInFlight = (async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(apiBase() + "/api/auth/session",
+          { credentials: "include", cache: "no-store", headers: authHeaders() });
+        if (generation !== authGeneration) return hasSession();
+        if (res.status === 401) { setAuthState("unauthenticated"); return false; }
+        if (res.ok) { setAuthState("authenticated"); return true; }
+      } catch { /* one bounded retry below; never guess signed-out */ }
+      if (attempt === 0) await new Promise(r => setTimeout(r, 350));
+      if (generation !== authGeneration) return hasSession();
+    }
+    if (generation === authGeneration)
+      setAuthState(ramSessionToken ? "authenticated" : "unknown");
+    return hasSession();
+  })().finally(() => { probeInFlight = null; });
+  return probeInFlight;
+}
+export function ensureSession() {
+  if (authState === "authenticated") return true;
+  return probeSession();
 }
 export async function api(path, opt = {}) {
   const res = await fetch(apiBase() + path, {
@@ -57,6 +98,8 @@ export async function api(path, opt = {}) {
       ...(opt.headers || {}) }
   });
   if (res.status === 401) clearRamSession();
+  else if (res.ok && (path.startsWith("/api/") || path === "/chat"))
+    setAuthState("authenticated");
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`),
     { status: res.status, data });
@@ -88,6 +131,7 @@ export async function chatStream(prompt, opts = {}) {
       messages: opts.messages || undefined })
   });
   if (res.status === 401) clearRamSession();
+  else if (res.ok) setAuthState("authenticated");
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw Object.assign(new Error(data.error || `HTTP ${res.status}`),

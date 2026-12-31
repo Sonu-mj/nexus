@@ -979,6 +979,23 @@ registerWorkspace({
     // Real auth: Engine Room requires the revocable admin session.
     // The server enforces it on every /api/* call; this gate only
     // avoids showing controls that would fail. No prototype unlock.
+    if (ctx.sessionState?.() === "checking" || ctx.sessionState?.() === "unknown") {
+      const unknown = ctx.sessionState() === "unknown";
+      el.innerHTML = `<div class="workspace engine-gate">
+        <div class="gate-card" role="status" aria-live="polite">
+          <span class="gate-lock" aria-hidden="true">${icon("lock", 26)}</span>
+          <p class="eyebrow">Protected</p>
+          <h1>Engine Room</h1>
+          <p class="lede">${unknown
+            ? "Session could not be verified yet. NEXUS will not ask for your admin token until the live session check answers."
+            : "Checking your live NEXUS session..."}</p>
+          ${unknown ? `<button class="primary-btn" id="engineSessionRetry" type="button">Retry session check</button>` : ""}
+        </div>
+      </div>`;
+      el.querySelector("#engineSessionRetry")?.addEventListener("click",
+        () => ctx.probeSession?.());
+      return;
+    }
     if (!ctx.hasSession()) {
       el.innerHTML = `<div class="workspace engine-gate">
         <div class="gate-card">
