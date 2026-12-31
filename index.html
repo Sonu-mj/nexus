@@ -12,7 +12,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <div><span class="badge" id="mode">checking...</span> <button class="danger" onclick="stopAll()">Emergency Stop</button></div></header>
 <main>
 <section class="card"><h2>AI Chat / New Task</h2>
-<textarea id="goal" rows="4" placeholder="Example: Research https://example.com and summarize it. Or: Plan my internship outreach for Bangalore startups"></textarea>
+<textarea id="goal" rows="4" placeholder="Example: search gmail for NEXUS (read-only, paired Chrome). Or: open email and tell me the page title. Or: Research https://example.com and summarize it"></textarea>
 <select id="tasktype"><option value="auto">Task: auto-detect</option><option>general</option><option>reasoning</option><option>coding</option><option>vision</option><option>tool</option><option>fast</option><option>long_context</option></select><label><small><input type="checkbox" id="sim429" style="width:auto"> Simulate rate-limit on top providers (fallback test, spends no quota)</small></label><br><button onclick="runTask()">Run Task</button><button class="ghost" onclick="chat()">Chat Only</button><div id="lastmeta"></div>
 <pre id="out">Live backend: nexus-api.crazzyjadu.workers.dev - dynamic registry across Gemini, Groq, OpenRouter, Cohere, Z.AI, Cloudflare Workers AI free models.</pre></section>
 <section class="card"><h2>Task History</h2><div id="tasks">-</div><button class="ghost" onclick="loadAll()">Refresh</button></section>

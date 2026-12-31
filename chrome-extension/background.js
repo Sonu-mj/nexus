@@ -26,6 +26,49 @@ function snapshotPage() {
       .map((i) => ({ type: i.type || i.tagName, name: i.name || "", label: i.getAttribute("aria-label") || i.placeholder || "" })),
     text: document.body.innerText.replace(/\s+/g, " ").slice(0, 8000) };
 }
+// Injected into the Gmail tab. Self-contained: no closure references.
+async function gmailSearchPage(query) {
+  if (location.hostname !== "mail.google.com")
+    return { query, searchFieldValue: "", url: location.href, title: document.title,
+      count: 0, noResults: false, readOnly: true, results: [], error: "not gmail origin" };
+  const findInput = () => document.querySelector(
+    'input[name="q"], form[role="search"] input, input[aria-label*="Search mail" i], input[placeholder*="Search mail" i]');
+  let input = findInput();
+  for (let i = 0; !input && i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 500)); input = findInput();
+  }
+  if (!input) return { query, searchFieldValue: "", url: location.href, title: document.title,
+    count: 0, noResults: false, readOnly: true, results: [], error: "search field not found" };
+  input.focus();
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  setter.call(input, query);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  for (const type of ["keydown", "keypress", "keyup"])
+    input.dispatchEvent(new KeyboardEvent(type,
+      { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+  const extract = () => [...document.querySelectorAll("tr.zA")].slice(0, 10).map((row) => {
+    const senderEl = row.querySelector(".yW span[email], .yW span, .zF, .yP");
+    const subjectEl = row.querySelector(".bog, .y6 span");
+    const dateEl = row.querySelector(".xW span, td.xW");
+    return { sender: ((senderEl && (senderEl.getAttribute("name") || senderEl.textContent)) || "").trim().slice(0, 120),
+      subject: ((subjectEl && subjectEl.textContent) || "").trim().slice(0, 200),
+      date: ((dateEl && (dateEl.getAttribute("title") || dateEl.textContent)) || "").trim().slice(0, 60) };
+  }).filter((r) => r.sender || r.subject);
+  let results = [], noResults = false;
+  for (let i = 0; i < 24; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    results = extract();
+    noResults = /no messages matched|did not match any/i.test(document.body.innerText || "");
+    const searched = decodeURIComponent(location.hash || "").toLowerCase().includes(query.toLowerCase());
+    if ((results.length || noResults) && (searched || i > 6)) break;
+  }
+  const field = findInput();
+  return { query, searchFieldValue: field ? field.value : query,
+    url: location.href, title: document.title,
+    count: document.querySelectorAll("tr.zA").length,
+    noResults: noResults && !results.length, readOnly: true, results };
+}
 async function execute(job) {
   const p = job.payload || {};
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
@@ -49,9 +92,12 @@ async function execute(job) {
       const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: created.id }, func: snapshotPage, args: [] });
       snap = result;
     } catch (e) { /* no host permission for this origin: title/url still reported */ }
+    const isGmail = u.hostname === "mail.google.com";
     return JSON.stringify({ title: (snap && snap.title) || loaded.title || "",
       url: (snap && snap.url) || loaded.url || u.href,
-      headings: snap ? snap.headings.slice(0, 10) : [], text: snap ? snap.text.slice(0, 600) : "" });
+      // Private email content never leaves the tab: Gmail = title/url only.
+      headings: !isGmail && snap ? snap.headings.slice(0, 10) : [],
+      text: !isGmail && snap ? snap.text.slice(0, 600) : "" });
   }
   const run = async (fn, args) => {
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
@@ -59,8 +105,25 @@ async function execute(job) {
   };
   if (job.action === "snapshot" || job.action === "extract") {
     const snap = await run(snapshotPage, []);
-    return JSON.stringify({ title: snap.title, url: snap.url, headings: snap.headings.slice(0, 10),
-      text: snap.text.slice(0, 600) });
+    const isGmail = /^https:\/\/mail\.google\.com\//.test(snap.url || "");
+    return JSON.stringify({ title: snap.title, url: snap.url,
+      headings: isGmail ? [] : snap.headings.slice(0, 10),
+      text: isGmail ? "" : snap.text.slice(0, 600) });
+  }
+  if (job.action === "gmail_search") {
+    // Read-only: identify Gmail search field, type query, submit search,
+    // extract result-row metadata. Never click rows/buttons, never
+    // send/delete/modify. Result goes only to the user's NEXUS backend.
+    const query = String(p.query || "").trim().slice(0, 100);
+    if (query.length < 2) throw new Error("gmail_search needs query");
+    const tabs = await chrome.tabs.query({ url: "https://mail.google.com/*" });
+    const gmailTab = tabs.find((t) => t.active) || tabs[0]
+      || (tab.url && tab.url.startsWith("https://mail.google.com/") ? tab : null);
+    if (!gmailTab) throw new Error("gmail tab not open; navigate job must run first");
+    await chrome.tabs.update(gmailTab.id, { active: true }).catch(() => {});
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: gmailTab.id }, func: gmailSearchPage, args: [query] });
+    return JSON.stringify(result);
   }
   if (job.action === "scroll") return run(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, []);
   if (job.action === "click") return run((sel) => {

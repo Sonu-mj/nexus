@@ -261,13 +261,15 @@ export function normalizeDevice(kind, capabilities) {
     note: "Chrome extension on the laptop executes queued browser jobs when Chrome is open; no paid cloud hosting." };
 }
 export const JOB_ACTIONS = { snapshot: "accessibility", extract: "dom", scroll: "scroll",
-  click: "click", type: "type", navigate: "navigate" };
+  click: "click", type: "type", navigate: "navigate", gmail_search: "extract" };
 export function validateDeviceJob(body = {}) {
   const action = String(body.action || "");
   if (!JOB_ACTIONS[action]) return { error: "action must be one of " + Object.keys(JOB_ACTIONS).join("|") };
   const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
   const consequential = ["click", "type", "navigate"].includes(action);
-  if (consequential && body.approved !== true)
+  // gmail_search is read-only (types into Gmail search, extracts row metadata,
+  // never sends/deletes/modifies) but still needs explicit user approval.
+  if ((consequential || action === "gmail_search") && body.approved !== true)
     return { error: "consequential browser action needs approved:true from the user (admin) at job creation" };
   const selector = String(payload.selector || "").slice(0, 200);
   if (/password|otp|cvv|card|bank/i.test(selector)) return { error: "refused: sensitive field selector" };
@@ -282,6 +284,14 @@ export function validateDeviceJob(body = {}) {
       return { error: "refused: banking/payment pages are never automated" };
     url = url.href.slice(0, 500);
   }
+  let query = null;
+  if (action === "gmail_search") {
+    query = String(payload.query || "").trim().slice(0, 100);
+    if (query.length < 2 || /[<>]/.test(query)
+
+      || /\b(password|otp|cvv|pin|secret|token|bank)\b/i.test(query))
+      return { error: "gmail_search needs a plain query 2-100 chars, no sensitive terms" };
+  }
   let expectedOrigin = null;
   if (body.expectedOrigin) { try { expectedOrigin = new URL(String(body.expectedOrigin)).origin; }
     catch { return { error: "expectedOrigin must be a valid origin" }; } }
@@ -291,7 +301,7 @@ export function validateDeviceJob(body = {}) {
     binding: { expectedOrigin, tabId: body.tabId ?? null,
       idempotencyKey: String(body.idempotencyKey || "").slice(0, 80) || null,
       expiresAt: new Date(Date.now() + Math.min(86400, Math.max(60, Number(body.ttlSec || 3600))) * 1000).toISOString() },
-    payload: { selector: selector || null, text: action === "type" ? payload.text : null, url },
+    payload: { selector: selector || null, text: action === "type" ? payload.text : null, url, query },
     priority: Math.min(5, Math.max(1, Number(body.priority || 3))),
     taskId: body.taskId ? String(body.taskId).slice(0, 80) : null } };
 }

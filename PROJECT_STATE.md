@@ -266,3 +266,21 @@ Pending live: user reloads extension v1.1.0, dashboard "open email" test.
 Truncated-JSON title parse + finalize cross-job lookup + reconcile on task
 read; extension v1.1.1 smaller payload. Tests 165/165. Stuck live email
 task self-heals on next dashboard poll after deploy.
+
+## 2026-12-31 Gmail read-only workflow + vision/app benchmarks closed
+Gmail: deterministic workflow (src/gmail-workflow.js), zero model calls,
+private email content never to providers. Goal "search gmail for NEXUS"
+-> navigate inbox job -> gmail_search job (extension v1.2.0 identifies
+Gmail search field, types query, Enter, extracts sender/subject/date rows
+only, never clicks rows) -> verify query echo + results/no-results +
+read-only + gmail origin -> deterministic final text. Send/delete/modify
+verbs refused before any job/model. Sensitive search terms refused.
+Gmail navigate/snapshot results redacted to title/url in extension.
+Timeout checkpoints; job-result finalize + reconcile self-heal stages.
+Vision LIVE: dashboard benchmark gemini/gemini-3.6-flash score 1 (5/5
+text/button/layout/error/action), latency 14586ms, 2026-12-31 18:13 IST.
+AI app benchmark: authenticated groq gpt-oss-120b Pomodoro app 2.5s +
+AI Horde unseen late-fee debug loop exit 0 (CRITICAL.md). Both closed.
+Tests 173/173 (165 preserved + 8 gmail). Rs 0.
+PENDING LIVE: parent browser validates "search gmail for NEXUS" on paired
+Chrome after extension reload to v1.2.0 (zip updated).
