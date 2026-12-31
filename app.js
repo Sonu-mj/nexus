@@ -130,7 +130,7 @@ const attribution = m => {
   if (m.role !== "assistant" || !m.meta?.provider) return "";
   const parts = [m.meta.provider, m.meta.model,
     m.meta.latencyMs != null ? `${m.meta.latencyMs}ms` : null,
-    m.meta.cached ? "cached" : null].filter(Boolean);
+    m.meta.cached ? "cached" : null, m.meta.skills?.length ? "Skills: " + m.meta.skills.join(",") : null].filter(Boolean);
   const failed = (m.meta.attempts || []).filter(a => a.status === "rate_limited" || a.status === "error");
   const fb = failed.length ? `Fallback: ${failed.map(a => a.provider).join(" -> ")} -> ${m.meta.provider}` : "";
   return `<div class="msg-meta">${escapeHtml(parts.join(" · "))}${fb ? ` · ${escapeHtml(fb)}` : ""}</div>`;

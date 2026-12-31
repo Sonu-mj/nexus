@@ -570,6 +570,7 @@ registerWorkspace({
       ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
       ["teach", "Memory / Teach", "Golden examples you taught, inspect edit delete"],
       ["forge", "Forge Workspace", "Build app, sandboxed preview, approval first"],
+      ["skills", "Skills", "Installed, Catalog, Discover Git skills"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
@@ -776,6 +777,26 @@ registerWorkspace({
           <div id="forgeOut"><p class="fine">Preview runs in a sandboxed iframe (allow-scripts only). Nothing merges without your approval.</p></div>
         </div>`;
       }
+      if (id === "skills") {
+        return `<div class="skills-workspace">
+          <div class="action-row" role="tablist">
+            <button class="quiet-btn" data-skill-tab="installed">Installed</button>
+            <button class="quiet-btn" data-skill-tab="catalog">Catalog</button>
+            <button class="quiet-btn" data-skill-tab="discover">Discover</button>
+          </div>
+          <form id="skillForm" class="memory-edit">
+            <label class="fine">GitHub skill URL or owner/repo
+              <input name="url" maxlength="300" required
+                placeholder="obra/superpowers"></label>
+            <div class="action-row">
+              <button class="quiet-btn" type="submit" name="act" value="inspect">Inspect</button>
+              <button class="primary-btn" type="submit" name="act" value="install">Install</button>
+              <button class="quiet-btn" type="submit" name="act" value="browse">Browse Repo</button>
+            </div>
+          </form>
+          <div id="skillOut"><p class="fine">Install Core Pack (7 Skills) from Catalog tab. Skills are SHA-pinned and audited; safety rules override skill text.</p></div>
+        </div>`;
+      }
       if (id === "preferences") return plain(ctx.hasSession()
         ? [["Learned preferences", "See Memory + Engine Room learning"],
            ["Approval first", "Before sending or submitting"],
@@ -883,6 +904,33 @@ registerWorkspace({
              <p class="fine">Approval: ${escapeHtml(r.approval.note)} Actions: ${r.approval.actions.join(" / ")}</p>`;
         } catch (err) {
           if (out) out.innerHTML = `<p class="fine">Forge failed: ${escapeHtml(err.message)}</p>`;
+        }
+        return;
+      }
+      if (e.target.id === "skillForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        const act = e.submitter?.value || "inspect";
+        const out = el.querySelector("#skillOut");
+        if (out) out.innerHTML = `<p class="fine">Working...</p>`;
+        try {
+          if (act === "browse") {
+            const r = await ctx.live.skillBrowse(data.url);
+            if (out) out.innerHTML = `<p class="fine">${escapeHtml(r.repo)} @ ${escapeHtml(r.commitSha.slice(0, 12))} - ${r.skills.length} skills</p>` +
+              r.skills.map(x => `<label class="fine"><input type="checkbox" data-skill-url="${escapeHtml(x.url)}"> ${escapeHtml(x.path)}</label>`).join("<br>") +
+              `<div class="action-row"><button class="primary-btn" id="skillInstallSelected">Install selected</button></div>`;
+          } else if (act === "install") {
+            const r = await ctx.live.skillInstall([data.url]);
+            if (out) out.innerHTML = `<p class="fine">${escapeHtml(JSON.stringify(r.results.map(x => x.ok ? "installed " + (x.skill?.slug || "") : x.error)))}</p>`;
+          } else {
+            const r = await ctx.live.skillInspect(data.url);
+            const p = r.preview;
+            if (out) out.innerHTML = `<div class="list-item"><strong>${escapeHtml(p.name)}</strong>
+              <small>${escapeHtml(p.description)}</small>
+              <small>SHA ${escapeHtml(p.commitSha.slice(0, 12))} - audit ${escapeHtml(p.audit.status)}</small></div>`;
+          }
+        } catch (err) {
+          if (out) out.innerHTML = `<p class="fine">Failed: ${escapeHtml(err.message)}</p>`;
         }
         return;
       }

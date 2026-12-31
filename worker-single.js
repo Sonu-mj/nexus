@@ -24,6 +24,9 @@ import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
 import { extractUsage, parseRateLimitHeaders, usageSummary } from "./src/telemetry/usage.js";
 import { estimateNeurons as estimateModelNeurons, neuronGuard, nextNeuronReset, NEURON_DAILY_LIMIT } from "./src/telemetry/neurons.js";
 import { validateForgeFiles, sandboxHarness, stopHook, forgePlan, pickChecker, approvalSheet, SANDBOX_ATTRS } from "./src/forge/orchestrator.js";
+import { auditSkill } from "./src/skills/audit.js";
+import { parseGitHubUrl, parseSkillMarkdown, isSkillPath, selectSkills, skillPrompt, compactCatalog } from "./src/skills/parse.js";
+import { CURATED_REPOS, CORE_PACK_REPOS } from "./src/skills/curated-catalog.js";
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
@@ -617,7 +620,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], goldenRevision: 0, goldenDriveStatus: "pending" };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], agentSkills: [], goldenRevision: 0, goldenDriveStatus: "pending" };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -742,6 +745,7 @@ async function ensureSchemaOnce(env) {
     "CREATE TABLE IF NOT EXISTS forge_projects(id TEXT PRIMARY KEY,title TEXT,prompt TEXT,status TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS forge_runs(id TEXT PRIMARY KEY,project_id TEXT,stage TEXT,status TEXT,evidence TEXT,created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS forge_files(id TEXT PRIMARY KEY,project_id TEXT,name TEXT,content TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS agent_skills(id TEXT PRIMARY KEY,slug TEXT UNIQUE,name TEXT,description TEXT,body_md TEXT,references_json TEXT,source_repo TEXT,source_path TEXT,commit_sha TEXT,audit_status TEXT,audit_warnings_json TEXT,enabled INTEGER,use_count INTEGER,category TEXT,format TEXT,installed_at TEXT,updated_at TEXT)",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -1857,6 +1861,76 @@ function neuronsUsedToday() {
   return memStore.usageLogs.filter(r => r.created_at.startsWith(day))
     .reduce((n, r) => n + (r.estimated_neurons || 0), 0) +
     (memStore.aiUsage[day]?.neuronsEst || 0);
+}
+async function ghFetch(env, url) {
+  const headers = { accept: "application/vnd.github+json",
+    "user-agent": "nexus-skills" };
+  if (env.GITHUB_TOKEN) headers.authorization = "Bearer " + env.GITHUB_TOKEN;
+  const r = await fetch(url, { headers });
+  if (r.status === 403 || r.status === 429)
+    throw new Error("GitHub rate limit (honest): " + r.status +
+      (env.GITHUB_TOKEN ? "" : "; optional free read-only GITHUB_TOKEN raises limits"));
+  if (!r.ok) throw new Error("GitHub HTTP " + r.status);
+  return r;
+}
+async function inspectGitSkill(env, input) {
+  const parsed = parseGitHubUrl(input);
+  if (parsed.error) throw new Error(parsed.error);
+  const { owner, repo } = parsed;
+  let ref = parsed.ref, path = parsed.path || "";
+  if (!ref) {
+    const meta = await (await ghFetch(env,
+      `https://api.github.com/repos/${owner}/${repo}`)).json();
+    ref = meta.default_branch || "main";
+  }
+  // Pin exact commit SHA, never floating branch at runtime.
+  const commit = await (await ghFetch(env,
+    `https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`)).json();
+  const sha = commit.sha;
+  if (!path || !isSkillPath(path)) {
+    // Find first skill file in tree under path prefix.
+    const tree = await (await ghFetch(env,
+      `https://api.github.com/repos/${owner}/${repo}/git/trees/${sha}?recursive=1`)).json();
+    const hit = (tree.tree || []).find(t => t.type === "blob" &&
+      isSkillPath(t.path) && (!path || t.path.startsWith(path)));
+    if (!hit) throw new Error("no SKILL.md/.instructions.md/rule file found in repo tree");
+    path = hit.path;
+  }
+  const raw = await (await ghFetch(env,
+    `https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${path}`)).text();
+  const skill = parseSkillMarkdown(raw, path);
+  const audit = auditSkill(skill.bodyMd);
+  return { ...skill, sourceRepo: owner + "/" + repo, sourcePath: path,
+    commitSha: sha, audit };
+}
+async function listAgentSkills(env) {
+  const rows = await dbAll(env,
+    "SELECT * FROM agent_skills ORDER BY installed_at DESC LIMIT 200");
+  return rows || memStore.agentSkills;
+}
+async function installSkill(env, inspected, confirmCritical) {
+  if (inspected.audit.critical && !confirmCritical)
+    return { error: "critical audit findings; explicit confirm required",
+      audit: inspected.audit };
+  const row = { id: uid("skill"), slug: inspected.slug,
+    name: inspected.name, description: inspected.description,
+    body_md: inspected.bodyMd, references_json: "[]",
+    source_repo: inspected.sourceRepo, source_path: inspected.sourcePath,
+    commit_sha: inspected.commitSha, audit_status: inspected.audit.status,
+    audit_warnings_json: JSON.stringify(inspected.audit.warnings),
+    enabled: 1, use_count: 0, category: inspected.category || "general",
+    format: inspected.format || "skill-md",
+    installed_at: nowIso(), updated_at: nowIso() };
+  const i = memStore.agentSkills.findIndex(x => x.slug === row.slug);
+  if (i >= 0) memStore.agentSkills[i] = row;
+  else memStore.agentSkills.unshift(row);
+  await dbRun(env, "INSERT INTO agent_skills(id,slug,name,description,body_md,references_json,source_repo,source_path,commit_sha,audit_status,audit_warnings_json,enabled,use_count,category,format,installed_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,body_md=excluded.body_md,source_repo=excluded.source_repo,source_path=excluded.source_path,commit_sha=excluded.commit_sha,audit_status=excluded.audit_status,audit_warnings_json=excluded.audit_warnings_json,category=excluded.category,format=excluded.format,updated_at=excluded.updated_at",
+    [row.id, row.slug, row.name, row.description, row.body_md,
+     row.references_json, row.source_repo, row.source_path, row.commit_sha,
+     row.audit_status, row.audit_warnings_json, 1, 0, row.category,
+     row.format, row.installed_at, row.updated_at]);
+  return { ok: true, skill: { ...row, body_md: undefined },
+    driveSync: "queued (honest: synced only after Drive confirms)" };
 }
 export async function retrieveMemory(env, query, opts = {}) {
   const q = ftsQuery(query);
@@ -4233,6 +4307,112 @@ export default {
           brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
           workflowFree:WORKFLOW_FREE,doFree:DO_FREE,aiGateway:aiGatewayConfig(env),
           fallback:"inline agent + HTTP polling + daily cron when bindings/quota unavailable"});
+      if (seg[1] === "skills") {
+        try {
+          if (seg[2] === "catalog" && request.method === "GET") {
+            const installed = await listAgentSkills(env);
+            return json(request, { ok: true, catalog: CURATED_REPOS,
+              corePack: CORE_PACK_REPOS,
+              installedCount: installed.length,
+              note: "catalog entries are pointers; browse fetches live tree" });
+          }
+          if (seg[2] === "inspect-git" && request.method === "POST") {
+            const inspected = await inspectGitSkill(env, body.url);
+            return json(request, { ok: true, preview: {
+              ...inspected, bodyMd: inspected.bodyMd.slice(0, 4000) },
+              installed: false });
+          }
+          if (seg[2] === "install" && request.method === "POST") {
+            const urls = Array.isArray(body.urls) ? body.urls.slice(0, 10)
+              : [body.url];
+            const results = [];
+            for (const u of urls) {
+              try {
+                const inspected = await inspectGitSkill(env, u);
+                results.push({ url: u, ...(await installSkill(env,
+                  inspected, body.confirmCritical === true)) });
+              } catch (e) { results.push({ url: u, ok: false,
+                error: e.message }); }
+            }
+            return json(request, { ok: results.some(r => r.ok),
+              results });
+          }
+          if (seg[2] === "browse-repo" && request.method === "POST") {
+            const parsed = parseGitHubUrl(body.url || body.repo);
+            if (parsed.error) return json(request,
+              { ok: false, error: parsed.error }, 400);
+            const meta = await (await ghFetch(env,
+              `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`)).json();
+            const ref = parsed.ref || meta.default_branch || "main";
+            const commit = await (await ghFetch(env,
+              `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(ref)}`)).json();
+            const tree = await (await ghFetch(env,
+              `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/git/trees/${commit.sha}?recursive=1`)).json();
+            const skills = (tree.tree || []).filter(t =>
+              t.type === "blob" && isSkillPath(t.path))
+              .slice(0, 200).map(t => ({ path: t.path,
+                url: `https://github.com/${parsed.owner}/${parsed.repo}/blob/${commit.sha}/${t.path}` }));
+            return json(request, { ok: true,
+              repo: parsed.owner + "/" + parsed.repo,
+              commitSha: commit.sha, stars: meta.stargazers_count,
+              skills });
+          }
+          if (seg[2] === "discover" && request.method === "POST") {
+            const q = encodeURIComponent(String(body.query || "agent skills").slice(0, 100));
+            const data = await (await ghFetch(env,
+              `https://api.github.com/search/repositories?q=${q}+topic:agent-skills&sort=stars&per_page=10`)).json();
+            return json(request, { ok: true,
+              results: (data.items || []).map(r => ({
+                repo: r.full_name, stars: r.stargazers_count,
+                description: r.description, url: r.html_url })) });
+          }
+          if (!seg[2] && request.method === "GET") {
+            const installed = await listAgentSkills(env);
+            const rows = await dbAll(env, "SELECT * FROM workflows ORDER BY created_at DESC LIMIT 100");
+            const wfs = rows ? rows.map(r => ({ name: r.name, goal: r.goal, steps: JSON.parse(r.steps || "[]") })) : memStore.workflows;
+            const learned = wfs.flatMap(w => (w.steps || []).filter(x => x && x.kind === "skill"));
+            const q = url.searchParams.get("q") || "";
+            return json(request, { ok: true,
+              skills: [...installed.map(x => ({ ...x, body_md: undefined })), ...learned],
+              installed: installed.map(x => ({ ...x, body_md: undefined })),
+              matched: q ? matchSkills(q, learned) : [],
+              composed: q ? composeSkills(q, learned) : null });
+          }
+          if (seg[2] && request.method === "PATCH") {
+            await dbRun(env, "UPDATE agent_skills SET enabled=? WHERE id=? OR slug=?",
+              [body.enabled ? 1 : 0, seg[2], seg[2]]);
+            const m = memStore.agentSkills.find(x =>
+              x.id === seg[2] || x.slug === seg[2]);
+            if (m) m.enabled = body.enabled ? 1 : 0;
+            return json(request, { ok: true });
+          }
+          if (seg[2] && request.method === "DELETE") {
+            await dbRun(env, "DELETE FROM agent_skills WHERE id=? OR slug=?",
+              [seg[2], seg[2]]);
+            memStore.agentSkills = memStore.agentSkills.filter(x =>
+              x.id !== seg[2] && x.slug !== seg[2]);
+            return json(request, { ok: true, deleted: seg[2] });
+          }
+          if (seg[2] && seg[3] === "check-update" &&
+              request.method === "POST") {
+            const skills = await listAgentSkills(env);
+            const cur = skills.find(x => x.id === seg[2] ||
+              x.slug === seg[2]);
+            if (!cur) return json(request, { ok: false,
+              error: "skill not found" }, 404);
+            const fresh = await inspectGitSkill(env,
+              cur.source_repo + "/" + cur.source_path);
+            return json(request, { ok: true,
+              currentSha: cur.commit_sha, latestSha: fresh.commitSha,
+              updateAvailable: fresh.commitSha !== cur.commit_sha,
+              diff: fresh.commitSha === cur.commit_sha ? "none"
+                : "new commit available; inspect before update" });
+          }
+        } catch (e) {
+          return json(request, { ok: false, error: e.message }, 502);
+        }
+        return json(request, { ok: false, error: "unknown skills route" }, 404);
+      }
       if (seg[1] === "forge") {
         if (seg[2] === "projects" && request.method === "GET" && !seg[3]) {
           const rows = await dbAll(env,
@@ -5820,7 +6000,13 @@ export default {
         } catch {}
         groundingNote = groundingPrompt(results);
       }
-      const sysParts = [PERSONA_PROMPT, approvedAddon, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
+      const installedSkills = await listAgentSkills(env).catch(() => []);
+      const pickedSkills = selectSkills(installedSkills, lastUser);
+      const skillsNote = pickedSkills.length
+        ? skillPrompt(pickedSkills)
+        : (installedSkills.length ? "Skill catalog:\n" +
+            compactCatalog(installedSkills).slice(0, 2000) : "");
+      const sysParts = [PERSONA_PROMPT, approvedAddon, skillsNote, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
         attachedCtx.systemNote,
         pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
       ].filter(Boolean).join("\n");
@@ -6069,7 +6255,7 @@ export default {
             messageId: sync?.messageId || null, version: sync?.version || null,
             versions: sync?.versions || null,
             compression: compressed.stats, handoff: makeHandoff(sendMessages, attempts), health: providerHealth(),
-            usage: out.usage || null, providerUsage: providerStatus(env) });
+            usage: out.usage || null, skills: pickedSkills.map(x => x.slug), providerUsage: providerStatus(env) });
         } catch (err) {
           recordHealth(entry.provider, false, err.latencyMs || 0);
           u.errors++; u.lastLatencyMs = err.latencyMs ?? null; u.lastError = String(err?.message || err).slice(0, 160);

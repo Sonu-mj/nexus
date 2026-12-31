@@ -740,3 +740,19 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: mocked tests/forge.test.js 5; full suite 365/365;
   release-check exit 0. Unverified: live laptop bridge run, owner
   phone preview click-through.
+
+## 2027-01-01 Universal Git Skill Engine + Discovery (mocked)
+- Formats SKILL.md/.instructions.md/.prompt.md/.cursorrules/
+  AGENTS.md/rule .md normalized; GitHub repo/tree/blob/shorthand/
+  raw URLs, optional GITHUB_TOKEN fallback raw, exact SHA pinning.
+- Auditor critical injection/secret-exfil/curl|sh blocks install
+  without explicit confirm; bundled scripts ignored never executed.
+- D1 agent_skills category/format; catalog 10 curated pointers
+  (not live-verified contents), Core Pack 7, browse-repo live tree
+  multi-select, discover search, inspect/install batch/check-update.
+- Progressive loader compact catalog, /slug + auto max3 token cap,
+  safety/Tier-1 override delimiters, Skills pill. UI 3 tabs.
+- Evidence: mocked tests/skills.test.js 5; full suite 370/370;
+  release-check exit 0. Unverified: live GitHub fetch/rate-limit,
+  owner phone click-through. Optional free read-only GITHUB_TOKEN
+  secret recommended only to raise GitHub rate limits.
