@@ -259,3 +259,24 @@ test('anywhere QR: structure, format bits, RS syndrome, cap', () => {
   assert.deepEqual(_qrInternals.rsRemainder(cw, _qrInternals.rsDivisor(10)),
     new Array(10).fill(0));
 });
+
+test('regression phone signin: CORS preflight allows cookie-only login header', async () => {
+  const env = { NEXUS_ADMIN_TOKEN: TOKEN };
+  const pre = await worker.fetch(new Request(
+    'https://nexus.example/api/auth/login', { method: 'OPTIONS', headers: {
+      Origin: 'https://sonu-mj.github.io',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type,x-nexus-cookie-only' } }),
+    env, {});
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'),
+    'https://sonu-mj.github.io');
+  assert.match(pre.headers.get('access-control-allow-headers'),
+    /X-Nexus-Cookie-Only/);
+  assert.match(pre.headers.get('access-control-allow-methods'), /PATCH/);
+  assert.match(pre.headers.get('access-control-allow-methods'), /PUT/);
+  const bad = await worker.fetch(req('/api/auth/login', 'POST',
+    { adminToken: 'wrong-token-value' },
+    { Origin: 'https://sonu-mj.github.io', 'X-Nexus-Cookie-Only': '1' }), env, {});
+  assert.equal(bad.status, 401); // fail-closed preserved
+});

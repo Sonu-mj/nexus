@@ -269,8 +269,8 @@ function corsHeaders(request) {
   const allowed = origin === "https://sonu-mj.github.io" || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request, X-Nexus-Cookie-Only",
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Expose-Headers": "Retry-After",
     "Vary": "Origin",
