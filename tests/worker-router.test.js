@@ -26,8 +26,8 @@ test('GET /models and /health expose status, never keys', async () => {
   const m = await (await worker.fetch(req('/models?task=coding'), env)).json();
   assert.equal(m.ok, true); assert.ok(m.ranked.length >= 10);
   const h = await (await worker.fetch(req('/health'), env)).json();
-  assert.equal(h.providers.length, 15); // blaze removed
-  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','dreamprompting','jamai','aclide'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
+  assert.equal(h.providers.length, 16); // blaze removed
+  assert.ok(h.providers.filter(p=>!['cloudflare','pollinations','aihorde','nvidia','nabh','meldport','dreamprompting','jamai','aclide','waterfall'].includes(p.id)).every(p => p.keyConfigured && p.models.length >= 2));
   assert.ok(!JSON.stringify(h).includes('"g"'));
 });
 test('simulated 429 fallback preserves context, no real request to simulated provider', async () => {
@@ -120,6 +120,9 @@ test('free evidence gate rejects paid patterns', () => {
   assert.equal(isVerifiedFree('jamai','ellm/Qwen/Qwen3.6-35B-A3B'), true);
   assert.equal(isVerifiedFree('jamai','openai/gpt-4o-mini'), false); // third-party paid blocked
   assert.equal(isVerifiedFree('jamai','ellm/BAAI/bge-m3'), false); // embedding blocked
+  assert.equal(isVerifiedFree('waterfall','waterfall/free-smart'), true);
+  assert.equal(isVerifiedFree('waterfall','auto'), false); // bare auto not explicit free-only
+  assert.equal(isVerifiedFree('waterfall','openai/gpt-5'), false); // paid id blocked
   assert.equal(isVerifiedFree('aclide','aclide'), true); // only documented routed id
   assert.equal(isVerifiedFree('aclide','claude-sonnet-5'), false); // other names 403/404 per docs
   assert.equal(isVerifiedFree('aclide','gpt-5'), false);
@@ -156,7 +159,7 @@ test('discovery refresh filters free only, caches, workers AI chat works', async
     const m = await (await worker.fetch(req('/models?task=coding'), env2)).json();
     assert.ok(m.registry.total>=38); assert.ok(m.registry.disabledUnverified.length>=5);
     const h = await (await worker.fetch(req('/health'), env2)).json();
-    assert.equal(h.providers.length,15) // blaze removed;
+    assert.equal(h.providers.length,16) // blaze removed;
     assert.ok(h.providers.find(p=>p.id==='cloudflare').keyConfigured);
     const out = await (await worker.fetch(req('/chat',{prompt:'hi',model:'@cf/openai/gpt-oss-20b'}), env2)).json();
     assert.equal(out.ok,true); assert.equal(out.provider,'cloudflare'); assert.match(out.text,/workers ai ok/);
@@ -228,4 +231,23 @@ test('explicit provider test is auth-only and free-gated', async () => {
   const paid = await worker.fetch(req('/api/router/test', { provider:'openrouter', model:'openai/gpt-5' }), env);
   assert.equal(paid.status, 400);
   assert.match((await paid.json()).error, /zero-cost guard/);
+});
+
+test('explicit waterfall test: free-smart only, one call, no fallback', async () => {
+  const calls=[]; const realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,opt)=>{const u=String(url);
+    if(u.includes('/models')) return {ok:true,status:200,headers:{get:()=>null},json:async()=>({data:[{id:'waterfall/free-smart'},{id:'openai/gpt-5'}]})};
+    calls.push({u,body:JSON.parse(opt.body)});
+    return {ok:true,status:200,headers:{get:()=>null},json:async()=>({model:'waterfall/free-smart',choices:[{message:{content:'NEXUS OK'}}],usage:{total_tokens:5}})};};
+  try{
+    const reg=await refreshRegistry({...env,WATERFALL_API_KEY:'test-waterfall-key'},true);
+    const ids=reg.models.filter(m=>m.provider==='waterfall').map(m=>m.model);
+    assert.deepEqual(ids,['waterfall/free-smart']); // discovery gate drops paid ids
+    const r=await worker.fetch(req('/api/router/test',{provider:'waterfall',model:'waterfall/free-smart'}),{...env,WATERFALL_API_KEY:'test-waterfall-key'});
+    const out=await r.json();
+    assert.equal(out.ok,true); assert.equal(out.provider,'waterfall'); assert.equal(out.text,'NEXUS OK');
+    assert.equal(calls.length,1); assert.ok(calls[0].u.includes('api.getwaterfall.org/v1/chat/completions'));
+    assert.equal(calls[0].body.model,'waterfall/free-smart');
+    assert.ok(!JSON.stringify(out).includes('test-waterfall-key'));
+  } finally { globalThis.fetch=realFetch; }
 });

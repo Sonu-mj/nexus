@@ -1,5 +1,8 @@
 # Project State - 30 Dec 2026
 
+## 31 Dec 2026 Waterfall + SilvR
+Waterfall integrated pending live test (WATERFALL_API_KEY, api.getwaterfall.org/v1, waterfall/free-smart only). SilvR blocked 90-day Discord account age, no key. Registry connected 12 eligible 25.
+
 ## 31 Dec 2026 production stabilization
 Blaze REMOVED completely (legacy full-access key no revoke UI; integration deleted, no support chase). Backup key canary endpoint, storage integrity, cloud-vs-device classification, release-check script. Drive OAuth still blocked, CI still not live (workflow scope), DreamPrompting/Aclide live tests + provider batches pending parent browser. Tests 193/193. Detail STABILIZATION.md.
 Done: MVP dashboard/API/router/memory/workflows/approvals, tests 10/10, Pages live. Browser engine built+tested locally 41/41 actions.

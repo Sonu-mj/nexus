@@ -21,6 +21,7 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <button onclick="providerTestUI()">Test Provider (no fallback)</button>
 <button class="ghost" onclick="providerPreset('dreamprompting','groq/openai/gpt-oss-20b')">DreamPrompting</button>
 <button class="ghost" onclick="providerPreset('aclide','aclide')">Aclide</button>
+<button class="ghost" onclick="providerPreset('waterfall','waterfall/free-smart')">Waterfall</button>
 <pre id="testout">Explicit test calls exactly one provider+model. No fallback, no cache. Login required.</pre>
 <div id="providers">-</div><small>Honest status: no key = not connected, no fake stats. Quota remaining is provider-console only; local usage tracked here. Disabled = no verified recurring free tier. Restricted-free: NVIDIA prototyping only, Cohere trial non-commercial, Z.AI $0 Flash models only.</small></section>
 <section class="card"><h2>Provider Registry (87)</h2><select id="regfilter"><option value="">All statuses</option><option>connected</option><option>eligible</option><option>tested</option><option>rejected</option><option>unverified</option></select><div id="registry">loading...</div><small>Checked 30 Dec 2026. Tested = live inference only, pending deploy. Full audit: PROVIDER_REGISTRY.md + PROVIDER_AUDIT.csv</small></section>

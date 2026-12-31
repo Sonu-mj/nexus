@@ -19,7 +19,7 @@ import { REMOVED_PROVIDERS, providerRemoved, backupKeyReport, classifyExecution,
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
-// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, DREAMPROMPTING_API_KEY, JAMAI_API_KEY, ACLIDE_API_KEY (+ JAMAI_PROJECT_ID var). Keys are never returned to clients or logged.
+// OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, DREAMPROMPTING_API_KEY, JAMAI_API_KEY, ACLIDE_API_KEY, WATERFALL_API_KEY (+ JAMAI_PROJECT_ID var). Keys are never returned to clients or logged.
 // Zero-cost guard: ONLY the verified-free models in CATALOG are callable. No paid fallback, ever.
 // Catalog checked 2026-12-30 against provider free-tier docs (see FREE_TIER_LIMITS.md).
 // Optional D1: bind env.DB (see schema.sql provider_usage) for durable usage; in-memory otherwise.
@@ -40,6 +40,7 @@ const PROVIDERS = {
   meldport: { env: "MELDPORT_API_KEY", kind: "openai", endpoint: "https://api.meldport.com/v1/chat/completions", quotaReset: "00:00 UTC on 1st of month", quota: "Eligible accounts 3,000,000 free tokens/month shared across :free models; wallet fallback MUST stay off on account and key" },
   jamai: { env: "JAMAI_API_KEY", kind: "openai", endpoint: "https://api.jamaibase.com/api/v1/chat/completions", quotaReset: "monthly", quota: "Free plan ELLM-hosted chat tokens/month shared per organization (3M reported), no card; PAT + X-PROJECT-ID required" },
   dreamprompting: { env: "DREAMPROMPTING_API_KEY", kind: "openai", endpoint: "https://dreamprompting.com/api/v1/chat/completions", quotaReset: "rolling 24h", quota: "Free account 5,000 requests + 500,000 tokens/24h, 100 req/min/IP, Google sign-in, no card" },
+  waterfall: { env: "WATERFALL_API_KEY", kind: "openai", endpoint: "https://api.getwaterfall.org/v1/chat/completions", quotaReset: "community rate limits", quota: "Free Smart route, no card, no daily cap stated, 20 req/min, $0 credits; never switches to paid" },
   aclide: { env: "ACLIDE_API_KEY", kind: "responses", endpoint: "https://aclide.com/v1/responses", quotaReset: "5-hour session / week / month meters", quota: "Free EUR 0, no card, 1 API key, 20 RPM, API quota per 5h/week/month, max answer 8192 tokens, 3 images/request; at limit requests refused, nothing billed" },
 };
 // How each provider proves a model is free (zero-cost guard evidence):
@@ -58,6 +59,7 @@ export const FREE_EVIDENCE = {
   meldport: "meldport.com/free-models: eligible accounts 3M free tokens/month shared across :free aliases, resets 00:00 UTC 1st; wallet fallback can bill if enabled on account+key, so NEXUS allows :free ids only and requires fallback off",
   jamai: "jamaibase.com/pricing: free plan ELLM-hosted model tokens/month, third-party models bill credits; NEXUS allows ellm/* chat ids only, PAT Bearer + X-PROJECT-ID (JAMAI_PROJECT_ID var)",
   dreamprompting: "dreamprompting.com/api-docs: base https://dreamprompting.com/api/v1, free key Google sign-in no card, 5000 req + 500K tokens/24h; NEXUS pins only documented free upstream ids, auto routing excluded (trial-credit routes in chain)",
+  waterfall: "getwaterfall.org/pricing+dashboard 2026-12-31: Free Smart no card, 20 req/min, no daily cap stated, $0 credits, never switches to paid; NEXUS allows only waterfall/free-smart, bare auto and all paid ids blocked",
   aclide: "aclide.com/en/pricing+documentation: Free EUR 0 no card, 20 RPM, quota meters 5h/week/month, at limit refused nothing billed; API is Responses POST /v1/responses or Anthropic Messages POST /v1/messages (no Chat Completions), model name must stay exactly aclide (403/404 otherwise); NEXUS allows only model aclide via Responses",
 };
 export const DISABLED_UNVERIFIED = [
@@ -129,6 +131,8 @@ export const CATALOG = [
   { provider: "dreamprompting", model: "groq/openai/gpt-oss-20b", free: true, family: "gpt-oss", openWeight: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
   { provider: "dreamprompting", model: "google/gemini-3.1-flash-lite", free: true, family: "Gemini", context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
   // ACLIDE: single routed model id "aclide" only (docs: keep name as-is); context unpublished, 128k seed estimate.
+  // Waterfall: only free-smart route; context unpublished, 128k seed estimate, tool/vision unverified.
+  { provider: "waterfall", model: "waterfall/free-smart", free: true, family: "Waterfall", context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 2, speed: 3 } },
   { provider: "aclide", model: "aclide", free: true, family: "ACLIDE", context: 128000, scores: { reasoning: 4, coding: 4, vision: 3, tool: 4, speed: 3 } },
 ];
 
@@ -193,6 +197,7 @@ export function isVerifiedFree(provider, model, meta = {}) {
     }
     case "jamai": return id.startsWith("ellm/") && !/embed|rerank|bge|whisper/i.test(id); // ELLM-hosted free-plan chat only; third-party paid blocked
     case "dreamprompting": return ["groq/openai/gpt-oss-120b","groq/openai/gpt-oss-20b","google/gemini-3.1-flash-lite"].includes(id); // pinned documented free ids only; auto excluded
+    case "waterfall": return id === "waterfall/free-smart"; // only Free Smart route; auto/paid ids blocked
     case "aclide": return id === "aclide"; // only documented routed id; any other name 403/404 per docs
     default: return false;
   }
@@ -254,6 +259,10 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://api.jamaibase.com/api/v1/models", { Authorization: "Bearer " + cleanKey(env.JAMAI_API_KEY), "X-PROJECT-ID": env.JAMAI_PROJECT_ID });
     (d.data || d.models || d || []).forEach((m) => add("jamai", typeof m === "string" ? m : (m.id || m.name), { context_length: m.context_length || m.context }));
   })().catch((e) => errors.jamai = e.message));
+  if (env.WATERFALL_API_KEY) jobs.push((async () => {
+    const d = await fetchJson("https://api.getwaterfall.org/v1/models", { Authorization: "Bearer " + cleanKey(env.WATERFALL_API_KEY) });
+    (d.data || d.models || []).forEach((m) => add("waterfall", typeof m === "string" ? m : m.id, { context_length: m.context_length || m.context }));
+  })().catch((e) => errors.waterfall = e.message));
   if (env.ACLIDE_API_KEY) jobs.push((async () => {
     const d = await fetchJson("https://aclide.com/v1/models", { Authorization: "Bearer " + cleanKey(env.ACLIDE_API_KEY) });
     (d.data || d.models || []).forEach((m) => add("aclide", typeof m === "string" ? m : m.id, { context_length: m.context_length || m.context }));
@@ -534,6 +543,8 @@ export const FREELLMAPI_REGISTRY = [
   ["blaze","removed","removed by user order 2026-12-31, legacy full-access key unrevocable, integration deleted, no support chase"],
   ["jamai","integrated-tested-live","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
   ["dreamprompting","integrated-pending-secret","DREAMPROMPTING_API_KEY secret, OpenAI-compatible https://dreamprompting.com/api/v1, pinned free ids only, 5000 req + 500K tokens/24h no card"],
+  ["waterfall","integrated-pending-live-test","WATERFALL_API_KEY secret, OpenAI-compatible https://api.getwaterfall.org/v1, waterfall/free-smart only, Free Smart no card 20 req/min"],
+  ["silvr","blocked","Discord account must be 90 days old (Double Counter verify failed 2026-12-31, new account 0 days); no key, revisit with older Discord"],
   ["aclide","integrated-pending-live-test","ACLIDE_API_KEY secret, Responses https://aclide.com/v1/responses (no Chat Completions), model aclide only, Free EUR0 no card 20 RPM quota meters, nothing billed at limit"],
   ["mistral","rejected","no permanent free API tier"],["cerebras","rejected","expiring trial credits"],
   ["github-models","rejected","retired"],["huggingface/hfspaces","rejected","no free inference credits; Spaces unstable/ToS"],
@@ -542,7 +553,7 @@ export const FREELLMAPI_REGISTRY = [
   ["tavily/exa/brave/firecrawl/serpapi/linkup/parallel/keenable","rejected","search APIs, trial credits not recurring LLM free tier"],
   ["pinecone/roboflow/cloudinary-nyckel/moondream","rejected","not general LLM chat / paid"],
   ["gradium/rime/speechify/speechflow/freetts/voice-gateways","rejected","voice/TTS, not LLM chat"],
-  ["airforce/apinex/beatapi/blockrun/clod/daily-gateways/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/silvr/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/waterfall/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
+  ["airforce/apinex/beatapi/blockrun/clod/daily-gateways/electronhub/experiential/freeai/freeinference/gizmo/gonkabroker/inferbase/iteracompute/kenari/kiosapi/llmkiwi/llmtr/lucidity/nagaai/novai/numes/nutrient/outcrawl/plugsky/router9/sail/septor/simplellm/sixtydb/stackbilt/sttai/tanod/tinyfish/typhoon/varosity/zro","unverified","unverified gateway: no official recurring free tier + India eligibility confirmed 2026-12-30; enable only after official-doc verification + key"],
 ].map(([provider, status, reason]) => ({ provider, status, reason }));
 
 
