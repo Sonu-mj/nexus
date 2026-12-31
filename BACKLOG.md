@@ -443,3 +443,5 @@ OPEN: vision/tool live scores, AI-generated unseen app via authenticated
 provider, independent verifier provider wiring.
 
 - Unified loop live endpoint; pending Chrome pair, vision live, AI app explicit.
+
+- Critical: package/vision-harness/AI-app done; BLOCKED-USER Chrome pair, vision image upload route.

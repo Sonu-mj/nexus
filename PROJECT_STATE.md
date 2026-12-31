@@ -241,3 +241,6 @@ Planning module live via plan endpoint `advanced` field. 15 unseen cases 0.920 -
 
 ## Unified Agent Intelligence 2026-12-31
 See UNIFIED.md. Authenticated tool task groq gpt-oss-120b 665ms pass. Devices none paired. SW cache v3.
+
+## Critical capabilities 2026-12-31
+CRITICAL.md: extension zip packaged least-privilege, install/pair docs; real screenshot DOM-first vision harness, live vision pending no image upload; AI app groq Pomodoro 2.5s bench-pomodoro + AI Horde unseen late-fee debug loop exit0. Devices none paired.
