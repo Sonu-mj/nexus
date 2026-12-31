@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { validateBridgeConfig, validateBridgeRequest, resolveInRoots,
-  bridgeModuleDir } from "./bridge-lib.js";
+  bridgeModuleDir, applyFsPatch, forgeBranchName, skipForgePath,
+  isSecretPath } from "./bridge-lib.js";
 
 // fileURLToPath via bridgeModuleDir: URL.pathname yields /C:/... on
 // Windows and path.join then produced C:\C:\... (ENOENT).
@@ -92,6 +93,71 @@ async function execute(req) {
     const cwd = spec.cwd ? resolveInRoots(config, spec.cwd).path
       : config.roots[0];
     return run(spec.argv, cwd, spec.timeoutSec);
+  }
+  if (tool === "repo_tree" || tool === "fs_grep") {
+    const r = resolveInRoots(config, args.path || ".");
+    const out = [];
+    const walk = (dir, depth) => {
+      if (depth > 6 || out.length >= 500) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        const rel = path.relative(r.root, full).replace(/\\/g, "/");
+        if (skipForgePath(rel)) continue;
+        if (e.isDirectory()) walk(full, depth + 1);
+        else if (tool === "repo_tree") out.push(rel);
+        else {
+          try {
+            const text = fs.readFileSync(full, "utf8").slice(0, 200000);
+            text.split("\n").forEach((line, i) => {
+              if (out.length < 200 && line.includes(String(args.query)))
+                out.push(rel + ":" + (i + 1) + ": " + line.slice(0, 200));
+            });
+          } catch {}
+        }
+      }
+    };
+    walk(fs.statSync(r.path).isDirectory() ? r.path : path.dirname(r.path), 0);
+    return { ok: true, path: r.rel, entries: out };
+  }
+  if (tool === "fs_patch") {
+    const r = resolveInRoots(config, args.path);
+    if (isSecretPath(r.path)) return { ok: false, error: "secret path" };
+    const cur = fs.readFileSync(r.path, "utf8");
+    const patched = applyFsPatch(cur, args.search, args.replace);
+    if (patched.error) return { ok: false, error: patched.error };
+    const tmp = r.path + ".nexus-tmp";
+    fs.writeFileSync(tmp, patched.content);
+    fs.renameSync(tmp, r.path); // atomic replace
+    return { ok: true, path: r.rel, chars: patched.content.length };
+  }
+  if (tool.startsWith("worktree_")) {
+    const r = resolveInRoots(config, args.path || ".");
+    const branch = forgeBranchName(args.id);
+    const wt = path.join(path.dirname(r.root),
+      path.basename(r.root) + "-forge-" + String(args.id).replace(/[^a-z0-9-]/gi, ""));
+    if (tool === "worktree_create")
+      return run(["git", "worktree", "add", "-b", branch, wt], r.root, 60);
+    if (tool === "worktree_diff")
+      return run(["git", "diff", "--stat", "HEAD"], wt, 30);
+    const rm = await run(["git", "worktree", "remove", "--force", wt],
+      r.root, 60);
+    await run(["git", "branch", "-D", branch], r.root, 30);
+    return rm;
+  }
+  if (tool === "cmd_run") {
+    const spec = config.scripts[args.kind];
+    const cwd = spec.cwd ? resolveInRoots(config, spec.cwd).path
+      : config.roots[0];
+    return run(spec.argv, cwd, spec.timeoutSec);
+  }
+  if (tool === "preview_verify") {
+    try {
+      const res = await fetch(String(args.url),
+        { signal: AbortSignal.timeout(10000) });
+      const text = (await res.text()).slice(0, 2000);
+      return { ok: res.status === 200, status: res.status,
+        crash: /application error|uncaught/i.test(text) };
+    } catch (e) { return { ok: false, error: e.message }; }
   }
   if (tool === "clipboard_write") {
     const toolCmd = process.platform === "win32" ? ["clip"]

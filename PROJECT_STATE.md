@@ -726,3 +726,17 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: mocked tests/telemetry.test.js 6; full suite 360/360;
   release-check exit 0. Unverified: live header snapshots, owner
   phone click-through.
+
+## 2027-01-01 FORGE autonomous app building (mocked)
+- Bridge primitives repo_tree/fs_grep/fs_patch atomic exact-match/
+  worktree nexus/forge-<id>/cmd_run allowlisted kinds/preview_verify
+  localhost; secrets/traversal/shell refused, approval-bound.
+- Cloud Forge Workspace My Space, D1 forge_projects/runs/files,
+  multi-file generation, iframe sandbox="allow-scripts" only,
+  error capture harness, pure-JS ZIP, GitHub PR only if token.
+- 5-stage orchestrator explore/maker/stop-hook/checker/approval,
+  max 4 repairs circuit breaker honest partial, cross-family
+  checker, never auto-merge/push main. No paid sandbox bindings.
+- Evidence: mocked tests/forge.test.js 5; full suite 365/365;
+  release-check exit 0. Unverified: live laptop bridge run, owner
+  phone preview click-through.

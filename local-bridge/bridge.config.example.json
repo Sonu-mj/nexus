@@ -1,8 +1,52 @@
 {
   "api": "https://nexus-api.crazzyjadu.workers.dev",
-  "roots": ["C:/Users/you/projects/nexus"],
+  "roots": [
+    "C:/Users/you/projects/nexus"
+  ],
   "clipboard": false,
   "scripts": {
-    "test": { "argv": ["npm", "test"], "cwd": ".", "timeoutSec": 300 }
+    "test": {
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "cwd": ".",
+      "timeoutSec": 300
+    },
+    "lint": {
+      "argv": [
+        "npm",
+        "run",
+        "lint"
+      ],
+      "cwd": ".",
+      "timeoutSec": 180
+    },
+    "build": {
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "cwd": ".",
+      "timeoutSec": 300
+    },
+    "check": {
+      "argv": [
+        "node",
+        "scripts/release-check.mjs"
+      ],
+      "cwd": ".",
+      "timeoutSec": 180
+    },
+    "typecheck": {
+      "argv": [
+        "npm",
+        "run",
+        "typecheck"
+      ],
+      "cwd": ".",
+      "timeoutSec": 180
+    }
   }
 }

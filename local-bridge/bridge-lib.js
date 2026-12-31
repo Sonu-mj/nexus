@@ -10,9 +10,34 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 export const BRIDGE_TOOLS = ["fs_read", "fs_list", "fs_write",
-  "git_status", "git_diff", "run_script", "clipboard_write"];
+  "git_status", "git_diff", "run_script", "clipboard_write",
+  // FORGE primitives
+  "repo_tree", "fs_grep", "fs_patch", "worktree_create",
+  "worktree_diff", "worktree_cleanup", "cmd_run", "preview_verify"];
 export const BRIDGE_CONSEQUENTIAL = ["fs_write", "run_script",
-  "clipboard_write"];
+  "clipboard_write", "fs_patch", "worktree_create",
+  "worktree_cleanup", "cmd_run", "preview_verify"];
+export const FORGE_CMD_KINDS = ["test", "lint", "build", "check",
+  "typecheck"];
+export const skipForgePath = (p) =>
+  /(^|\/)(\.git|node_modules)(\/|$)/.test(String(p).replace(/\\/g, "/")) ||
+  isSecretPath(p);
+// Exact-match patch: never blind overwrite. Returns patched content
+// or error when search text missing/ambiguous.
+export function applyFsPatch(content, search, replace) {
+  const c = String(content), q = String(search ?? "");
+  if (!q) return { error: "fs_patch search required" };
+  const first = c.indexOf(q);
+  if (first < 0) return { error: "fs_patch search not found (exact match required)" };
+  if (c.indexOf(q, first + 1) >= 0)
+    return { error: "fs_patch search ambiguous (multiple matches)" };
+  return { ok: true, content: c.slice(0, first) + String(replace ?? "") +
+    c.slice(first + q.length) };
+}
+export function forgeBranchName(id) {
+  const clean = String(id || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
+  return clean ? "nexus/forge-" + clean : null;
+}
 const SECRET_NAME = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*|id_ed25519.*|credentials.*|.*secret.*|.*token.*|\.npmrc|\.netrc)$/i;
 export const isSecretPath = (p) => SECRET_NAME.test(String(p).replace(/\\/g, "/"));
 
@@ -141,7 +166,9 @@ export function validateBridgeRequest(config, req = {}) {
       return { error: "field not allowed: " + k + " (no arbitrary shell)" };
   const consequential = BRIDGE_CONSEQUENTIAL.includes(tool);
   let preview = { tool };
-  if (["fs_read", "fs_list", "fs_write", "git_status", "git_diff"].includes(tool)) {
+  if (["fs_read", "fs_list", "fs_write", "git_status", "git_diff",
+    "repo_tree", "fs_grep", "fs_patch", "worktree_create",
+    "worktree_diff", "worktree_cleanup"].includes(tool)) {
     const r = resolveInRoots(config, args.path || ".");
     if (r.error) return r;
     preview = { tool, path: r.rel, root: r.root };
@@ -152,6 +179,37 @@ export function validateBridgeRequest(config, req = {}) {
         head: content.slice(0, 300),
         consequence: "writes this exact content to " + r.rel };
     }
+  }
+  if (tool === "fs_patch") {
+    if (!String(args.search ?? ""))
+      return { error: "fs_patch search required" };
+    if (String(args.replace ?? "").length > 500_000)
+      return { error: "fs_patch replace too large" };
+    preview = { ...preview, consequence: "exact-match patch " + preview.path };
+  }
+  if (tool === "fs_grep" && !String(args.query || "").trim())
+    return { error: "fs_grep query required" };
+  if (tool.startsWith("worktree_")) {
+    const branch = forgeBranchName(args.id);
+    if (!branch) return { error: "worktree id required" };
+    preview = { ...preview, branch,
+      consequence: tool + " " + branch };
+  }
+  if (tool === "cmd_run") {
+    const kind = String(args.kind || "");
+    if (!FORGE_CMD_KINDS.includes(kind))
+      return { error: "cmd_run kind must be " + FORGE_CMD_KINDS.join("|") +
+        " (allowlisted scripts only, no shell)" };
+    if (!config.scripts[kind])
+      return { error: "cmd_run script not allowlisted in bridge.config.json: " + kind };
+    preview = { tool, kind, argv: config.scripts[kind].argv,
+      consequence: "runs allowlisted " + kind + " (shell:false)" };
+  }
+  if (tool === "preview_verify") {
+    const url = String(args.url || "");
+    if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url))
+      return { error: "preview_verify localhost URL only" };
+    preview = { tool, url, consequence: "HTTP check " + url };
   }
   if (tool === "run_script") {
     const name = String(args.script || "");

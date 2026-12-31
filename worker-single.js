@@ -23,6 +23,7 @@ import { freshnessTrigger, groundingPrompt, parseSearchResults } from "./src/gro
 import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
 import { extractUsage, parseRateLimitHeaders, usageSummary } from "./src/telemetry/usage.js";
 import { estimateNeurons as estimateModelNeurons, neuronGuard, nextNeuronReset, NEURON_DAILY_LIMIT } from "./src/telemetry/neurons.js";
+import { validateForgeFiles, sandboxHarness, stopHook, forgePlan, pickChecker, approvalSheet, SANDBOX_ATTRS } from "./src/forge/orchestrator.js";
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
@@ -616,7 +617,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], goldenRevision: 0, goldenDriveStatus: "pending" };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], usageLogs: [], quotaSnapshots: [], forgeProjects: [], goldenRevision: 0, goldenDriveStatus: "pending" };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -738,6 +739,9 @@ async function ensureSchemaOnce(env) {
     "CREATE INDEX IF NOT EXISTS idx_usage_logs_conv ON usage_logs(conversation_id)",
     "CREATE TABLE IF NOT EXISTS provider_quota_snapshots(provider TEXT,model TEXT,remaining_requests INTEGER,limit_requests INTEGER,remaining_tokens INTEGER,limit_tokens INTEGER,reset_at TEXT,updated_at TEXT,PRIMARY KEY(provider,model))",
     "ALTER TABLE messages ADD COLUMN usage_json TEXT",
+    "CREATE TABLE IF NOT EXISTS forge_projects(id TEXT PRIMARY KEY,title TEXT,prompt TEXT,status TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS forge_runs(id TEXT PRIMARY KEY,project_id TEXT,stage TEXT,status TEXT,evidence TEXT,created_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS forge_files(id TEXT PRIMARY KEY,project_id TEXT,name TEXT,content TEXT,created_at TEXT)",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -4229,6 +4233,83 @@ export default {
           brainBound:Boolean(env.NEXUS_BRAIN),stopped:await orchestrationStopped(env),
           workflowFree:WORKFLOW_FREE,doFree:DO_FREE,aiGateway:aiGatewayConfig(env),
           fallback:"inline agent + HTTP polling + daily cron when bindings/quota unavailable"});
+      if (seg[1] === "forge") {
+        if (seg[2] === "projects" && request.method === "GET" && !seg[3]) {
+          const rows = await dbAll(env,
+            "SELECT * FROM forge_projects ORDER BY created_at DESC LIMIT 50");
+          return json(request, { ok: true,
+            projects: rows || memStore.forgeProjects });
+        }
+        if (seg[2] === "projects" && request.method === "POST" && !seg[3]) {
+          const prompt = String(body.prompt || "").slice(0, 2000);
+          if (!prompt) return json(request, { ok: false,
+            error: "prompt required" }, 400);
+          const project = { id: uid("forge"),
+            title: String(body.title || prompt.slice(0, 60)),
+            prompt, status: "planned", created_at: nowIso(),
+            updated_at: nowIso() };
+          memStore.forgeProjects.unshift(project);
+          await dbRun(env, "INSERT INTO forge_projects(id,title,prompt,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+            [project.id, project.title, prompt, project.status,
+             project.created_at, project.updated_at]);
+          return json(request, { ok: true, project,
+            plan: forgePlan(prompt) });
+        }
+        if (seg[2] === "generate" && request.method === "POST") {
+          const prompt = String(body.prompt || "").slice(0, 2000);
+          if (!prompt) return json(request, { ok: false,
+            error: "prompt required" }, 400);
+          const maker = await modelChat(env, [
+            { role: "system", content: "You are FORGE Maker. Reply ONLY JSON {\"files\":[{\"name\":\"index.html\",\"content\":\"...\"}]} multi-file HTML/CSS/JS/SVG/JSON, no secrets, no external paid services." },
+            { role: "user", content: prompt }],
+            { taskType: "coding", complexity: "complex", ctx,
+              conversationId: body.conversationId });
+          if (!maker.ok) return json(request, { ok: false,
+            error: maker.error || "maker unavailable" }, 503);
+          let parsed = null;
+          try { parsed = JSON.parse(maker.text.match(/\{[\s\S]*\}/)[0]); }
+          catch {}
+          const v = validateForgeFiles(parsed?.files || []);
+          if (v.error) return json(request, { ok: false,
+            error: v.error, partial: true }, 422);
+          const hook = stopHook(v.files, body.sandboxErrors || []);
+          const checker = pickChecker(maker,
+            rankModels("coding", env, Date.now(), { complexity: "complex" }));
+          const project = { id: body.projectId || uid("forge"),
+            title: prompt.slice(0, 60), prompt,
+            status: hook.ok ? "ready-for-approval" : "partial",
+            created_at: nowIso(), updated_at: nowIso() };
+          memStore.forgeProjects.unshift({ ...project, files: v.files });
+          await dbRun(env, "INSERT OR REPLACE INTO forge_projects(id,title,prompt,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+            [project.id, project.title, prompt, project.status,
+             project.created_at, project.updated_at]);
+          for (const f of v.files)
+            await dbRun(env, "INSERT INTO forge_files(id,project_id,name,content,created_at) VALUES(?,?,?,?,?)",
+              [uid("ff"), project.id, f.name, f.content, nowIso()]);
+          await dbRun(env, "INSERT INTO forge_runs(id,project_id,stage,status,evidence,created_at) VALUES(?,?,?,?,?,?)",
+            [uid("fr"), project.id, "approval", project.status,
+             hook.ok ? "stop-hook passed" : hook.failures.join("; "),
+             nowIso()]);
+          return json(request, { ok: true, project, files: v.files,
+            previewHtml: sandboxHarness(v.files),
+            sandbox: SANDBOX_ATTRS, hook,
+            maker: maker.provider + "/" + maker.model,
+            approval: approvalSheet({ project, files: v.files, hook,
+              checker }),
+            github: env.GITHUB_TOKEN ? "token configured, PR optional"
+              : "no GitHub token configured, export ZIP only" });
+        }
+        if (seg[2] === "validate" && request.method === "POST") {
+          const v = validateForgeFiles(body.files || []);
+          if (v.error) return json(request, { ok: false,
+            error: v.error }, 422);
+          return json(request, { ok: true,
+            hook: stopHook(v.files, body.sandboxErrors || []),
+            previewHtml: sandboxHarness(v.files),
+            sandbox: SANDBOX_ATTRS });
+        }
+        return json(request, { ok: false, error: "unknown forge route" }, 404);
+      }
       if (seg[1] === "usage") {
         if (seg[2] === "summary" && request.method === "GET") {
           const range = url.searchParams.get("range") || "today";

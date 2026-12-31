@@ -569,6 +569,7 @@ registerWorkspace({
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
       ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
       ["teach", "Memory / Teach", "Golden examples you taught, inspect edit delete"],
+      ["forge", "Forge Workspace", "Build app, sandboxed preview, approval first"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
@@ -758,6 +759,23 @@ registerWorkspace({
           </form>
           <p class="fine">Golden examples guide replies below explicit Tier-1 rules. Drive shows synced only after Drive confirms.</p>`;
       }
+      if (id === "forge") {
+        return `<div class="forge-workspace">
+          <form id="forgeForm" class="memory-edit">
+            <label class="fine">Build app
+              <input name="prompt" maxlength="500" required
+                placeholder="e.g. habit tracker"></label>
+            <button class="primary-btn" type="submit">Forge build</button>
+          </form>
+          <div class="action-row" role="tablist">
+            <button class="quiet-btn" data-forge-tab="preview">Preview</button>
+            <button class="quiet-btn" data-forge-tab="files">Files</button>
+            <button class="quiet-btn" data-forge-tab="diff">Diff</button>
+            <button class="quiet-btn" data-forge-tab="tests">Tests</button>
+          </div>
+          <div id="forgeOut"><p class="fine">Preview runs in a sandboxed iframe (allow-scripts only). Nothing merges without your approval.</p></div>
+        </div>`;
+      }
       if (id === "preferences") return plain(ctx.hasSession()
         ? [["Learned preferences", "See Memory + Engine Room learning"],
            ["Approval first", "Before sending or submitting"],
@@ -849,6 +867,24 @@ registerWorkspace({
           note.text = "Golden example saved. Drive sync queued.";
         } catch (err) { note.text = `Save failed: ${err.message}`; }
         renderRows(); return;
+      }
+      if (e.target.id === "forgeForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        const out = el.querySelector("#forgeOut");
+        if (out) out.innerHTML = `<p class="fine">Forging...</p>`;
+        try {
+          const r = await ctx.live.forgeGenerate(data.prompt);
+          if (out) out.innerHTML =
+            `<iframe title="Forge preview" sandbox="allow-scripts"
+              style="width:100%;height:320px;border:0" srcdoc="${escapeHtml(r.previewHtml)}"></iframe>
+             <p class="fine">Files: ${r.files.map(f => escapeHtml(f.name)).join(", ")}</p>
+             <p class="fine">Tests: ${r.hook.ok ? "stop-hook passed" : escapeHtml(r.hook.failures.join("; "))}</p>
+             <p class="fine">Approval: ${escapeHtml(r.approval.note)} Actions: ${r.approval.actions.join(" / ")}</p>`;
+        } catch (err) {
+          if (out) out.innerHTML = `<p class="fine">Forge failed: ${escapeHtml(err.message)}</p>`;
+        }
+        return;
       }
       if (e.target.id === "styleForm") {
         e.preventDefault();
