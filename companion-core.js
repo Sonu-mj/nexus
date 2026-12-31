@@ -286,3 +286,58 @@ export function createThreadStore(saved = []) {
 export const approvalCount = tasks => tasks.filter(t => t.group === "approval").length;
 export const sumExpenses = items => items.reduce((s, [, amount]) => s + amount, 0);
 export const formatRs = n => "Rs " + n.toLocaleString("en-IN");
+
+// ---- Composer routing: side panel defaults to Browser task ----
+// In the frozen thin-shell side panel the composer sits next to the
+// owner's active tab, so a prompt there means "do this on this page"
+// unless he explicitly chose chat (mode pill cleared / "chat:" prefix).
+// Outside the side panel nothing changes: plain chat stays plain chat,
+// even for page-referring words, unless Browser task was picked.
+export const isSidepanelSearch = search =>
+  new URLSearchParams(String(search || "")).get("mode") === "sidepanel";
+const PAGE_INTENT_RE = /\b(title|heading|headline|this page|the page|current page|active tab|this tab|scroll|click|tap|press|open|read|summarise|summarize|what('s| is) on|page par|is page|heading batao|title batao)\b/i;
+export const hasPageIntent = text => PAGE_INTENT_RE.test(String(text || ""));
+export function routeComposerPrompt({ text, sidepanel = false,
+  explicitMode = null } = {}) {
+  const raw = String(text || "").trim();
+  const chatPrefix = raw.match(/^(?:chat|just chat)\s*:\s*/i);
+  if (chatPrefix) return { route: "chat", goal: raw.slice(chatPrefix[0].length),
+    reason: "explicit-chat-prefix" };
+  const browserPrefix = raw.match(/^browser task\s*:\s*/i);
+  if (browserPrefix) return { route: "browser",
+    goal: raw.slice(browserPrefix[0].length), reason: "explicit-browser-prefix" };
+  if (explicitMode === "chat") return { route: "chat", goal: raw,
+    reason: "explicit-chat" };
+  if (explicitMode === "browser") return { route: "browser", goal: raw,
+    reason: "explicit-browser" };
+  if (sidepanel) return { route: "browser", goal: raw,
+    reason: hasPageIntent(raw) ? "sidepanel-page-intent" : "sidepanel-default" };
+  return { route: "chat", goal: raw, reason: "normal-chat" };
+}
+// Deterministic answer from a read_tab snapshot for title/heading asks:
+// no model call, the observed page data is the answer.
+export function browserSnapshotAnswer(goal, snap) {
+  if (!snap || typeof snap !== "object") return null;
+  const g = String(goal || "").toLowerCase();
+  const title = String(snap.title || "").trim();
+  const headings = Array.isArray(snap.headings) ? snap.headings.filter(Boolean) : [];
+  if (/\btitle\b/.test(g) && title)
+    return `Page title: ${title}` + (snap.url ? `\n${snap.url}` : "");
+  if (/\b(heading|headline)\b/.test(g) && (headings[0] || title))
+    return `Main heading: ${headings[0] || title}` +
+      (snap.url ? `\n${snap.url}` : "");
+  return null;
+}
+// Compact control chip above the side-panel composer (Claude-style):
+// grant leases the active tab for browser tasks, release gives it back.
+// Pure state -> label mapping so render/grant/release are testable.
+export function tabLeaseChip({ sidepanel = false, activeTab = null,
+  leasedTab = null } = {}) {
+  if (!sidepanel) return { visible: false, label: "", action: null };
+  const title = String((leasedTab || activeTab)?.title || "this tab")
+    .slice(0, 48);
+  if (leasedTab) return { visible: true, action: "release",
+    label: "NEXUS can use this tab", title, button: "Stop" };
+  return { visible: true, action: "grant",
+    label: "Let NEXUS control this tab", title, button: "Allow" };
+}

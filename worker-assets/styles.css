@@ -716,3 +716,14 @@ html,body{height:var(--app-height,100dvh)}
 .live-stage-controls button{flex:1 1 22%;min-width:0}
 .live-stage-steps{max-height:160px;overflow:auto;padding:0 14px 10px;font-size:13px}
 @media (max-width:430px){.live-stage-controls button{flex:1 1 40%}}
+.tab-lease-chip{display:flex;align-items:center;gap:8px;margin:2px 4px 8px;
+  padding:6px 8px 6px 12px;border:1px solid var(--border,#ddd);
+  border-radius:999px;background:var(--surface-2);font-size:13px;min-width:0}
+.tab-lease-chip[hidden]{display:none}
+.lease-dot{width:8px;height:8px;border-radius:50%;background:#f59e0b;flex:none}
+.lease-dot.is-on{background:#22c55e}
+.lease-label{font-weight:650;white-space:nowrap}
+.lease-title{color:var(--muted);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;min-width:0;flex:1}
+.tab-lease-chip button{flex:none;border-radius:999px;padding:5px 14px;
+  font-weight:650;background:var(--text);color:var(--bg,#fff);cursor:pointer}

@@ -869,3 +869,21 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   tasks (hidden login modals were false-positiving takeover).
 - Evidence: mocked tests/thin-shell-driver.test.js; owner laptop live
   side-panel iframe + title task unverified until he reloads once.
+
+## Sidepanel browser routing + control chip (cloud-only)
+- Root cause owner screenshot: mode=sidepanel composer was plain chat, so
+  "show the title of the page" got a profile answer, no browser task.
+  syncUrl also overwrote mode=sidepanel with layout mode.
+- Fix cloud-side only, zero extension reload: sidepanel composer defaults
+  to Browser task (pill visible, clearing it = explicit chat, "chat:"
+  prefix also chat); page prompts route via origin-locked bridge
+  list_tabs -> active/leased tab -> POST /api/browser/tasks -> job poll;
+  title/heading answered deterministically from read_tab snapshot, other
+  goals answered from untrusted-wrapped page text. Non-sidepanel chat
+  unchanged.
+- Claude-style chip above composer, sidepanel only: active tab title +
+  "Let NEXUS control this tab" Allow -> lease (RAM session state) ->
+  "NEXUS can use this tab" Stop/Release (task-control stop). Page prompts
+  run on leased tab.
+- Evidence: mocked tests/sidepanel-routing.test.js 8; full suite 417/417;
+  release-check exit 0. Owner live retry unverified until he reopens panel.

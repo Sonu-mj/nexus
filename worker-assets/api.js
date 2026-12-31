@@ -404,6 +404,9 @@ export const live = {
     { method: "POST", body: JSON.stringify({ control }) }),
   browserApprove: binding => api("/api/browser/approve",
     { method: "POST", body: JSON.stringify(binding || {}) }),
+  browserTask: ({ goal, tabIds }) => api("/api/browser/tasks",
+    { method: "POST", body: JSON.stringify({ goal, tabIds: tabIds || [] }) }),
+  browserJobs: () => api("/api/devices/jobs"),
   // Mint a Chrome-extension device token. Returned ONCE by the server
   // (only its hash is stored); caller keeps it in RAM only, never storage.
   pairChromeExtension: () => api("/api/devices", { method: "POST",
