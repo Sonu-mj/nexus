@@ -35,3 +35,13 @@ never like a dashboard.
 Inline conversation for simple things, split-screen workspace beside the
 persistent conversation for complex work, expandable full-screen for detail.
 The conversation is one node and survives every transition.
+
+## Visual quality
+
+Minimal, not flat: restrained depth from layered ivory surfaces, hairline
+separators and soft shadows; refined controls with quiet hover, focus and
+press states; responsive motion that explains a transition (workspace
+rise, drawer slide) and then stops. The orb is expressive but calm: slow
+breathing at idle, a listening ring plus waveform only while the
+microphone is actually listening, a working pulse only while a task is
+being carried out. Animation always reflects a real state, never decorates.

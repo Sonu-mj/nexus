@@ -124,3 +124,20 @@ test("My space rows, memory correction, and history drawer", () => {
   assert.match(read("DESIGN.md"), /Plain lists, tables and separators over cards/);
   assert.match(read("DESIGN.md"), /Approved companion home is fixed/);
 });
+
+test("visual quality: depth, expressive orb, real-state waveform", () => {
+  const css = read("styles.css"), workspaces = read("workspaces.js");
+  assert.match(css, /minimal, not flat/);
+  assert.match(css, /orb\[data-state="listening"\]/);
+  assert.match(css, /orb\[data-state="working"\]/);
+  assert.match(css, /@keyframes wave/);
+  assert.match(css, /drawer-in/);
+  // Waveform exists but starts hidden; only listening reveals it.
+  assert.match(workspaces, /id="homeWave" hidden/);
+  assert.match(workspaces, /wave\.hidden = false/);
+  assert.match(workspaces, /Listening\.\.\. speak now/);
+  assert.match(read("DESIGN.md"), /Animation always reflects a real state/);
+  // Home layout proportions preserved.
+  assert.match(css, /\.home\{background:#f4f1ea/);
+  assert.match(workspaces, /I'm here\. What's next\?/);
+});

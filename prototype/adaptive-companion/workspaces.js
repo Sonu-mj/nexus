@@ -45,7 +45,8 @@ registerWorkspace({
         <span class="home-status"><span class="dot" aria-hidden="true"></span>Available
         <button class="icon-btn" id="homeHistory" aria-label="History and activity" title="History">↺</button></span></div>
       <div class="home-center">
-        <div class="orb" aria-hidden="true"><span></span></div>
+        <div class="orb" id="homeOrb" data-state="idle" aria-hidden="true"><span></span></div>
+        <div class="waveform" id="homeWave" hidden aria-hidden="true">${"<i></i>".repeat(9)}</div>
         <h1>I'm here. What's next?</h1>
         <form class="home-composer" id="homeComposer">
           <label class="sr" for="homeInput">Ask NEXUS</label>
@@ -73,11 +74,22 @@ registerWorkspace({
     const mic = el.querySelector("#homeMic");
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { mic.disabled = true; mic.title = "Voice input is not supported in this browser"; }
-    else mic.onclick = () => { const r = new SR(); r.onresult = e => { el.querySelector("#homeInput").value = e.results[0][0].transcript; }; r.start(); };
+    else mic.onclick = () => {
+      const r = new SR(), orb = el.querySelector("#homeOrb"), wave = el.querySelector("#homeWave");
+      const note = el.querySelector("#homeNote");
+      r.onstart = () => { orb.dataset.state = "listening"; wave.hidden = false; note.textContent = "Listening... speak now."; };
+      const settle = () => { orb.dataset.state = "idle"; wave.hidden = true;
+        note.textContent = "Prototype home - sample status, no backend connected."; };
+      r.onresult = e => { el.querySelector("#homeInput").value = e.results[0][0].transcript; };
+      r.onend = settle; r.onerror = settle;
+      r.start();
+    };
     el.querySelector("#homeComposer").onsubmit = e => {
       e.preventDefault();
       const text = el.querySelector("#homeInput").value.trim();
       if (!text) return;
+      const orb = el.querySelector("#homeOrb");
+      if (orb) orb.dataset.state = "working";
       ctx.send(text); ctx.open("chat");
     };
   }
