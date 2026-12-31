@@ -3,7 +3,7 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v16-instant-chat";
+const CACHE = "nexus-shell-v17-studio";
 // Precache only the boot-critical shell (file-parser.js is a boot import
 // of app.js). Lazy/heavy assets runtime-cache on first use (SWR below).
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
@@ -12,7 +12,10 @@ const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
   "./file-parser.js"];
 const RUNTIME_SHELL = ["./workspaces.js", "./qr.js", "./icon-192.png",
   "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
-  "./privacy.html", "./terms.html"];
+  "./privacy.html", "./terms.html", "./studio/common.js", "./studio/zip.js",
+  "./studio/pdf-engine.js", "./studio/word-engine.js",
+  "./studio/ppt-engine.js", "./studio/image-editor.js",
+  "./studio/studio-ui.js", "./studio/studio.css"];
 const SHELL_PATHS = new Set([...SHELL, ...RUNTIME_SHELL].map(p => new URL(p, self.location.href).pathname));
 function isShellRequest(request) {
   if (request.method !== "GET") return false;

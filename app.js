@@ -755,6 +755,12 @@ composer.querySelector("[data-deep-toggle]")?.addEventListener("click", () => {
     ? "APEX on: 2 model families + verifier. Uses more free quota."
     : "";
 });
+composer.querySelectorAll("[data-open-studio]").forEach(b =>
+  b.addEventListener("click", async () => {
+    plusMenu.hidden = true;
+    const studio = await import("./studio/studio-ui.js");
+    studio.openStudio(b.dataset.openStudio);
+  }));
 composer.querySelectorAll("[data-chip-mode]").forEach(b =>
   b.addEventListener("click", () => {
     plusMenu.hidden = true;

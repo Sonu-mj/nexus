@@ -1,2 +1,4 @@
 /*
-  Content-Security-Policy: frame-ancestors 'self' chrome-extension:
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' chrome-extension:
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

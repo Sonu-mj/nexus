@@ -899,3 +899,17 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   run on leased tab.
 - Evidence: mocked tests/sidepanel-routing.test.js 8; full suite 417/417;
   release-check exit 0. Owner live retry unverified until he reopens panel.
+
+## NEXUS Studio
+- Five modules: PDF, Word .docx, native PPT .pptx, image editor,
+  Workers AI image generator. Composer + and My Space entry points.
+- Documents/images volatile RAM only; explicit download/Drive save.
+  No localStorage/IndexedDB/CDN in Studio. CSP in _headers.
+- Authenticated /api/studio/status, image-generate, image-edit;
+  Neuron guard 80% warn / projected 95% skip, usage_logs estimates,
+  magic-byte validation, no paid fallback.
+- Evidence: mocked studio tests 30; full suite 457/457 at build;
+  release-check exit 0. Image models pending_live_test:
+  flux-1-schnell, stable-diffusion-xl-lightning,
+  stable-diffusion-v1-5-img2img, stable-diffusion-v1-5-inpainting.
+  Live owner Studio click-through unverified until deploy check.

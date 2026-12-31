@@ -9,12 +9,16 @@ const FILES = ["index.html", "legacy.html", "privacy.html", "terms.html",
   "styles.css", "app.js", "api.js", "workspaces.js", "companion-core.js",
   "icons.js", "registry.js", "file-parser.js", "qr.js", "chat-storage-client.js", "sw.js", "manifest.webmanifest", "icon.svg",
   "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png",
-  "extension-version.json", "_headers"];
+  "extension-version.json", "_headers",
+  "studio/common.js", "studio/zip.js", "studio/pdf-engine.js",
+  "studio/word-engine.js", "studio/ppt-engine.js",
+  "studio/image-editor.js", "studio/studio-ui.js", "studio/studio.css"];
 for (const OUT of OUTS) {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
   for (const f of FILES) {
     if (!existsSync(f)) throw new Error("missing static file: " + f);
+    mkdirSync(OUT + "/" + f.split("/").slice(0, -1).join("/"), { recursive: true });
     cpSync(f, OUT + "/" + f);
   }
   if (existsSync("demo-app/index.html")) {

@@ -674,6 +674,7 @@ registerWorkspace({
       ["projects", "Projects", "RetailIQ, MARGIN, NEXUS"],
       ["files", "Files", "Drive backup verified, restore tested"],
       ["artifacts", "Artifacts", "Reports and exports - preview, re-export, Drive"],
+      ["studio", "Studio", "PDF, Word, PPT, image edit and generate"],
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
       ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
       ["teach", "Memory / Teach", "Golden examples you taught, inspect edit delete"],
@@ -737,6 +738,9 @@ registerWorkspace({
             <label class="fine">Constraints <input name="constraints" maxlength="240"></label>
             <button class="primary-btn" type="submit">Add entity</button></form>`;
       }
+      if (id === "studio") return `<p class="fine">Documents and images stay in volatile RAM until download or explicit Drive save.</p>
+        <div class="task-actions">${[["pdf","PDF"],["word","Word"],["ppt","PPT"],["image-edit","Image Edit"],["generate","Generate Image"]].map(([t,l]) =>
+          `<button class="quiet-btn" data-open-studio="${t}">${l}</button>`).join("")}</div>`;
       if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
       if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
         ["Personal files", "Never opened without you"]]);
@@ -1182,6 +1186,10 @@ registerWorkspace({
           </button>
           ${openRow === id ? `<div class="space-pane">${pane(id)}</div>` : ""}
         </div>`).join("");
+      list.querySelectorAll("[data-open-studio]").forEach(b => b.onclick = async () => {
+        const studio = await import("./studio/studio-ui.js");
+        studio.openStudio(b.dataset.openStudio);
+      });
       list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
         openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
       });

@@ -38,6 +38,7 @@ import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, v
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
 import { decompose, dedupeSources, createSourceRegistry, validateCitations, planSubrequestBudget, buildSynthesisPrompt, detectGaps } from "./src/research/deep-research.js";
 import { generateArtifact, sanitizeHtml } from "./src/artifacts/index.js";
+import { studioGenerateImage, studioEditImage, studioStatus } from "./src/studio.js";
 const agentMemo = new MemoCache();
 const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
@@ -4437,6 +4438,33 @@ export default {
           return json(request,{ok:false,error:"invalid or revoked device token"},401);
       }
       // Frozen driver policy: pure JSON, device token or owner session.
+      if (seg[1] === "studio") {
+        const logStudio = async (r) => {
+          const row = { id: uid("use"), conversation_id: null, message_id: null,
+            provider: r.provider, model: r.model, task_type: r.taskType,
+            input_tokens: 0, output_tokens: 0, total_tokens: 0,
+            estimated_neurons: r.estimatedNeurons || 0,
+            latency_ms: r.latencyMs || 0, source_accuracy: "estimated",
+            status: r.status || "ok", created_at: nowIso() };
+          memStore.usageLogs.unshift(row);
+          await dbRun(env, "INSERT INTO usage_logs(id,conversation_id,message_id,provider,model,task_type,input_tokens,output_tokens,total_tokens,estimated_neurons,latency_ms,source_accuracy,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [row.id,null,null,row.provider,row.model,row.task_type,0,0,0,row.estimated_neurons,row.latency_ms,row.source_accuracy,row.status,row.created_at]);
+        };
+        try {
+          if (seg[2] === "status" && request.method === "GET")
+            return json(request, studioStatus(env, neuronsUsedToday()));
+          if (seg[2] === "image-generate" && request.method === "POST")
+            return json(request, await studioGenerateImage(env, body,
+              { usedToday: neuronsUsedToday(), logUsage: logStudio }));
+          if (seg[2] === "image-edit" && request.method === "POST")
+            return json(request, await studioEditImage(env, body,
+              { usedToday: neuronsUsedToday(), logUsage: logStudio }));
+        } catch (e) {
+          return json(request, { ok:false, error:e.message,
+            attempts:e.attempts || undefined }, e.status || 502);
+        }
+        return json(request,{ok:false,error:"unknown studio route"},404);
+      }
       if (seg[1] === "extension" && seg[2] === "config" && request.method === "GET" && bearerOf(request)) {
         const dev = await deviceByToken(env, bearerOf(request));
         if (dev) return json(request, extensionConfig());
