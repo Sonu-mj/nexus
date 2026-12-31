@@ -223,6 +223,8 @@ test('explicit provider test is auth-only and free-gated', async () => {
     { method:'POST', headers:{'content-type':'application/json', Origin:'https://sonu-mj.github.io'},
       body: JSON.stringify({provider:'aclide',model:'aclide'}) }), env);
   assert.equal(unauth.status, 401);
+  const h = await (await worker.fetch(req('/health?compact=1'), env)).json();
+  assert.equal(h.features.routerTest, true); // deploy marker: live health proves route build
   const paid = await worker.fetch(req('/api/router/test', { provider:'openrouter', model:'openai/gpt-5' }), env);
   assert.equal(paid.status, 400);
   assert.match((await paid.json()).error, /zero-cost guard/);
