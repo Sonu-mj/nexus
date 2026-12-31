@@ -271,8 +271,8 @@ export const JOB_ACTIONS = { snapshot: "accessibility", extract: "dom", scroll: 
   list_tabs: "dom", read_tab: "dom", read_multiple_tabs: "dom",
   click_ref: "click", type_ref: "type", select_ref: "type",
   wait_for: "dom", screenshot_tab: "screenshot",
-  read_page_diagnostics: "dom",
-  bridge_tool: "bridge" };
+  read_page_diagnostics: "dom", upload_ref: "type", scroll_ref: "scroll",
+  set_overlay_state: "dom", bridge_tool: "bridge" };
 export function validateDeviceJob(body = {}) {
   const action = String(body.action || "");
   if (!JOB_ACTIONS[action]) return { error: "action must be one of " + Object.keys(JOB_ACTIONS).join("|") };
@@ -284,7 +284,7 @@ export function validateDeviceJob(body = {}) {
     : validateCommand({ action, payload });
   if (cmd.error) return { error: cmd.error };
   const consequential = ["click", "type", "navigate", "som_click", "som_type",
-    "click_ref", "type_ref", "select_ref", "bridge_tool"].includes(action);
+    "click_ref", "type_ref", "select_ref", "upload_ref", "bridge_tool"].includes(action);
   // gmail_search is read-only (types into Gmail search, extracts row metadata,
   // never sends/deletes/modifies) but still needs explicit user approval.
   if ((consequential || action === "gmail_search") && body.approved !== true)

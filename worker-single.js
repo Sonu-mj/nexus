@@ -5700,8 +5700,9 @@ export default {
           }
           const epoch = checkEpoch(body.expected || {}, body.actual || {});
           if (!epoch.ok) return json(request, { ok: false, ...epoch }, 409);
+          const { label: _gateLabel, ...queuePayload } = body.payload || {};
           const q = await queueDeviceJob(env, { action: body.action,
-            payload: body.payload || {}, approved: true });
+            payload: queuePayload, approved: true });
           if (q.error) return json(request, { ok: false, error: q.error }, 400);
           if (body.action === "screenshot_tab")
             await dbRun(env, "INSERT INTO usage_logs(id,conversation_id,message_id,provider,model,task_type,input_tokens,output_tokens,total_tokens,estimated_neurons,latency_ms,source_accuracy,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

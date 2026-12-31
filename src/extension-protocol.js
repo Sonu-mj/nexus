@@ -61,6 +61,9 @@ export const ACTION_LIBRARY = {
       domEpoch: ["string", 40, false], approved: ["string", 2, false] } },
   scroll_ref: { capability: "scroll", consequential: false, readOnly: true, since: "2.2.0",
     fields: { direction: ["string", 10, false], tabId: ["number", 12, false] } },
+  set_overlay_state: { capability: "dom", consequential: false, readOnly: true, since: "2.2.0",
+    fields: { state: ["string", 20, true], label: ["string", 120, false],
+      tabId: ["number", 12, false] } },
 };
 export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 // Actions an older build can run, inferred from its version when the

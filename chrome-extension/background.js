@@ -253,7 +253,15 @@ async function execute(job) {
   if (job && job.action === "set_overlay_state") {
     const p0 = validateCommand(job);
     const tab = await resolveTab(p0.tabId);
-    await mountVisual(tab.id, p0.state, p0.label || ""); await visualState(tab.id, p0.state, p0.label || "");
+    if (p0.state === "off") {
+      await visualCall(tab.id, "unmount");
+      try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: nexusOverlayPage, args: [false] }); } catch (e) {}
+      const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
+      await sessionSet({ nexusOverlayTabs: (nexusOverlayTabs || []).filter(id => id !== tab.id) });
+    } else {
+      await mountVisual(tab.id, p0.state, p0.label || "");
+      await visualState(tab.id, p0.state, p0.label || "");
+    }
     return capJson({ ok: true, state: p0.state });
   }
   const p = validateCommand(job);

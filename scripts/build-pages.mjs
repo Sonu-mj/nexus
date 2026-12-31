@@ -7,7 +7,7 @@ import { cpSync, mkdirSync, rmSync, existsSync } from "node:fs";
 const OUTS = ["dist-pages", "worker-assets"];
 const FILES = ["index.html", "legacy.html", "privacy.html", "terms.html",
   "styles.css", "app.js", "api.js", "workspaces.js", "companion-core.js",
-  "icons.js", "registry.js", "file-parser.js", "qr.js", "chat-storage-client.js", "sw.js", "manifest.webmanifest", "icon.svg",
+  "icons.js", "registry.js", "browser-agent.js", "file-parser.js", "qr.js", "chat-storage-client.js", "sw.js", "manifest.webmanifest", "icon.svg",
   "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png",
   "extension-version.json", "_headers",
   "studio/common.js", "studio/zip.js", "studio/pdf-engine.js",

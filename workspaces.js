@@ -105,6 +105,7 @@ registerWorkspace({
           <div class="live-stage-cursor" id="stageCursor" hidden>&#10148;</div>
           <div class="live-stage-pill" id="stagePill">Waiting for a browser task...</div>
         </div>
+        <div class="browser-step-pills" id="stagePills" aria-label="Browser steps"></div>
         <div class="live-stage-controls">
           <button class="quiet-btn" data-stage-ctl="pause">Pause</button>
           <button class="quiet-btn" data-stage-ctl="takeover">Take Over</button>
@@ -145,7 +146,23 @@ registerWorkspace({
       while (stepsEl.children.length > 30) stepsEl.firstChild.remove();
     };
     addEventListener("nexus-preview-frame", onFrame);
+    const pillsEl = el.querySelector("#stagePills");
+    addEventListener("nexus-browser-stage", e => {
+      const d = e.detail || {};
+      pill.textContent = d.label + (d.status === "active" ? "..." : "");
+      const chip = document.createElement("span");
+      chip.className = "browser-step-pill is-" + (d.status || "active");
+      chip.textContent = d.label;
+      pillsEl.appendChild(chip);
+      while (pillsEl.children.length > 12) pillsEl.firstChild.remove();
+      const li = document.createElement("li");
+      li.textContent = d.label + " - " + (d.status || "active");
+      stepsEl.appendChild(li);
+      while (stepsEl.children.length > 30) stepsEl.firstChild.remove();
+    });
     el.querySelectorAll("[data-stage-ctl]").forEach(b => b.onclick = async () => {
+      if (b.dataset.stageCtl === "stop")
+        dispatchEvent(new CustomEvent("nexus-browser-stop"));
       try { await ctx.live.browserControl(b.dataset.stageCtl);
         note.textContent = "Sent: " + b.textContent; }
       catch (err) { note.textContent = "Control failed: " + err.message; }

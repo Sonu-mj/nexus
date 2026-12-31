@@ -408,6 +408,8 @@ export const live = {
   browserTask: ({ goal, tabIds }) => api("/api/browser/tasks",
     { method: "POST", body: JSON.stringify({ goal, tabIds: tabIds || [] }) }),
   browserJobs: () => api("/api/devices/jobs"),
+  browserAction: (action, payload, extra = {}) => api("/api/browser/action",
+    { method: "POST", body: JSON.stringify({ action, payload, ...extra }) }),
   // Mint a Chrome-extension device token. Returned ONCE by the server
   // (only its hash is stored); caller keeps it in RAM only, never storage.
   pairChromeExtension: () => api("/api/devices", { method: "POST",

@@ -70,12 +70,12 @@ test("cloud wiring: bridge active tab, pipeline, state, no reload needed", () =>
   assert.match(app, /routeComposerPrompt\(\{ text, sidepanel/);
   assert.match(app, /driverCommand\("list_tabs"\)/);
   assert.match(app, /nexus-driver-command/);
-  assert.match(app, /live\.browserTask\(\{ goal, tabIds \}\)/);
-  assert.match(app, /Browser task: finding your active tab/);
+  assert.match(app, /runBrowserAgentLoop/);
+  assert.match(app, /Browser task: Listing tabs/);
   assert.match(app, /explicitChat: sidepanel/);
   // mode=sidepanel must survive syncUrl or a panel reload loses routing
   assert.match(app, /sidepanel \? "sidepanel" : state\.mode/);
-  assert.match(api, /browserTask:.*\/api\/browser\/tasks/s);
+  assert.match(api, /browserAction:.*\/api\/browser\/action/s);
   assert.match(api, /browserJobs:.*\/api\/devices\/jobs/s);
 });
 
@@ -100,6 +100,6 @@ test("chip wiring: render, grant lease, release stop, leased routing", () => {
   assert.match(app, /leaseChip\.hidden = !sidepanel/);
   assert.match(app, /state\.leasedTab = \{ \.\.\.state\.activeTab \}/);
   assert.match(app, /nexus-task-control/);
-  assert.match(app, /state\.leasedTab \|\| await refreshActiveTab\(\)/);
+  assert.match(app, /leasedTabId: state\.leasedTab\?\.tabId/);
   assert.match(css, /\.tab-lease-chip\{/);
 });

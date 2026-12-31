@@ -1,5 +1,18 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Browser-task multi-step loop (mocked; live owner retry pending)
+Root cause: /api/browser/tasks queued exactly one primitive and app.js
+polled that single job, synthesizing only title/text snapshots and
+otherwise dumping raw job JSON into chat. Fix: browser-agent.js
+Observe->Plan->Act->Observe loop (max 10, anti-loop, approval/takeover
+pause + approve-resume, stop), deterministic common plans + LLM planner
+fallback, clean synthesized prose with <untrusted_webpage> fencing,
+raw trace only in collapsed View trace, step pills in chat + Live
+Browser Stage, overlay working/approval/takeover/off-unmount,
+throttled screenshot preview queue. set_overlay_state added to server
+action library/classifier (was extension-only, unqueueable). Evidence:
+tests/browser-agent.test.js 5/5 mocked.
+
 ## 1 Jan 2027 Chat total-latency fix (Prep 286ms, Total 9.5s)
 Audit: prep was fine; generation dominated. Root causes: no max-token
 cap on any provider payload (reasoning models unbounded), complexity
