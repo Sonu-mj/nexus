@@ -100,7 +100,7 @@ test("inspect API creates branch proposals only, dashboard panel present", async
   assert.ok(r.body.proposals[0].branch.startsWith("nexus/improve-"));
   assert.equal(r.body.proposals[0].status, "pending_approval");
   const fs = await import("node:fs");
-  assert.match(fs.readFileSync(new URL("../index.html", import.meta.url), "utf8"), /Continuous Improvement/);
+  assert.match(fs.readFileSync(new URL("../legacy.html", import.meta.url), "utf8"), /Continuous Improvement/);
   assert.match(fs.readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8"), /\[triggers\]/);
   assert.match(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8"), /model_benchmarks/);
 });

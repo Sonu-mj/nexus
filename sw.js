@@ -1,6 +1,6 @@
 // NEXUS Android/PWA companion service worker. Caches only the public shell;
 // API/chat responses are never cached (private, authenticated).
-const CACHE="nexus-shell-v3-unified", SHELL=["./","./index.html","./manifest.webmanifest","./icon.svg","./privacy.html","./terms.html"];
+const CACHE="nexus-shell-v4-companion", SHELL=["./","./index.html","./manifest.webmanifest","./icon.svg","./privacy.html","./terms.html","./styles.css","./app.js","./api.js","./registry.js","./workspaces.js","./legacy.html"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener("fetch",e=>{const u=new URL(e.request.url);

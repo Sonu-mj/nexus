@@ -37,7 +37,7 @@ test("DOM first spends zero quota; sensitive pauses; benchmark forces vision", (
   assert.equal(visionPlan({ observation: {}, image: null }).action, "request-image");
 });
 test("dashboard has image upload UI wired to /api/vision", () => {
-  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../legacy.html", import.meta.url), "utf8");
   assert.match(html, /id="visionfile" accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(html, /api\('\/api\/vision'/);
   assert.match(html, /vision-benchmark\.png/);
