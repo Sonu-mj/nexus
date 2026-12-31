@@ -150,6 +150,8 @@ function renderLeaseChip() {
     if (chip.action === "grant") {
       if (!state.activeTab) await refreshActiveTab();
       if (!state.activeTab) { toast("No active tab found yet."); return; }
+      if (/nexus-api\.crazzyjadu\.workers\.dev|^chrome:|^chrome-extension:/.test(state.activeTab.url || "")) {
+        toast("NEXUS tab itself can never be leased or locked."); return; }
       state.leasedTab = { ...state.activeTab };
       state.explicitChat = false;
       setComposerMode("browser");
@@ -167,10 +169,11 @@ function renderLeaseChip() {
 async function refreshActiveTab() {
   const listed = parseMaybeJson((await driverCommand("list_tabs"))?.result);
   const tabs = listed?.tabs || [];
-  const active = tabs.find(t => t.active) || tabs[0];
+  const active = tabs.find(t => t.active && !t.self) ||
+    tabs.find(t => !t.self) || tabs.find(t => t.active) || tabs[0];
   if (active?.tabId != null)
-    state.activeTab = { tabId: active.tabId, title: active.title || "",
-      url: active.url || "" };
+    state.activeTab = { tabId: active.tabId, windowId: active.windowId ?? null,
+      title: active.title || "", url: active.url || "" };
   renderLeaseChip();
   return state.activeTab;
 }
@@ -601,7 +604,12 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
   try {
     const result = await runBrowserAgentLoop({
       goal, initialTrace, firstPlan,
-      context: { leasedTabId: state.leasedTab?.tabId ?? null },
+      context: { leasedTabId: state.leasedTab?.tabId ?? null,
+        leasedUrl: state.leasedTab?.url || "",
+        leasedWindowId: state.leasedTab?.windowId ?? null,
+        callerSurface: sidepanel ? "sidepanel"
+          : state.view === "browser" && state.mode === "split" ? "split"
+          : matchMedia("(max-width: 768px)").matches ? "phone" : "desktop" },
       shouldStop: () => ctrl.signal.aborted,
       overlay: queueOverlay,
       onStep: ({ action, label, status }) => {
@@ -2050,7 +2058,7 @@ function startBrain() {
   if (brainStarted || !hasSession()) return;
   brainStarted = true;
   connectBrain(ev => {
-    if (ev?.type === "preview-frame")
+    if (ev?.type === "preview-frame" || ev?.type === "preview-error")
       dispatchEvent(new CustomEvent("nexus-preview-frame", { detail: ev }));
     if (["activity", "engine", "memory"].includes(state.view)) render();
     if (ev?.type === "thread") { loadLiveHistory(); pollSyncBadge(); }

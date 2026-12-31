@@ -44,7 +44,11 @@
       font:700 44px system-ui;color:#22d3ee;animation:arr .7s ease forwards}
     @keyframes arr{from{transform:translate(-50%,-70%);opacity:0}
       40%{opacity:1}to{transform:translate(-50%,-20%);opacity:0}}`;
+  const SELF = location.hostname === "nexus-api.crazzyjadu.workers.dev" ||
+    (location.hostname === "sonu-mj.github.io" && location.pathname.startsWith("/nexus")) ||
+    ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(location.protocol);
   function mount(state, label) {
+    if (SELF) { unmount(); return "blocked-self"; }
     unmount();
     host = document.createElement("div"); host.id = HOST_ID;
     host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
@@ -99,6 +103,7 @@
     if (label) els.label.textContent = label;
   }
   function act(a) { // {type, box:[x,y,w,h], label, fileName, direction}
+    if (SELF) return "blocked-self";
     if (!root) mount("working");
     const label = a.type === "click" ? 'Tapping "' + (a.label || "") + '"...'
       : a.type === "type" ? 'Typing into "' + (a.label || "") + '"...'

@@ -3276,6 +3276,7 @@ export class NexusAgentWorkflow extends WorkflowEntrypointBase {
 export class NexusBrain extends DurableObjectBase {
   constructor(ctx, env) {
     super(ctx, env); this.ctx = ctx; this.env = env;
+    this.latestPreviewFrame = null; this.latestPreviewAt = 0; // RAM only, 10s
     // Auto-response ping/pong without waking the object (hibernation).
     try { ctx.setWebSocketAutoResponse?.(
       new WebSocketRequestResponsePair("ping", "pong")); } catch {}
@@ -3325,10 +3326,14 @@ export class NexusBrain extends DurableObjectBase {
   async webSocketMessage(ws, message) {
     let msg = null; try { msg = JSON.parse(String(message)); } catch {}
     const tags = this.ctx.getTags ? this.ctx.getTags(ws) : [];
-    if (msg?.type === "preview-frame" && tags.includes("device")) {
+    if ((msg?.type === "preview-frame" || msg?.type === "preview-error") &&
+        tags.includes("device")) {
       const v = validatePreviewFrame(msg); // size/JPEG/redacted gate
-      if (v.ok) for (const o of this.ctx.getWebSockets("owner")) {
-        try { o.send(JSON.stringify(v.frame)); } catch {} } // RAM relay, never stored
+      if (v.ok) {
+        this.latestPreviewFrame = v.frame; this.latestPreviewAt = Date.now();
+        for (const o of this.ctx.getWebSockets("owner")) {
+          try { o.send(JSON.stringify(v.frame)); } catch {} } // RAM relay, never stored
+      }
       return;
     }
     if (msg?.type === "preview-subscribe" && !tags.includes("device")) {
@@ -3336,6 +3341,9 @@ export class NexusBrain extends DurableObjectBase {
       for (const d of this.ctx.getWebSockets("device")) {
         try { d.send(JSON.stringify({ type: "preview-viewers", count })); } catch {} }
       try { ws.send(JSON.stringify({ type: "preview-subscribed", viewers: count })); } catch {}
+      // Late joiner: replay latest volatile frame if fresh (<10s).
+      if (this.latestPreviewFrame && Date.now() - this.latestPreviewAt < 10000) {
+        try { ws.send(JSON.stringify(this.latestPreviewFrame)); } catch {} }
       return;
     }
     const v = validateBrainClientMessage(message);
@@ -5733,7 +5741,8 @@ export default {
             if (!ug.ok && ug.decision === "block")
               return json(request, { ok: false, decision: "block", error: ug.error }, 403);
           }
-          const gate = classifyBrowserAction(body);
+          const gate = classifyBrowserAction({ ...body,
+            url: body.url || body.payload?.url || body.targetUrl || "" });
           if (gate.decision === "takeover" || gate.decision === "block")
             return json(request, { ok: false, decision: gate.decision, error: gate.reason }, 403);
           if (gate.decision === "approval") {

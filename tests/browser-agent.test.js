@@ -39,7 +39,7 @@ test("multi-step: open Wikipedia and search Bengaluru does not stop at list_tabs
   assert.equal(out.outcome, "done");
   assert.ok(!out.text.startsWith("Browser task done. Result:"));
   assert.ok(!out.text.trim().startsWith("{"));
-  assert.deepEqual(overlays, ["working", "working", "working", "off"]);
+  assert.deepEqual(overlays, ["working", "off"]); // no pre-navigate overlay (self-lock fix)
 });
 
 test("read my open ChatGPT tab: list -> matching read -> clean prose", async () => {

@@ -992,3 +992,23 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   count on device connect + screenshot frame relay, overflow-wrap
   anywhere, one failover attempt per provider, Groq
   max_completion_tokens + gpt-oss-only reasoning_effort.
+
+## Self-lock / automation window / Live Stage fix (2027-01-01)
+- Evidence: mocked tests/self-lock-stage.test.js (5) + full suite
+  490/490; live owner retry unverified until extension v2.4.0 reload.
+- Root causes: overlay queued before navigate resolved to the active
+  NEXUS tab (self-lock); navigate opened active tab in the same window
+  (focus steal); streamer captured currentWindow active tab, host
+  permission was optional-only, frames had no late-joiner cache and
+  capture errors were swallowed (blank stage).
+- Fixes: SELF_LOCK_BLOCKED guard in Worker policy, agent loop,
+  extension background and overlay content (NEXUS/chrome never leased,
+  locked or automated); split caller opens/reuses dedicated
+  automation window focused:false 1280x800, lease binds to target
+  tabId/windowId, overlay only on target after load, others unmounted;
+  capture from target window with OffscreenCanvas fallback, immediate
+  + action + 1fps frames, preview-error telemetry; BRAIN RAM
+  latest-frame 10s replay for late subscribers; stage renders
+  Live Frame #N host / Capture blocked reason, blocked redaction kept.
+- Extension files changed: YES, v2.4.0 signed release rebuilt; owner
+  must reload unpacked extension (pairing stays).

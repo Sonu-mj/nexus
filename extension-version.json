@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "v2.3.1: browser stage frames/overlay fix, navigate tabId, cloud-live side panel. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  "notes": "v2.4.0: self-lock ban, dedicated automation window, live stage frames. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.2.1",
+  "actionLibraryVersion": "2.4.0",
   "files": [
     "manifest.json",
     "background.js",
@@ -32,8 +32,10 @@
   "hostPermissions": [
     "https://nexus-api.crazzyjadu.workers.dev/*",
     "https://sonu-mj.github.io/*",
-    "https://mail.google.com/*"
+    "https://mail.google.com/*",
+    "http://*/*",
+    "https://*/*"
   ],
-  "sha256": "ed54f43851c165d649f1043729964c08d0dc53993dee4feb3a4779107d37ee48",
-  "signature": "eMolN/ZzJGGhEyhAv4Su8brUIqyIPtz5JA8ILl2m/kymmTe+0tMmyU/3nzXhOfEUzJBx7udd6oqy7b9P2WE+aA=="
+  "sha256": "ebbdd5719ae8457ee184d6da106f28f3aa358606c2bf3ab01895d804f8d8fccd",
+  "signature": "nq5q7bO0I42D61a//yzqu/GtDrQOdf8gYCWS8UNg/AJPpgsdJQcvJGabjVeGHKH+k85U3brBC8nBKMEnmTIOUA=="
 }

@@ -23,11 +23,13 @@ export function compactObservation(action, result) {
   if (!r || typeof r !== "object") r = { text: String(r || "") };
   if (Array.isArray(r.tabs) && action === "list_tabs")
     return { tabs: r.tabs.slice(0, 30).map(t => ({ tabId: t.tabId,
-      active: Boolean(t.active), title: cleanText(t.title, 140),
-      url: cleanText(t.url, 300) })) };
+      windowId: t.windowId ?? null, active: Boolean(t.active),
+      self: Boolean(t.self) || isSelfUrl(t.url),
+      title: cleanText(t.title, 140), url: cleanText(t.url, 300) })) };
   if (Array.isArray(r.tabs))
     return { tabs: r.tabs.slice(0, 8).map(t => compactObservation("read_tab", t)) };
-  return { tabId: r.tabId ?? null, title: cleanText(r.title, 200),
+  return { tabId: r.tabId ?? null, windowId: r.windowId ?? null,
+    title: cleanText(r.title, 200),
     url: cleanText(r.url, 400), text: cleanText(r.text, 4000),
     headings: Array.isArray(r.headings) ? r.headings.slice(0, 10).map(h => cleanText(h, 160)) : [],
     elements: Array.isArray(r.elements) ? r.elements.slice(0, 60).map((e, i) => ({
@@ -40,8 +42,14 @@ export function compactObservation(action, result) {
     ok: r.ok !== false };
 }
 
+export const isSelfUrl = url => {
+  try { const u = new URL(String(url || ""));
+    return u.hostname === "nexus-api.crazzyjadu.workers.dev" ||
+      (u.hostname === "sonu-mj.github.io" && u.pathname.startsWith("/nexus")) ||
+      ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(u.protocol);
+  } catch { return false; } };
 const PAYLOAD_FIELDS = {
-  list_tabs: [], navigate: ["url"], read_tab: ["tabId"],
+  list_tabs: [], navigate: ["url", "callerSurface"], read_tab: ["tabId"],
   read_multiple_tabs: ["tabIds"], click_ref: ["ref", "tabId", "urlHash", "domEpoch", "approved", "label"],
   type_ref: ["ref", "text", "tabId", "urlHash", "domEpoch", "approved", "label"],
   select_ref: ["ref", "value", "tabId", "urlHash", "domEpoch", "approved", "label"],
@@ -70,6 +78,10 @@ export function validateBrowserPlan(plan = {}) {
   }
   if (action === "navigate") {
     let u; try { u = new URL(payload.url); } catch { return { ok: false, error: "navigate needs https url" }; }
+    if (isSelfUrl(payload.url))
+      return { ok: false, decision: "block", error: "SELF_LOCK_BLOCKED: NEXUS/chrome pages are never automated" };
+    if (payload.callerSurface && !["split", "sidepanel", "phone", "desktop"].includes(payload.callerSurface))
+      delete payload.callerSurface;
     if (u.protocol !== "https:") return { ok: false, error: "navigate is https only" };
     payload.url = u.href;
   }
@@ -120,7 +132,9 @@ export function deterministicBrowserPlan(goal, trace = [], context = {}) {
         /^(list|show) (my )?tabs?$/i.test(g))
       return { done: true, reason: "tab list observed" };
     const url = (g.match(/https:\/\/[^\s)]+/) || [])[0] || searchTarget(g);
-    if (url) return { action: "navigate", payload: { url }, reason: "open requested page" };
+    if (url) return { action: "navigate",
+      payload: { url, callerSurface: context.callerSurface || "desktop" },
+      reason: "open requested page" };
     const tabs = tabsOf(trace);
     const named = tabs.find(t => {
       const hay = ((t.title || "") + " " + (t.url || "")).toLowerCase();
@@ -128,17 +142,21 @@ export function deterministicBrowserPlan(goal, trace = [], context = {}) {
         .some(name => lower.includes(name) && hay.includes(name)) ||
         (t.title && lower.includes(String(t.title).toLowerCase().slice(0, 24)));
     });
-    if (named?.tabId != null && !/\[blocked/.test(named.title || ""))
+    if (named?.tabId != null && !named.self && !isSelfUrl(named.url) &&
+        !/\[blocked/.test(named.title || ""))
       return { action: "read_tab", payload: { tabId: named.tabId }, reason: "read matching open tab" };
-    if (context.leasedTabId != null)
+    if (context.leasedTabId != null && !isSelfUrl(context.leasedUrl))
       return { action: "read_tab", payload: { tabId: context.leasedTabId }, reason: "read leased tab" };
-    const active = tabs.find(t => t.active) || tabs[0];
+    const active = tabs.find(t => t.active && !t.self && !isSelfUrl(t.url)) ||
+      tabs.find(t => !t.self && !isSelfUrl(t.url));
     if (active?.tabId != null && !/\[blocked/.test(active.title || ""))
       return { action: "read_tab", payload: { tabId: active.tabId }, reason: "read active tab" };
     return { needsPlanner: true, reason: "choose next browser step" };
   }
   if (last.action === "navigate")
-    return { action: "read_tab", payload: {}, reason: "observe opened page" };
+    return { action: "read_tab",
+      payload: obs?.tabId != null ? { tabId: obs.tabId } : {},
+      reason: "observe opened page" };
   if (["click_ref", "type_ref", "select_ref", "scroll_ref", "wait_for"].includes(last.action))
     return { action: "read_tab",
       payload: obs?.tabId != null ? { tabId: obs.tabId } : {},
@@ -197,6 +215,8 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
   firstPlan = null, maxSteps = BROWSER_AGENT_MAX_STEPS } = {}) {
   const trace = [...initialTrace];
   let pendingPlan = firstPlan, outcome = "done", pausedPlan = null, error = null;
+  let targetTabId = !isSelfUrl(context.leasedUrl) ? context.leasedTabId ?? null : null;
+  let targetWindowId = context.leasedWindowId ?? null;
   const seen = new Map();
   const emit = (action, status = "active") => onStep?.({
     action, label: stageLabelFor(action), status, trace: [...trace] });
@@ -221,9 +241,13 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
         outcome = "failed"; error = "anti-loop guard stopped a repeated browser step"; break;
       }
       emit(checked.action);
-      if (checked.action !== "list_tabs")
+      // Never overlay before navigate (that was the self-lock: the only
+      // known tab then was NEXUS itself). Overlay mounts only on a
+      // known non-self target tab.
+      if (!["list_tabs", "navigate"].includes(checked.action) &&
+          (checked.payload.tabId ?? targetTabId) != null)
         await overlay?.("working", stageLabelFor(checked.action),
-          checked.payload.tabId ?? context.leasedTabId ?? null).catch(() => {});
+          checked.payload.tabId ?? targetTabId).catch(() => {});
       let result;
       try { result = await execute(checked); }
       catch (e) {
@@ -232,18 +256,22 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
           outcome = "approval"; pausedPlan = { ...checked,
             binding: e.binding || null }; error = e.message;
           await overlay?.("approval", "Waiting for your approval",
-            checked.payload.tabId ?? null).catch(() => {});
+            checked.payload.tabId ?? targetTabId).catch(() => {});
           emit("approval", "blocked"); break;
         }
         if (e?.decision === "takeover" || /HUMAN_TAKEOVER|human takeover/i.test(e?.message || "")) {
           outcome = "takeover"; pausedPlan = checked; error = e.message;
           await overlay?.("takeover", "Take over needed",
-            checked.payload.tabId ?? null).catch(() => {});
+            checked.payload.tabId ?? targetTabId).catch(() => {});
           emit("takeover", "blocked"); break;
         }
         throw e;
       }
       const observation = compactObservation(checked.action, result);
+      if (observation.tabId != null && !isSelfUrl(observation.url)) {
+        targetTabId = observation.tabId;
+        targetWindowId = observation.windowId ?? targetWindowId;
+      }
       trace.push({ action: checked.action, payload: checked.payload, observation });
       // Mount Cinema overlay on the tab we just leased/opened (navigate
       // returns tabId) so the stage + HUD activate during the task.
@@ -259,7 +287,7 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
       outcome = "partial";
   } finally {
     if (!["approval", "takeover"].includes(outcome))
-      await overlay?.("off", "", context.leasedTabId ?? null).catch(() => {});
+      await overlay?.("off", "", targetTabId).catch(() => {});
   }
   emit(outcome === "done" || outcome === "partial" ? "done" : outcome,
     outcome === "done" ? "done" : "blocked");
@@ -275,5 +303,5 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
   if (outcome === "failed" && error)
     text = "I could not finish that browser task: " + cleanText(error, 300) +
       ". Nothing else was executed.";
-  return { outcome, text, trace, pausedPlan, error };
+  return { outcome, text, trace, pausedPlan, error, targetTabId, targetWindowId };
 }

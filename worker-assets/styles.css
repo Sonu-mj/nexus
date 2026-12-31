@@ -753,3 +753,7 @@ html,body{height:var(--app-height,100dvh)}
 .browser-trace pre{max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:11px}
 #stagePills{padding:8px 10px 0}
 @media (max-width:430px){.browser-step-pill{font-size:11px;padding:2px 7px}}
+
+.live-stage-status{padding:6px 10px 0;margin:0;overflow-wrap:anywhere}
+.live-stage-view img{position:absolute;inset:0}
+@media(max-width:430px){.live-stage-view{aspect-ratio:4/3}}

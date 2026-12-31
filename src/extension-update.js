@@ -19,13 +19,13 @@ export const EXTENSION_UPDATER_PS1_URL =
   "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/update-nexus-companion.ps1";
 export const EXTENSION_FIXED_FOLDER = "%USERPROFILE%\\nexus-companion";
 export const LATEST_EXTENSION = {
-  version: "2.3.0",
+  version: "2.4.0",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
   updaterBatUrl: EXTENSION_UPDATER_BAT_URL,
   updaterPs1Url: EXTENSION_UPDATER_PS1_URL,
   fixedFolder: EXTENSION_FIXED_FOLDER,
-  notes: "v2.3.0: frozen thin-shell Driver v1. Side panel UI is cloud-live; policy updates without reload. One-time load via one-click updater into fixed folder %USERPROFILE%\\nexus-companion, pair once.",
+  notes: "v2.4.0: frozen thin-shell Driver v1. Side panel UI is cloud-live; policy updates without reload. One-time load via one-click updater into fixed folder %USERPROFILE%\\nexus-companion, pair once.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());

@@ -53,7 +53,7 @@ test("sensitive probe false positives do not fence read-only tasks", () => {
   assert.match(bg, /VISIBLE \+ FOCUSED/);
   assert.ok(!bg.includes('[class*="captcha" i]\');\n  const r = el'),
     "generic captcha class probe removed");
-  assert.match(bg, /probe failed: skip this frame, never fence/);
+  assert.match(bg, /capture still tried; errors surface below/);
   assert.match(bg, /redact this frame only/);
   // true positives still fence: blocked domain takeover + act-ref gate
   assert.match(bg, /BLOCKED_RE\.test\(tab\.url/);

@@ -106,6 +106,7 @@ registerWorkspace({
           <div class="live-stage-pill" id="stagePill">Waiting for a browser task...</div>
         </div>
         <div class="browser-step-pills" id="stagePills" aria-label="Browser steps"></div>
+        <p class="fine live-stage-status" id="stageStatus" aria-live="polite">Live · waiting for first frame</p>
         <div class="live-stage-controls">
           <button class="quiet-btn" data-stage-ctl="pause">Pause</button>
           <button class="quiet-btn" data-stage-ctl="takeover">Take Over</button>
@@ -122,11 +123,28 @@ registerWorkspace({
     const img = el.querySelector("#stageImg"), pill = el.querySelector("#stagePill"),
       cursor = el.querySelector("#stageCursor"), hl = el.querySelector("#stageHl"),
       redacted = el.querySelector("#stageRedacted"),
-      stepsEl = el.querySelector("#stageSteps"), note = el.querySelector("#stageNote");
+      stepsEl = el.querySelector("#stageSteps"), note = el.querySelector("#stageNote"),
+      statusEl = el.querySelector("#stageStatus");
+    let frameCount = 0;
     const onFrame = e => { // RAM only: frame image never persisted
       const f = e.detail || {}, t = f.telemetry || {};
+      if (f.type === "preview-error" || t.error) {
+        statusEl.textContent = "Capture blocked: " +
+          (t.error || f.error || "unknown capture error");
+        pill.textContent = "Capture blocked";
+        return;
+      }
       redacted.hidden = f.redacted !== true;
-      if (f.image && !f.redacted) { img.src = f.image; img.hidden = false; }
+      let image = f.image || "";
+      if (image && !image.startsWith("data:")) image = "data:image/jpeg;base64," + image;
+      if (image && !f.redacted) { img.src = image; img.hidden = false;
+        frameCount = Math.max(frameCount + 1, Number(t.frameSeq) || 0);
+        const host = t.host || (() => { try { return new URL(t.url).hostname; }
+          catch { return ""; } })();
+        statusEl.textContent = "Live · Frame #" + frameCount +
+          (host ? " · " + host : "");
+      } else if (f.redacted)
+        statusEl.textContent = "Live · [blocked - human takeover]";
       const verb = { click: "Tapping", type: "Typing", scroll: "Scrolling",
         upload: "Uploading", navigate: "Opening", select: "Selecting" }[t.type] || "Working";
       pill.textContent = f.redacted ? "Sensitive screen: your turn"

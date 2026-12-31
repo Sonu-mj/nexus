@@ -46,6 +46,10 @@ export function normalizeTelemetry(t = {}) {
     url: BLOCKED_HOST_RE.test(String(t.url || "")) ? "[blocked]"
       : String(t.url || "").slice(0, 300),
     stepIndex: Math.max(0, Math.floor(Number(t.stepIndex) || 0)),
+    frameSeq: Math.max(0, Math.floor(Number(t.frameSeq) || 0)),
+    host: BLOCKED_HOST_RE.test(String(t.host || t.url || "")) ? "[blocked]"
+      : String(t.host || "").replace(/[^a-z0-9.:-]/gi, "").slice(0, 120),
+    error: String(t.error || "").replace(/[\u0000-\u001f]/g, " ").slice(0, 200) || null,
     totalSteps: Math.max(0, Math.floor(Number(t.totalSteps) || 0)),
     redacted: t.redacted === true };
 }
@@ -71,12 +75,19 @@ export class CaptureThrottle {
   }
 }
 export function validatePreviewFrame(msg = {}) {
+  if (msg.type === "preview-error") {
+    const telemetry = normalizeTelemetry({ ...(msg.telemetry || {}),
+      error: msg.error || msg.telemetry?.error || "capture failed" });
+    return { ok: true, frame: { type: "preview-error", redacted: false,
+      image: null, telemetry, error: telemetry.error } };
+  }
   if (msg.type !== "preview-frame") return { ok: false, error: "not a frame" };
   const telemetry = normalizeTelemetry(msg.telemetry || {});
   if (msg.redacted === true || telemetry.redacted)
     return { ok: true, frame: { type: "preview-frame", redacted: true,
       image: null, telemetry } }; // blurred placeholder, no pixels leave
-  const image = String(msg.image || "");
+  let image = String(msg.image || "");
+  if (/^[A-Za-z0-9+/=]+$/.test(image)) image = "data:image/jpeg;base64," + image;
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image))
     return { ok: false, error: "frame must be JPEG data URL" };
   const bytes = Math.floor((image.length - image.indexOf(",") - 1) * 3 / 4);

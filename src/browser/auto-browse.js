@@ -16,6 +16,14 @@ export const VISION_MODELS = [
 const BLOCKED_HOST = /(^|\.)(bank|banking|upi|paytm|phonepe|gpay|paypal|stripe|razorpay|1password|bitwarden|lastpass|dashlane|auth|login|accounts\.google|console\.cloud|aws\.amazon|portal\.azure)/i;
 const SENSITIVE = /password|passwd|\botp\b|one[- ]time|cvv|card number|payment|checkout|captcha|recaptcha|hcaptcha|turnstile/i;
 const WRITE_LABEL = /\b(submit|send|post|comment|delete|remove|purchase|buy|checkout|pay|download|publish|confirm order|place order)\b/i;
+export const NEXUS_SELF_ORIGIN = "https://nexus-api.crazzyjadu.workers.dev";
+export function isSelfOriginUrl(url = "") {
+  try { const u = new URL(String(url || ""));
+    return u.origin === NEXUS_SELF_ORIGIN ||
+      u.hostname === "sonu-mj.github.io" && u.pathname.startsWith("/nexus") ||
+      ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(u.protocol);
+  } catch { return false; }
+}
 export function blockedDomain(url = "") {
   if (!url) return false;
   try { const u = new URL(url);
@@ -27,6 +35,8 @@ export function classifyBrowserAction({ action, url = "", label = "", type = "",
   approved = false } = {}) {
   if (!BROWSER_PRIMITIVES.includes(action) && !["click","type","snapshot"].includes(action))
     return { decision: "block", reason: "unsupported browser primitive" };
+  if (isSelfOriginUrl(url) && action !== "read_page_diagnostics")
+    return { decision: "block", reason: "SELF_LOCK_BLOCKED: NEXUS/chrome pages are never leased, locked or automated" };
   if (blockedDomain(url))
     return { decision: "takeover", reason: "sensitive domain: human takeover required" };
   if (type === "password" || SENSITIVE.test(label) || SENSITIVE.test(type))

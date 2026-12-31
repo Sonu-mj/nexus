@@ -9,10 +9,10 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.3.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.4.0";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
-  navigate: ["url"], gmail_search: ["query"],
+  navigate: ["url", "callerSurface"], gmail_search: ["query"],
   som_snapshot: [], som_click: ["index"], som_type: ["index", "text"],
   // v2.1.0 auto-browse primitives. tabId/urlHash/domEpoch/approved are
   // optional (see OPTIONAL_FIELDS); tabIds is a CSV string of tab ids.
@@ -29,7 +29,7 @@ const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   snapshot_tab: ["tabId"], capture_frame: ["tabId"],
   read_diagnostics: ["tabId"],
   set_overlay_state: ["state", "label", "tabId"] };
-const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType", "label"]);
+const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType", "label", "callerSurface"]);
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
@@ -62,6 +62,34 @@ function validateCommand(job) {
       throw new Error(job.action + " needs string " + f);
   }
   return payload;
+}
+// SELF-LOCK BAN: NEXUS own origin + chrome pages are never leased,
+ // locked, overlaid or automated. Enforced here and in the Worker.
+function isSelfUrl(url) {
+  try { const u = new URL(String(url || ""));
+    return u.hostname === "nexus-api.crazzyjadu.workers.dev" ||
+      (u.hostname === "sonu-mj.github.io" && u.pathname.startsWith("/nexus")) ||
+      ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(u.protocol);
+  } catch { return false; }
+}
+function assertAutomatable(tab, action) {
+  if (!tab || isSelfUrl(tab.url))
+    throw new Error("SELF_LOCK_BLOCKED: NEXUS/chrome pages are never leased, locked or automated (" +
+      (action || "action") + ")");
+  return tab;
+}
+async function bindTargetTab(tab, callerSurface) {
+  assertAutomatable(tab, "lease");
+  await sessionSet({ nexusTargetTab: { tabId: tab.id, windowId: tab.windowId,
+    url: String(tab.url || "").slice(0, 300), callerSurface: callerSurface || null,
+    at: new Date().toISOString() } });
+  return tab;
+}
+async function targetTab() {
+  const { nexusTargetTab } = await sessionGet(["nexusTargetTab"]);
+  if (!nexusTargetTab?.tabId) return null;
+  const tab = await chrome.tabs.get(nexusTargetTab.tabId).catch(() => null);
+  return tab && !isSelfUrl(tab.url) ? tab : null;
 }
 // Pairing persistence: credentials in chrome.storage.local, trusted
 // contexts only, migrations never overwrite api/token.
@@ -252,7 +280,14 @@ async function execute(job) {
   if (job && DRIVER_ALIASES[job.action]) job = { ...job, action: DRIVER_ALIASES[job.action] };
   if (job && job.action === "set_overlay_state") {
     const p0 = validateCommand(job);
-    const tab = await resolveTab(p0.tabId);
+    if (p0.state === "off" && p0.tabId == null) {
+      await setTaskState({ state: "idle" }); updateStreamer();
+      await hideOverlays();
+      return capJson({ ok: true, state: "off" });
+    }
+    if (p0.state !== "off" && p0.tabId == null)
+      throw new Error("SELF_LOCK_BLOCKED: overlay needs an explicit non-NEXUS target tabId");
+    const tab = assertAutomatable(await resolveTab(p0.tabId), "set_overlay_state");
     if (p0.state === "working") {
       // Cloud browser-agent jobs never sent task-control start, so
       // capturePreview/streamer stayed fenced off. Overlay working is
@@ -276,15 +311,39 @@ async function execute(job) {
   await assertTaskRunnable(job.action); // pause/takeover/stop fence (session state)
   if (V21_ACTIONS.has(job.action)) return executeV21(job, p);
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = (await targetTab()) || activeTab;
   if (!tab) throw new Error("no active tab");
   if (job.action === "navigate") {
     const u = new URL(p.url);
     if (u.protocol !== "https:" || /bank|payment|checkout|paypal|wallet/i.test(u.hostname + u.pathname))
       throw new Error("refused: navigate target");
     assertNotBlocked(u.href); // HUMAN_TAKEOVER for banking/auth/payment hosts
-    // New tab: never replace the dashboard tab the user is looking at.
-    const created = await chrome.tabs.create({ url: u.href, active: true });
+    if (isSelfUrl(u.href))
+      throw new Error("SELF_LOCK_BLOCKED: NEXUS/chrome pages are never automated");
+    await setTaskState({ state: "running" }); ensureWs();
+    let created;
+    if (p.callerSurface === "split") {
+      // Dedicated automation window, NOT focused: NEXUS stays in front
+      // and unlocked; target is active tab of its own window so
+      // captureVisibleTab(automationWindowId) reliably frames it.
+      const { nexusAutomationWindowId } =
+        await sessionGet(["nexusAutomationWindowId"]);
+      let win = nexusAutomationWindowId != null
+        ? await chrome.windows.get(nexusAutomationWindowId).catch(() => null) : null;
+      if (win) {
+        created = await chrome.tabs.create({ windowId: win.id, url: u.href, active: true });
+      } else {
+        win = await chrome.windows.create({ url: u.href, type: "normal",
+          focused: false, width: 1280, height: 800 });
+        await sessionSet({ nexusAutomationWindowId: win.id });
+        created = (win.tabs || [])[0] ||
+          await chrome.tabs.query({ windowId: win.id, active: true }).then(t => t[0]);
+      }
+    } else {
+      // Side panel / phone: dedicated non-NEXUS tab alongside as normal.
+      created = await chrome.tabs.create({ url: u.href, active: true });
+    }
     await new Promise((resolve) => {
       const done = () => { chrome.tabs.onUpdated.removeListener(onUpd); resolve(); };
       const onUpd = (id, info) => { if (id === created.id && info.status === "complete") done(); };
@@ -298,14 +357,18 @@ async function execute(job) {
       snap = result;
     } catch (e) { /* no host permission for this origin: title/url still reported */ }
     const isGmail = u.hostname === "mail.google.com";
+    await bindTargetTab(loaded, p.callerSurface);
+    await hideOverlaysExcept(created.id);
     await mountVisual(created.id, "working", "Opening page").catch(() => {});
-    capturePreview(loaded, telemetryFor("navigate", null, "Opening page")).catch(() => {});
-    return JSON.stringify({ tabId: created.id, title: (snap && snap.title) || loaded.title || "",
+    updateStreamer();
+    capturePreview(loaded, telemetryFor("navigate", null, "Opening page"), true).catch(() => {});
+    return JSON.stringify({ tabId: created.id, windowId: loaded.windowId, title: (snap && snap.title) || loaded.title || "",
       url: (snap && snap.url) || loaded.url || u.href,
       // Private email content never leaves the tab: Gmail = title/url only.
       headings: !isGmail && snap ? snap.headings.slice(0, 10) : [],
       text: !isGmail && snap ? snap.text.slice(0, 600) : "" });
   }
+  assertAutomatable(tab, job.action);
   const run = async (fn, args) => {
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
     return result;
@@ -588,6 +651,16 @@ async function hideOverlays() {
   }
   await sessionSet({ nexusOverlayTabs: [] });
 }
+async function hideOverlaysExcept(keepTabId) {
+  const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
+  for (const tabId of nexusOverlayTabs || []) {
+    if (tabId === keepTabId) continue;
+    await visualCall(tabId, "unmount");
+    try { await chrome.scripting.executeScript({ target: { tabId }, func: nexusOverlayPage, args: [false] }); }
+    catch (e) {}
+  }
+  await sessionSet({ nexusOverlayTabs: keepTabId != null ? [keepTabId] : [] });
+}
 
 
 // ---- Visual Cinema Mode v2.2.0 -------------------------------------------
@@ -597,7 +670,7 @@ async function hideOverlays() {
 // most 1fps (Chrome MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND is 2).
 const previewViewers = { sidepanel: false, phone: 0 };
 const viewerCount = () => (previewViewers.sidepanel ? 1 : 0) + previewViewers.phone;
-let streamTimer = null, lastCaptureAt = 0, capturePending = false, stepSeq = 0;
+let streamTimer = null, lastCaptureAt = 0, capturePending = false, stepSeq = 0, frameSeq = 0;
 const SECRET_FILE_RE = /(^|\/)(\.env(\..*)?|id_rsa.*|id_ed25519.*|.*\.(pem|key|p12|pfx|keystore)|credentials.*|.*secret.*|.*token.*|\.npmrc|\.netrc)$/i;
 async function visualCall(tabId, method, arg) {
   try {
@@ -610,6 +683,8 @@ async function visualCall(tabId, method, arg) {
   } catch (e) { return null; /* no host permission: side panel still controls */ }
 }
 async function mountVisual(tabId, state, label) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || isSelfUrl(tab.url)) return false; // never lock NEXUS itself
   try {
     await chrome.scripting.executeScript({ target: { tabId },
       files: ["content/visual-overlay.js"] });
@@ -619,7 +694,8 @@ async function mountVisual(tabId, state, label) {
     const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
     const tabs = new Set(nexusOverlayTabs || []); tabs.add(tabId);
     await sessionSet({ nexusOverlayTabs: [...tabs] });
-  } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 }
 async function visualState(tabId, state, label) {
   try { await chrome.scripting.executeScript({ target: { tabId },
@@ -656,21 +732,31 @@ function telemetryFor(type, probe, label) {
     yNorm: b ? Math.min(1, Math.max(0, (b[1] + b[3] / 2) / vh)) : 0.5,
     boxNorm: b ? [b[0] / vw, b[1] / vh, b[2] / vw, b[3] / vh]
       .map(v => Math.min(1, Math.max(0, v))) : null,
-    stepIndex: ++stepSeq, totalSteps: 0 };
+    stepIndex: ++stepSeq, totalSteps: 0, frameSeq,
+    host: (() => { try { return new URL(probe?.url || "").hostname; } catch { return ""; } })() };
 }
-function emitPreview(frame) { // phone via BRAIN WS, side panel via runtime msg
-  if (nexusWs && nexusWs.readyState === WebSocket.OPEN && previewViewers.phone > 0) {
+function emitPreview(frame) { // BRAIN relay (owner sockets) + side panel
+  ensureWs().catch(() => {});
+  if (nexusWs && nexusWs.readyState === WebSocket.OPEN) {
     try { nexusWs.send(JSON.stringify(frame)); } catch (e) {}
   }
-  if (previewViewers.sidepanel) {
-    try { chrome.runtime.sendMessage({ type: "nexus-preview-frame", frame })
-      .catch(() => {}); } catch (e) {}
-  }
+  try { chrome.runtime.sendMessage({ type: "nexus-preview-frame", frame })
+    .catch(() => {}); } catch (e) {}
 }
-async function capturePreview(tab, telemetry) {
-  if (!viewerCount()) return;
+function emitCaptureError(tab, telemetry, err) {
+  emitPreview({ type: "preview-error", image: null,
+    error: String(err?.message || err || "capture failed").slice(0, 200),
+    telemetry: { ...telemetry, error: String(err?.message || err || "capture failed").slice(0, 200),
+      host: (() => { try { return new URL(tab?.url || "").hostname; } catch { return ""; } })() } });
+}
+async function capturePreview(tab, telemetry, force = false) {
+  if (!tab || isSelfUrl(tab.url)) {
+    if (tab) emitCaptureError(tab, telemetry, new Error("SELF_LOCK_BLOCKED: NEXUS tab is never captured/locked"));
+    return;
+  }
+  if (!force && !viewerCount()) return;
   const { state } = await getTaskState();
-  if (state !== "running") return;
+  if (!force && state !== "running") return;
   const wait = 1000 - (Date.now() - lastCaptureAt); // 1fps cap, coalesced
   if (wait > 0) {
     if (capturePending) return;
@@ -681,7 +767,7 @@ async function capturePreview(tab, telemetry) {
   }
   let probe = null;
   try { probe = await runInTab(tab.id, nexusProbeRefPage, [""]); } catch (e) {}
-  if (!probe) return; // probe failed: skip this frame, never fence the task
+  if (!probe) probe = { url: tab.url, sensitivePresent: false }; // capture still tried; errors surface below
   if (probe.sensitivePresent || BLOCKED_RE.test(tab.url || "")) {
     // Auto-blur gate: redact this frame only. Fencing/takeover happens
     // only on blocked domains or when acting on a sensitive element,
@@ -696,33 +782,52 @@ async function capturePreview(tab, telemetry) {
   }
   lastCaptureAt = Date.now();
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId,
-      { format: "jpeg", quality: 50 });
-    const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const scale = Math.min(1, 720 / bmp.width);
-    const canvas = new OffscreenCanvas(Math.round(bmp.width * scale),
-      Math.round(bmp.height * scale));
-    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.5 });
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    let bin = ""; for (let i = 0; i < buf.length; i += 8192)
-      bin += String.fromCharCode(...buf.subarray(i, i + 8192));
-    emitPreview({ type: "preview-frame", redacted: false,
-      image: "data:image/jpeg;base64," + btoa(bin), telemetry });
-  } catch (e) { /* tab not visible / rate cap: next tick retries */ }
+    // Target window only (automation window in split view), never the
+    // NEXUS window. Tab must be active in its own window.
+    const fresh = await chrome.tabs.get(tab.id).catch(() => tab);
+    if (!fresh.active) await chrome.tabs.update(tab.id, { active: true });
+    let image = null;
+    try {
+      const dataUrl = await chrome.tabs.captureVisibleTab(fresh.windowId,
+        { format: "jpeg", quality: 50 });
+      try {
+        const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
+        const scale = Math.min(1, 720 / bmp.width);
+        const canvas = new OffscreenCanvas(Math.round(bmp.width * scale),
+          Math.round(bmp.height * scale));
+        canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.5 });
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        let bin = ""; for (let i = 0; i < buf.length; i += 8192)
+          bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+        image = "data:image/jpeg;base64," + btoa(bin);
+      } catch (e) { // OffscreenCanvas fallback: lower-quality direct capture
+        image = await chrome.tabs.captureVisibleTab(fresh.windowId,
+          { format: "jpeg", quality: 30 });
+      }
+    } catch (e) { throw e; }
+    if (!image || image.length > 220000)
+      throw new Error("frame too large after compression");
+    emitPreview({ type: "preview-frame", redacted: false, image,
+      telemetry: { ...telemetry, frameSeq: ++frameSeq,
+        host: (() => { try { return new URL(fresh.url || "").hostname; } catch { return ""; } })(),
+        url: String(fresh.url || "").slice(0, 300) } });
+  } catch (e) { emitCaptureError(tab, telemetry, e); }
 }
 function updateStreamer() {
   clearInterval(streamTimer); streamTimer = null;
-  if (!viewerCount()) return;
   streamTimer = setInterval(async () => {
     const { state } = await getTaskState();
     if (state !== "running") return;
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) capturePreview(tab, telemetryFor("scroll", null, "Live preview"))
+    const tab = await targetTab();
+    if (tab) capturePreview(tab, telemetryFor("scroll", null, "Live preview"), true)
       .catch(() => {});
   }, 1000);
 }
 async function visualBeforeAction(tab, type, ref, extra) {
+  assertAutomatable(tab, type);
+  await bindTargetTab(tab);
+  await hideOverlaysExcept(tab.id);
   await mountVisual(tab.id, "working");
   let probe = null;
   try { probe = await runInTab(tab.id, nexusProbeRefPage, [ref || ""]); } catch (e) {}
@@ -938,8 +1043,11 @@ async function resolveTab(tabIdStr) {
     if (!tab) throw new Error("BROWSER_PAGE_STALE: tab " + id + " no longer exists");
     return tab;
   }
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab) throw new Error("no active tab");
+  const leased = await targetTab();
+  if (leased) return leased;
+  const tabs = await chrome.tabs.query({ active: true });
+  const tab = tabs.find(t => !isSelfUrl(t.url));
+  if (!tab) throw new Error("SELF_LOCK_BLOCKED: no non-NEXUS target tab; navigate first");
   return tab;
 }
 async function runInTab(tabId, func, args, world) {
@@ -949,6 +1057,8 @@ async function runInTab(tabId, func, args, world) {
   return result;
 }
 async function readTabSnapshot(tab) {
+  assertAutomatable(tab, "read_tab");
+  await bindTargetTab(tab);
   const u = assertNotBlocked(tab.url);
   if (!/^https?:$/.test(u.protocol))
     throw new Error("HUMAN_TAKEOVER: cannot automate " + u.protocol + " pages");
@@ -970,6 +1080,7 @@ async function executeV21(job, p) {
     return capJson({ tabs: tabs.slice(0, 50).map((t) => {
       const blocked = BLOCKED_RE.test(t.url || "");
       return { tabId: t.id, active: !!t.active, windowId: t.windowId, pinned: !!t.pinned,
+        self: isSelfUrl(t.url),
         title: blocked ? "[blocked - human takeover]" : (t.title || "").slice(0, 120),
         url: blocked ? "[blocked]" : (t.url || "").slice(0, 300) };
     }) });
@@ -998,7 +1109,7 @@ async function executeV21(job, p) {
     return capJson({ tabs: out });
   }
   if (job.action === "click_ref" || job.action === "type_ref" || job.action === "select_ref") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     assertNotBlocked(tab.url);
     const mode = job.action === "click_ref" ? "click" : job.action === "type_ref" ? "type" : "select";
     if ((await refFailCount(tab.id, p.ref, p.domEpoch || "")) >= 2)
@@ -1033,7 +1144,7 @@ async function executeV21(job, p) {
     return JSON.stringify(res);
   }
   if (job.action === "upload_ref") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     assertNotBlocked(tab.url);
     if (SECRET_FILE_RE.test(p.fileName || ""))
       throw new Error("BLOCKED: secret-file upload refused: " + p.fileName);
@@ -1058,7 +1169,7 @@ async function executeV21(job, p) {
     return JSON.stringify(res);
   }
   if (job.action === "scroll_ref") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     assertNotBlocked(tab.url);
     const dir = p.direction === "up" ? "up" : "down";
     const telemetry = await visualBeforeAction(tab, "scroll", "",
@@ -1070,19 +1181,19 @@ async function executeV21(job, p) {
     return JSON.stringify({ ok: true, scrolled: dir, url: tab.url });
   }
   if (job.action === "wait_for") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     assertNotBlocked(tab.url);
     const res = await runInTab(tab.id, nexusWaitForPage, [p.text, 10000]);
     await logStep("wait_for \"" + String(p.text).slice(0, 60) + "\" found=" + res.found);
     return JSON.stringify(res);
   }
   if (job.action === "screenshot_tab") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     assertNotBlocked(tab.url);
-    // captureVisibleTab only captures the visible tab: activate it, hide the
-    // task overlay, draw Set-of-Mark tags, capture, remove tags in finally.
+    await bindTargetTab(tab);
+    // Activate only inside target window; NEVER focus it (no focus steal
+    // from NEXUS split view). Automation window capture works unfocused.
     await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-    try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
     await new Promise((r) => setTimeout(r, 350));
     let map = null;
     try {
@@ -1093,7 +1204,7 @@ async function executeV21(job, p) {
       // job detail (server caps detail at 4000 chars). Side panel can read it.
       await sessionSet({ nexusScreenshot: { tabId: tab.id, at: new Date().toISOString(), dataUrl } });
       // Relay a throttled JPEG frame to Live Browser Stage via BRAIN.
-      capturePreview(tab, telemetryFor("navigate", null, "Captured preview")).catch(() => {});
+      capturePreview(tab, telemetryFor("navigate", null, "Captured preview"), true).catch(() => {});
       const bytes = Math.round((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
       await logStep("screenshot_tab " + tab.id + " (" + bytes + " bytes, session only)");
       return JSON.stringify({ tabId: tab.id, screenshotBytes: bytes,
