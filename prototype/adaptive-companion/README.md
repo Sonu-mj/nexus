@@ -36,8 +36,11 @@ with contextual controls inside each workspace (home, expand, conversation,
 plus task actions such as pause or approval). There is no temporary global
 navigation. Views: normal conversation, active browser execution with
 verified/working/waiting/needs-you step states, software development
-(preview/files/code/tests), research with sources and findings, activity
-with working filters, and My space (memory, projects, files, preferences,
+(preview/files/code/tests), research with sources and findings, activity (approvals first, running, queued/blocked with plain reasons,
+scheduled, completed, failed with recovery, searchable history; every task
+opens its conversation/workspace; pause/stop/resume/review/approve actions;
+progress described by step, never invented percentages; advanced management
+stays in Engine Room), and My space (memory, projects, files, preferences,
 devices, settings).
 
 ## Engine Room
@@ -77,8 +80,8 @@ Duplicate ids and invalid modes are rejected.
 
 ## Screenshots
 
-`screenshots/` contains desktop home, split browser/research/activity/My
-space, full-screen development, Engine Room gate and unlocked Engine Room,
+`screenshots/` contains desktop home, split browser/research/activity/My space,
+mobile activity, full-screen development, Engine Room gate and unlocked Engine Room,
 plus mobile home, browser and research captures.
 Regenerate with `node scripts/screenshot-prototype.mjs` (uses the local
 Playwright Chromium already present for the browser engine).

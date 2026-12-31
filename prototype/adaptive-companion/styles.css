@@ -201,3 +201,24 @@ body.view-home .shell{max-width:1500px;padding:18px;grid-template-columns:minmax
 .engine[data-theme="dark"] .engine-nav button[aria-current="page"]{background:#4f6f57;color:#f4f1ea}
 .engine[data-theme="dark"] .result-card{background:#20261f}
 @media(max-width:820px){.engine-group{display:none}}
+
+/* Activity: calm unified task view */
+.activity-search{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);
+  border-radius:999px;padding:11px 18px;margin-bottom:14px}
+.activity-search input{flex:1;border:0;background:transparent;font-size:16px;color:var(--charcoal);min-width:0}
+.activity-search input:focus{outline:none}
+.group-count{font-size:12px;background:var(--sage);color:var(--forest);border-radius:999px;padding:2px 9px;vertical-align:2px}
+.group-sub{margin:-4px 0 12px}
+.task-card{border:1px solid var(--line);border-radius:16px;padding:16px 18px;background:#fff;line-height:1.5}
+.task-card p{margin:7px 0 5px;color:var(--muted)}
+.task-card small{color:var(--muted)}
+.task-card.is-approval{border-color:var(--forest-soft);background:var(--ivory)}
+.task-card.is-failed{border-color:#e3cdb2}
+.task-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.text-link{border:0;background:transparent;padding:0;color:var(--forest);font-weight:650;text-decoration:underline}
+.activity-nav{margin-top:26px;padding-top:18px;border-top:1px solid var(--line)}
+.activity-nav button[aria-current="page"]{color:var(--forest);font-weight:700}
+@media(max-width:820px){
+  .task-card{padding:15px}
+  .task-actions .quiet-btn,.task-actions .primary-btn{flex:1 1 auto}
+}

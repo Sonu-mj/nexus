@@ -28,6 +28,7 @@ const shots = [
   ["desktop-split-memory.png", "?view=memory&mode=split", { width: 1440, height: 950 }],
   ["desktop-engine-gate.png", "?view=engine&mode=full", { width: 1440, height: 950 }],
   ["mobile-split-research.png", "?view=research&mode=split", { width: 390, height: 844 }],
+  ["mobile-split-activity.png", "?view=activity&mode=split", { width: 390, height: 844 }],
   ["mobile-split-browser.png", "?view=browser&mode=split", { width: 390, height: 844 }],
   ["mobile-inline-home.png", "?view=home&mode=inline", { width: 390, height: 844 }]
 ];

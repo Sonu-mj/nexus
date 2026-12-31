@@ -77,3 +77,27 @@ test("conversation persists as one node across mode transitions", () => {
   assert.match(css, /@media\(max-width:820px\)/);
   assert.match(css, /prefers-reduced-motion/);
 });
+
+test("Activity is a calm unified task view with genuine progress", () => {
+  const workspaces = read("workspaces.js");
+  for (const section of ["Needs your approval", "Running now", "Queued and blocked",
+    "Scheduled", "Completed", "Failed, with recovery", "Search task history"])
+    assert.match(workspaces, new RegExp(section));
+  // Human-readable tasks with plain reasons, no job IDs or raw logs.
+  assert.match(workspaces, /your laptop Chrome is offline/);
+  assert.match(workspaces, /Nothing is sent until you approve it/);
+  assert.match(workspaces, /Step 4 of 5/);
+  assert.doesNotMatch(workspaces, /task_m|job_m|dq_m/);
+  // Actions: approve/reject, pause, stop, resume, retry, review/open.
+  for (const action of ["approve", "reject", "pause", "stop", "resume", "retry", "Review"])
+    assert.match(workspaces, new RegExp(action));
+  assert.match(workspaces, /data-open-task/);
+  // Advanced management stays in Engine Room; three-item nav preserved.
+  assert.match(workspaces, /diagnostics stay in/);
+  assert.match(workspaces, /activity-nav/);
+  // No invented percentages in Activity progress.
+  const activity = workspaces.slice(workspaces.indexOf('id: "activity"'),
+    workspaces.indexOf('id: "memory"'));
+  assert.doesNotMatch(activity, /\d+%/);
+  assert.match(read("styles.css"), /\.task-card\.is-approval/);
+});

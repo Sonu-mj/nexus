@@ -217,40 +217,179 @@ registerWorkspace({
 
 registerWorkspace({
   id: "activity", label: "Activity", defaultMode: "split",
-  description: "Activity and task history",
+  description: "Everything NEXUS is doing, in plain language",
   render(el, ctx) {
-    const rows = [
-      ["Gmail search", "done", "Completed - verified", "Today", "running"],
-      ["Drive backup", "done", "Completed - restore tested", "Today", "done"],
-      ["Research report", "active", "Checkpoint - waiting for device", "Yesterday", "running"],
-      ["Send application email", "blocked", "Needs your approval", "Today", "approval"],
-      ["Provider onboarding", "pending", "Paused by you", "Today", "done"]
+    // Human-readable sample tasks. Genuine progress is described as the
+    // current step, never an invented percentage. Advanced workflow,
+    // scheduling and diagnostic detail stays in Engine Room.
+    const tasks = [
+      { id: "t1", group: "approval", title: "Send your internship application email",
+        desc: "Draft is ready with your resume attached. Nothing is sent until you approve it.",
+        when: "Waiting since today, 8:40 PM", target: "chat", openLabel: "Review draft",
+        actions: ["approve", "reject"] },
+      { id: "t2", group: "approval", title: "Deploy the expense tracker update",
+        desc: "Tests pass. Deployment always waits for your approval first.",
+        when: "Waiting since today, 7:15 PM", target: "dev", openLabel: "Review project",
+        actions: ["approve", "reject"] },
+      { id: "t3", group: "running", title: "Searching your inbox for NEXUS",
+        desc: "Read-only in your paired Chrome. Step 4 of 5: collecting sender, subject and date.",
+        when: "Started 2 minutes ago", target: "browser", openLabel: "Open browser task",
+        actions: ["pause", "stop"] },
+      { id: "t4", group: "running", title: "Researching free browser capacity",
+        desc: "Gathering evidence from official limits pages. Findings stay linked to sources.",
+        when: "Started 9 minutes ago", target: "research", openLabel: "Open research",
+        actions: ["pause", "stop"] },
+      { id: "t5", group: "waiting", title: "Summarise yesterday's saved pages",
+        desc: "Queued. It starts after the inbox search finishes, so your laptop is not overloaded.",
+        when: "Queued today", target: "research", openLabel: "Open conversation",
+        actions: ["stop"] },
+      { id: "t6", group: "waiting", title: "Open the college portal and check notices",
+        desc: "Blocked for now: your laptop Chrome is offline. This resumes by itself when it reconnects.",
+        when: "Waiting for your laptop", target: "browser", openLabel: "Open browser task",
+        actions: ["resume", "stop"] },
+      { id: "t7", group: "waiting", title: "Provider onboarding",
+        desc: "Paused by you. Enough models are connected; the rest can be added later.",
+        when: "Paused today", target: "memory", openLabel: "Open My space",
+        actions: ["resume"] },
+      { id: "t8", group: "scheduled", title: "Daily improvement report",
+        desc: "Every day at 9:00 AM. Yesterday: no recurring failures, nothing needs you.",
+        when: "Next run tomorrow, 9:00 AM", target: "chat", openLabel: "See last report",
+        actions: ["pauseSchedule"] },
+      { id: "t9", group: "scheduled", title: "Encrypted backup of NEXUS memory",
+        desc: "Daily, with an isolated restore test. Last backup completed and verified.",
+        when: "Next run tomorrow", target: "memory", openLabel: "Open My space",
+        actions: ["pauseSchedule"] },
+      { id: "t10", group: "completed", title: "Drive backup and restore test",
+        desc: "Backup uploaded, downloaded back, and decrypted in isolation. Content matched.",
+        when: "Completed today, 8:52 PM", target: "memory", openLabel: "Review result",
+        actions: [] },
+      { id: "t11", group: "completed", title: "Gmail search for NEXUS",
+        desc: "51 result rows observed, top 5 shown. Nothing was opened, sent or changed.",
+        when: "Completed today, 8:05 PM", target: "browser", openLabel: "Review result",
+        actions: [] },
+      { id: "t12", group: "completed", title: "Waterfall provider check",
+        desc: "Free model replied correctly with no fallback. Cost stayed Rs 0.",
+        when: "Completed today, 9:11 PM", target: "chat", openLabel: "Review result",
+        actions: [] },
+      { id: "t13", group: "failed", title: "DreamPrompting model check",
+        desc: "The provider kept refusing requests, so NEXUS disabled it and used other models instead. No task was lost.",
+        when: "Failed today, then recovered by fallback", target: "chat", openLabel: "Review what happened",
+        actions: ["retry", "dismiss"] }
     ];
-    el.innerHTML = `<div class="workspace">
-      ${head("Activity", "What NEXUS has done", "Every task keeps its state, evidence and next step.", "1 needs you", "is-blocked")}
-      <div class="tabs" role="tablist" aria-label="Activity filter">
-        <button role="tab" aria-selected="true" data-filter="all">All</button>
-        <button role="tab" aria-selected="false" data-filter="running">Running</button>
-        <button role="tab" aria-selected="false" data-filter="approval">Needs approval</button>
-        <button role="tab" aria-selected="false" data-filter="done">Finished</button>
+    const GROUPS = [
+      ["approval", "Needs your approval", "Actionable first. Nothing here moves without you."],
+      ["running", "Running now", "Live work, described by its current step."],
+      ["waiting", "Queued and blocked", "With the reason, in plain words."],
+      ["scheduled", "Scheduled", "Recurring help. Configuration lives in Engine Room."],
+      ["completed", "Completed", "Finished results you can reopen."],
+      ["failed", "Failed, with recovery", "What happened and what NEXUS did next."]
+    ];
+    const PILL = { approval: ["Needs you", "is-blocked"], running: ["Working", "is-working"],
+      waiting: ["Waiting", "is-pending"], scheduled: ["Scheduled", "is-pending"],
+      completed: ["Verified", "is-done"], failed: ["Recovered", "is-blocked"] };
+    const ACTION_LABEL = { approve: "Approve", reject: "Reject", pause: "Pause", stop: "Stop",
+      resume: "Resume", retry: "Try again", dismiss: "Dismiss", pauseSchedule: "Pause schedule" };
+    let filter = "all", query = "";
+    const note = { text: "" };
+
+    el.innerHTML = `<div class="workspace activity">
+      ${head("Activity", "Everything NEXUS is doing", "Approvals first, then live work, waiting tasks, schedules and results. No job IDs or raw logs here.", "", "is-blocked")}
+      <div class="activity-search">
+        <span aria-hidden="true">⌕</span>
+        <label class="sr" for="activitySearch">Search task history</label>
+        <input id="activitySearch" type="search" placeholder="Search tasks, results and history...">
       </div>
-      <div class="list" id="activityList"></div>
-      <p class="fine">Prototype rows only. Production task history is not read here.</p>
+      <div class="tabs" role="tablist" aria-label="Activity filter">
+        ${[["all", "All"], ["approval", "Needs you"], ["running", "Running"],
+           ["waiting", "Waiting"], ["scheduled", "Scheduled"], ["finished", "Finished"]]
+          .map(([id, label]) => `<button role="tab" aria-selected="${id === "all"}" data-filter="${id}">${label}</button>`).join("")}
+      </div>
+      <p class="fine" id="activityNote" aria-live="polite"></p>
+      <div id="activityGroups"></div>
+      <p class="fine">Prototype sample tasks only - production history is not read here.
+        Advanced workflow management, scheduling configuration, provider history and
+        diagnostics stay in <button class="text-link" data-open="memory">Engine Room</button>.</p>
+      <nav class="home-nav activity-nav" aria-label="Companion">
+        <button data-open="chat"><span aria-hidden="true">○</span>Talk</button>
+        <button data-open="activity" aria-current="page"><span aria-hidden="true">≡</span>Activity</button>
+        <button data-open="memory"><span aria-hidden="true">◎</span>My space</button>
+      </nav>
       ${controls(ctx)}
     </div>`;
-    const list = el.querySelector("#activityList");
-    const show = filter => {
-      const visible = rows.filter(r => filter === "all" || r[4] === filter);
-      list.innerHTML = visible.length ? visible.map(([title, state, label, when]) => `
-        <div class="list-item row between">
-          <span><strong>${title}</strong><br><small>${when} - sample</small></span>
-          <span class="state-pill is-${state}"><span class="state-dot" aria-hidden="true"></span>${label}</span>
-        </div>`).join("") : `<p class="fine">Nothing here right now.</p>`;
-      el.querySelectorAll("[data-filter]").forEach(b =>
-        b.setAttribute("aria-selected", String(b.dataset.filter === filter)));
+
+    const groupsEl = el.querySelector("#activityGroups");
+    const matches = t => (!query || `${t.title} ${t.desc}`.toLowerCase().includes(query)) &&
+      (filter === "all" || t.group === filter ||
+       (filter === "finished" && (t.group === "completed" || t.group === "failed")));
+    const card = t => {
+      const [pillLabel, pillClass] = PILL[t.group];
+      return `<article class="task-card is-${t.group}">
+        <div class="task-main">
+          <div class="row between"><strong>${t.title}</strong>
+            <span class="state-pill ${pillClass}"><span class="state-dot" aria-hidden="true"></span>${t.pill || pillLabel}</span></div>
+          <p>${t.desc}</p>
+          <small>${t.when} - sample</small>
+        </div>
+        <div class="task-actions">
+          <button class="quiet-btn" data-open-task="${t.target}">${t.openLabel}</button>
+          ${t.actions.map(a => `<button class="${a === "approve" ? "primary-btn" : "quiet-btn"}"
+            data-action="${a}" data-task="${t.id}">${ACTION_LABEL[a]}</button>`).join("")}
+        </div>
+      </article>`;
     };
-    el.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => show(b.dataset.filter));
-    show("all");
+    const renderGroups = () => {
+      const needsYou = tasks.filter(t => t.group === "approval").length;
+      const pill = el.querySelector(".head-side .state-pill");
+      pill.innerHTML = `<span class="state-dot" aria-hidden="true"></span>${needsYou ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : "Nothing needs you"}`;
+      pill.className = `state-pill ${needsYou ? "is-blocked" : "is-done"}`;
+      el.querySelector("#activityNote").textContent = note.text;
+      const visible = GROUPS.map(([id, title, sub]) => [id, title, sub, tasks.filter(t => t.group === id && matches(t))])
+        .filter(([, , , items]) => items.length);
+      groupsEl.innerHTML = visible.length ? visible.map(([id, title, sub, items]) => `
+        <section aria-label="${title}">
+          <h2 class="section-title">${title} <span class="group-count">${items.length}</span></h2>
+          <p class="fine group-sub">${sub}</p>
+          <div class="list">${items.map(card).join("")}</div>
+        </section>`).join("") +
+        (query ? `<p class="fine">Search covers the full task history shown above. Clear the search to see everything.</p>` : "")
+        : `<div class="result-card"><strong>Nothing matches</strong>
+           <p>No task in your history matches that search. Try a shorter word.</p></div>`;
+      groupsEl.querySelectorAll("[data-open-task]").forEach(b => b.onclick = () => ctx.open(b.dataset.openTask));
+      groupsEl.querySelectorAll("[data-action]").forEach(b => b.onclick = () => act(b.dataset.task, b.dataset.action));
+    };
+    // Prototype actions change only this page and say so. Production wires
+    // these to the existing approval, pause/resume and retry endpoints.
+    const act = (id, action) => {
+      const t = tasks.find(x => x.id === id);
+      if (!t) return;
+      const done = text => { note.text = `${text} (Prototype action only - nothing was sent or changed.)`; renderGroups(); };
+      if (action === "approve") { t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Approved by you. NEXUS is carrying it out now."; t.when = "Approved just now"; return done(`Approved: ${t.title}.`); }
+      if (action === "reject") { t.group = "completed"; t.pill = "Rejected by you"; t.actions = [];
+        t.desc = "You rejected this. Nothing was sent or changed."; t.when = "Rejected just now"; return done(`Rejected: ${t.title}.`); }
+      if (action === "pause") { t.group = "waiting"; t.pill = "Paused"; t.actions = ["resume", "stop"];
+        t.desc = "Paused by you. Progress is checkpointed and can resume."; return done(`Paused: ${t.title}.`); }
+      if (action === "pauseSchedule") { t.pill = "Schedule paused"; t.actions = ["resume"];
+        return done(`Schedule paused: ${t.title}.`); }
+      if (action === "resume") { t.group = t.group === "scheduled" ? "scheduled" : "running";
+        t.pill = t.group === "scheduled" ? "Scheduled" : "Working";
+        t.actions = t.group === "scheduled" ? ["pauseSchedule"] : ["pause", "stop"];
+        return done(`Resumed: ${t.title}.`); }
+      if (action === "stop") { t.group = "completed"; t.pill = "Stopped by you"; t.actions = [];
+        t.desc = "Stopped by you. Checkpoint kept, nothing half-sent."; return done(`Stopped: ${t.title}.`); }
+      if (action === "retry") { t.group = "running"; t.pill = "Working"; t.actions = ["pause", "stop"];
+        t.desc = "Trying again. If it fails the same way, NEXUS falls back and tells you.";
+        return done(`Retrying: ${t.title}.`); }
+      if (action === "dismiss") { tasks.splice(tasks.indexOf(t), 1); return done(`Dismissed: ${t.title}.`); }
+    };
+    el.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => {
+      filter = b.dataset.filter;
+      el.querySelectorAll("[data-filter]").forEach(x =>
+        x.setAttribute("aria-selected", String(x.dataset.filter === filter)));
+      renderGroups();
+    });
+    el.querySelector("#activitySearch").oninput = e => { query = e.target.value.trim().toLowerCase(); renderGroups(); };
+    renderGroups();
     ctx.bindControls(el);
   }
 });
