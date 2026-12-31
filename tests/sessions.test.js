@@ -1,6 +1,6 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import worker from "../worker-single.js";
-import { newSessionToken, isSessionToken, clampTtlDays, sha256Hex, publicSession } from "../src/sessions.js";
+import { newSessionToken, isSessionToken, clampTtlDays, sha256Hex, publicSession, checkAdminToken } from "../src/sessions.js";
 const T = "test-admin-token-123456";
 // Minimal fake D1 for admin_sessions only; other tables return empty.
 function fakeDB() {
@@ -94,4 +94,9 @@ test("revoke-all keeps current, expired session rejected, login rate limit", asy
     assert.equal((await call("/api/auth/login", "POST", { adminToken: "bad-token-1234567" }, env, ip)).s, 401);
   const blocked = await call("/api/auth/login", "POST", { adminToken: T }, env, ip);
   assert.equal(blocked.s, 429); assert.ok(Number(blocked.h.get("retry-after")) > 0);
+});
+
+test("admin token check tolerates copy/paste whitespace", () => {
+  assert.equal(checkAdminToken({ NEXUS_ADMIN_TOKEN: T + "\n" }, "  " + T + " ").ok, true);
+  assert.equal(checkAdminToken({ NEXUS_ADMIN_TOKEN: T }, T + "x").ok, false);
 });

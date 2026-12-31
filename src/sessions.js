@@ -17,10 +17,12 @@ export function timingSafeEqual(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) d |= (x[i] || 0) ^ (y[i] || 0);
   return d === 0;
 }
-export function adminConfigured(env = {}) { return String(env.NEXUS_ADMIN_TOKEN || "").length >= 16; }
+export function adminConfigured(env = {}) { return String(env.NEXUS_ADMIN_TOKEN || "").trim().length >= 16; }
 export function checkAdminToken(env, given) {
   if (!adminConfigured(env)) return { ok: false, status: 503, error: "admin auth not configured: set NEXUS_ADMIN_TOKEN Worker secret (>=16 chars); private APIs fail closed" };
-  if (!given || !timingSafeEqual(given, env.NEXUS_ADMIN_TOKEN))
+  // Tolerate copy/paste whitespace around the token or in the stored secret.
+  const candidate = String(given || "").trim();
+  if (!candidate || !timingSafeEqual(candidate, String(env.NEXUS_ADMIN_TOKEN).trim()))
     return { ok: false, status: 401, error: "unauthorized: valid admin token or session required" };
   return { ok: true, via: "admin-token" };
 }

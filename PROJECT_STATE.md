@@ -1,5 +1,12 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 admin login whitespace fix (mocked tests; owner login unverified)
+Owner reported correct admin token rejected, then login rate limit.
+Admin token check now trims copy/paste whitespace from the supplied
+token and stored Worker secret before timing-safe comparison.
+Evidence: mocked sessions tests including whitespace regression;
+live owner sign-in remains unverified until he retries after deploy.
+
 ## 1 Jan 2027 zero-local Drive-first encrypted chat sync (mocked; live Drive unverified)
 Chat no longer persists on device: RAM-only threads, startup legacy
 wipe (local/session keys + nexus IndexedDB), cookie-only volatile
