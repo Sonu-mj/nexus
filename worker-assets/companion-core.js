@@ -35,19 +35,22 @@ export function readImageDataUrl(file, Reader = globalThis.FileReader) {
 export function createSender({ messages, chat, vision, hasSession, render = () => {}, chatStream = null }) {
   return async function send(text, attachment = null, opts = {}) {
     const clean = String(text || "").trim();
-    if (!clean && !attachment) return false;
-    if (attachment) {
-      const check = validateAttachment(attachment);
-      if (!check.ok || !attachment.imageDataUrl) {
-        messages.push({ role: "user", text: clean || `[Image: ${attachment.name || "attachment"}]` });
-        messages.push({ role: "assistant",
-          text: check.ok ? "Image was not read, so nothing was sent." : check.error });
+    const attachments = Array.isArray(attachment) ? attachment
+      : attachment ? [attachment] : [];
+    if (!clean && !attachments.length) return false;
+    const onlyImage = attachments.length === 1 && attachments[0].imageDataUrl;
+    if (onlyImage) {
+      const check = validateAttachment(attachments[0]);
+      if (!check.ok) {
+        messages.push({ role: "user", text: clean || `[Image: ${attachments[0].name || "attachment"}]` });
+        messages.push({ role: "assistant", text: check.error });
         render();
         return false;
       }
     }
-    messages.push({ role: "user",
-      text: clean || `[Image: ${attachment.name || "attachment"}]` });
+    const label = attachments.length
+      ? attachments.map(a => `[${a.imageDataUrl ? "Image" : "File"}: ${a.name || "attachment"}]`).join(" ") : "";
+    messages.push({ role: "user", text: clean ? (label ? clean + "\n" + label : clean) : label });
     if (!hasSession()) {
       messages.push({ role: "assistant", kind: "auth",
         text: "Sign in to use the live backend. Nothing was executed." });
@@ -68,8 +71,8 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
         cached: Boolean(r.cached), sync: r.sync || null };
     };
     try {
-      if (attachment) {
-        finish(await vision({ imageDataUrl: attachment.imageDataUrl,
+      if (onlyImage) {
+        finish(await vision({ imageDataUrl: attachments[0].imageDataUrl,
           prompt: clean || DEFAULT_IMAGE_PROMPT, forceVision: true }));
       } else if (opts.stream !== false && chatStream) {
         // Real SSE deltas from the Worker; status events surface 429
@@ -90,7 +93,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
         slot.text = "Your session expired. Sign in again to continue. Nothing was charged.";
       } else {
         slot.status = "error"; slot.statusText = "";
-        slot.text = `${attachment ? "Image request" : "Live request"} failed: ${e.message}. Nothing was charged; Rs 0 guard stays on.`;
+        slot.text = `${attachments.length ? "File request" : "Live request"} failed: ${e.message}. Nothing was charged; Rs 0 guard stays on.`;
       }
     }
     render();

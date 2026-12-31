@@ -25,6 +25,8 @@ import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn } from "./companion-core.js";
 import { icon } from "./icons.js";
+import { validateFileMeta, extractFileText, kindOf, formatBytes,
+  MAX_ATTACHMENTS } from "./file-parser.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -115,7 +117,12 @@ const composer = $("#composerTemplate").content.firstElementChild.cloneNode(true
 const composerInput = composer.querySelector("textarea");
 const actionBtn = composer.querySelector("[data-action]");
 const noteEl = composer.querySelector("[data-note]");
-const fileInput = composer.querySelector("[data-file]");
+const fileInputs = { image: composer.querySelector("[data-file-image]"),
+  doc: composer.querySelector("[data-file-doc]"),
+  zip: composer.querySelector("[data-file-zip]") };
+// Pending attachments live in volatile RAM only. Nothing file-related is
+// written to localStorage/sessionStorage/IndexedDB, ever.
+let pendingAttachments = [];
 composer.querySelector("[data-plus]").innerHTML = icon("plus", 20);
 
 const attribution = m => {
@@ -214,15 +221,17 @@ async function send(text, attachment = null) {
   await ensureSession(); // never emit Sign in needed while boot probe runs
   let thread = activeThread();
   const clean = String(text || "").trim();
-  if ((clean || attachment) && thread.messages.every(m => m.role !== "user"))
-    thread.title = titleFromPrompt(clean || attachment.name);
+  const attachments = Array.isArray(attachment) ? attachment
+    : attachment ? [attachment] : [];
+  if ((clean || attachments.length) && thread.messages.every(m => m.role !== "user"))
+    thread.title = titleFromPrompt(clean || attachments[0].name);
   if (state.view === "home") { state.view = "chat"; state.mode = "inline"; render(); }
   threads.touch(thread.id); renderRailHistory();
   const ctrl = new AbortController();
   abortCurrent = ctrl;
   state.running++; updateActionButton();
   try {
-    if (hasSession() && !thread.liveId && !attachment && !incognitoThread) {
+    if (hasSession() && !thread.liveId && !incognitoThread) {
       try {
         const created = await live.createConversation(thread.title);
         thread.liveId = created.conversation?.id || null;
@@ -238,10 +247,17 @@ async function send(text, attachment = null) {
         }
       } catch { /* local thread still works; backend sync retried next send */ }
     }
+    if (hasSession() && thread.liveId)
+      for (const a of attachments)
+        if (a.fileId) live.linkFile(a.fileId, thread.liveId).catch(() => {});
     const sender = createSender({ messages: thread.messages, chat: live.chat,
       chatStream: live.chatStream, vision: live.vision, hasSession,
       render: () => { renderMessages(true); } });
-    return await sender(text, attachment, {
+    return await sender(text, attachments, {
+      fileIds: attachments.map(a => a.fileId).filter(Boolean),
+      attachments: attachments.filter(a => !a.imageDataUrl).map(a => ({
+        fileId: a.fileId || undefined, name: a.name, type: a.type,
+        text: a.text || undefined, pdfBase64: a.pdfBase64 || undefined })),
       provider: state.model.provider || undefined,
       model: state.model.model || undefined,
       conversationId: incognitoThread ? undefined : (thread.liveId || undefined),
@@ -264,7 +280,7 @@ async function send(text, attachment = null) {
 
 // Action button morphs: mic (empty) -> send (text) -> stop (streaming).
 function updateActionButton() {
-  const hasText = composerInput.value.trim().length > 0 || fileInput.files.length > 0;
+  const hasText = composerInput.value.trim().length > 0 || pendingAttachments.length > 0;
   const stopping = state.running > 0 && !hasText;
   actionBtn.innerHTML = icon(stopping ? "stop" : hasText ? "arrowUp" : "mic", 19);
   actionBtn.classList.toggle("is-send", hasText && !stopping);
@@ -295,26 +311,103 @@ function setComposerMode(mode) {
 function syncComposerTop() {
   const top = composer.querySelector(".composer-top");
   top.hidden = composer.querySelector("[data-mode-pill]").hidden &&
-    composer.querySelector("[data-attach-chip]").hidden;
+    composer.querySelector("[data-attach-chips]").hidden;
+}
+function renderAttachChips() {
+  const wrap = composer.querySelector("[data-attach-chips]");
+  wrap.hidden = !pendingAttachments.length;
+  wrap.innerHTML = pendingAttachments.map((a, i) => `
+    <span class="attach-chip" title="${escapeHtml(a.note || a.status)}">
+      ${icon("paperclip", 14)}
+      <span class="attach-name">${escapeHtml(a.name)}</span>
+      <span class="attach-badge">${escapeHtml((a.kind || "file").toUpperCase())}</span>
+      <span class="attach-size">${escapeHtml(formatBytes(a.size || 0))}</span>
+      <span class="attach-state">${escapeHtml(a.status)}</span>
+      <button type="button" data-remove-attach="${i}" aria-label="Remove ${escapeHtml(a.name)}">${icon("x", 13)}</button>
+    </span>`).join("");
+  wrap.querySelectorAll("[data-remove-attach]").forEach(b =>
+    b.onclick = () => { pendingAttachments.splice(Number(b.dataset.removeAttach), 1);
+      renderAttachChips(); syncComposerTop(); updateActionButton(); });
+  syncComposerTop(); updateActionButton();
+}
+const bytesToB64 = (bytes) => {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+};
+async function addFiles(fileList) {
+  const files = [...(fileList || [])];
+  for (const f of files) {
+    if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+      noteEl.textContent = `Max ${MAX_ATTACHMENTS} attachments per turn.`; break;
+    }
+    const check = validateFileMeta({ name: f.name, size: f.size });
+    if (!check.ok) { noteEl.textContent = check.error; continue; }
+    const item = { name: f.name, type: f.type || check.kind, size: f.size,
+      kind: check.kind, status: "Reading...", text: null, manifest: null,
+      fileId: null, pdfBase64: null, imageDataUrl: null, note: "" };
+    pendingAttachments.push(item); renderAttachChips();
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (check.kind === "image")
+        item.imageDataUrl = await readImageDataUrl(f);
+      const extracted = await extractFileText(f.name, bytes);
+      item.text = extracted.text; item.manifest = extracted.manifest;
+      item.note = extracted.note;
+      if (check.kind === "pdf") item.pdfBase64 = bytesToB64(bytes);
+      if (hasSession() && !incognitoThread) {
+        item.status = "Uploading..."; renderAttachChips();
+        const up = await live.uploadFile({ name: f.name, type: item.type,
+          contentBase64: bytesToB64(bytes), extractedText: item.text,
+          manifest: item.manifest,
+          conversationId: activeThread().liveId || undefined });
+        item.fileId = up.file?.id || null;
+        item.status = up.file?.driveSaved ? "Saved to Drive (encrypted)"
+          : "Indexed, Drive pending";
+        item.note = up.driveNote || item.note;
+      } else {
+        item.status = incognitoThread ? "Ready (temporary, not saved)" : "Ready";
+      }
+    } catch (err) {
+      item.status = "Failed";
+      item.note = err.message;
+      noteEl.textContent = `${f.name}: ${err.message}`;
+    }
+    renderAttachChips();
+  }
+  if (pendingAttachments.length)
+    noteEl.textContent = "Attachments stay in memory here and are sent only when you press send.";
+}
+function attachStoredFile(file, extractedText) {
+  if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+    toast(`Max ${MAX_ATTACHMENTS} attachments per turn.`); return;
+  }
+  pendingAttachments.push({ name: file.name, type: file.type,
+    size: file.sizeBytes, kind: file.kind || kindOf(file.name),
+    status: file.driveSaved ? "Saved to Drive (encrypted)" : "Indexed, Drive pending",
+    text: extractedText || null, manifest: file.manifest || null,
+    fileId: file.id, pdfBase64: null, imageDataUrl: null,
+    note: "Re-attached from My Space Files." });
+  renderAttachChips();
+  toast("Attached " + file.name);
 }
 composer.addEventListener("submit", async e => {
   e.preventDefault();
-  const f = fileInput.files[0];
-  let attachment = null;
-  if (f) {
-    const check = validateAttachment(f);
-    if (!check.ok) { noteEl.textContent = check.error; return; }
-    try { attachment = { name: f.name, type: f.type, size: f.size, imageDataUrl: await readImageDataUrl(f) }; }
-    catch (err) { noteEl.textContent = err.message; return; }
+  const ready = pendingAttachments.filter(a => a.status !== "Failed" &&
+    !a.status.endsWith("..."));
+  if (pendingAttachments.some(a => a.status.endsWith("..."))) {
+    noteEl.textContent = "Wait for attachments to finish processing."; return;
   }
   const text = composerInput.value;
-  if (!text.trim() && !attachment) return;
-  composerInput.value = ""; fileInput.value = "";
-  composer.querySelector("[data-attach-chip]").hidden = true;
+  if (!text.trim() && !ready.length) return;
+  composerInput.value = "";
+  pendingAttachments = [];
+  renderAttachChips();
   noteEl.textContent = ""; autoGrow(); syncComposerTop(); updateActionButton();
   const mode = state.composerMode;
   if (mode && knownWorkspace(mode)) { ctx.open(mode); }
-  send(text, attachment);
+  send(text, ready);
 });
 actionBtn.addEventListener("click", () => {
   if (actionBtn.classList.contains("is-stop") && abortCurrent) { abortCurrent.abort(); return; }
@@ -325,14 +418,15 @@ composerInput.addEventListener("input", () => { autoGrow(); updateActionButton()
 composerInput.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composer.requestSubmit(); }
 });
-// Plus menu: attach image or toggle a tool mode (never auto-sends).
+// Plus menu: attach image/file/ZIP or toggle a tool mode (never auto-sends).
 const plusBtn = composer.querySelector("[data-plus]");
 const plusMenu = composer.querySelector("[data-plus-menu]");
 plusBtn.onclick = () => {
   plusMenu.hidden = !plusMenu.hidden;
   plusBtn.setAttribute("aria-expanded", String(!plusMenu.hidden));
 };
-composer.querySelector("[data-attach]").onclick = () => { plusMenu.hidden = true; fileInput.click(); };
+composer.querySelectorAll("[data-attach]").forEach(b =>
+  b.onclick = () => { plusMenu.hidden = true; fileInputs[b.dataset.attach]?.click(); });
 composer.querySelectorAll("[data-chip-mode]").forEach(b =>
   b.addEventListener("click", () => {
     plusMenu.hidden = true;
@@ -340,24 +434,23 @@ composer.querySelectorAll("[data-chip-mode]").forEach(b =>
     if (state.composerMode === mode) { setComposerMode(null); return; }
     prefillComposer(b.dataset.chipPrompt, mode);
   }));
-fileInput.onchange = () => {
-  const f = fileInput.files[0];
-  const chip = composer.querySelector("[data-attach-chip]");
-  if (!f) { chip.hidden = true; syncComposerTop(); updateActionButton(); return; }
-  const check = validateAttachment(f);
-  if (!check.ok) { fileInput.value = ""; chip.hidden = true; noteEl.textContent = check.error; }
-  else {
-    chip.hidden = false;
-    chip.innerHTML = `${icon("paperclip", 14)} ${escapeHtml(f.name)}
-      <button type="button" aria-label="Remove image">${icon("x", 13)}</button>`;
-    chip.querySelector("button").onclick = () => {
-      fileInput.value = ""; chip.hidden = true; noteEl.textContent = "";
-      syncComposerTop(); updateActionButton();
-    };
-    noteEl.textContent = "Image ready. Sent only when you press send.";
-  }
-  syncComposerTop(); updateActionButton();
-};
+for (const input of Object.values(fileInputs))
+  input.onchange = () => { addFiles(input.files); input.value = ""; };
+// Desktop drag-and-drop onto the chat area / composer (RAM only).
+for (const target of [composer, messagesEl, shell]) {
+  target.addEventListener("dragover", e => {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault(); composer.classList.add("is-dragover");
+    }
+  });
+  target.addEventListener("dragleave", () =>
+    composer.classList.remove("is-dragover"));
+  target.addEventListener("drop", e => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault(); composer.classList.remove("is-dragover");
+    addFiles(e.dataTransfer.files);
+  });
+}
 document.addEventListener("click", e => {
   if (!composer.contains(e.target)) { plusMenu.hidden = true; modelMenu.hidden = true; }
 });
@@ -450,7 +543,7 @@ function newChat() {
 }
 
 const ctx = {
-  send, api, live, login, logout, hasSession, sessionState, probeSession, toast, prefillComposer, newChat, openThread,
+  send, api, live, login, logout, hasSession, attachStoredFile, sessionState, probeSession, toast, prefillComposer, newChat, openThread,
   getPairCode, clearPairCode,
   onSessionChanged(loggedIn) {
     if (loggedIn) { loadLiveHistory(); idle(() => { startBrain(); pollSyncBadge(); }, 1500); }
@@ -731,6 +824,8 @@ document.querySelectorAll("[data-rail-open]").forEach(b => {
 const themeToggle = $("#themeToggle");
 function applyTheme() {
   const dark = document.documentElement.dataset.theme === "dark";
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m =>
+    m.content = dark ? "#131314" : "#E9ECEF");
   railItem(themeToggle, dark ? "sun" : "moon", dark ? "Light mode" : "Dark mode");
   themeToggle.setAttribute("aria-pressed", String(dark));
   themeToggle.title = dark ? "Light mode" : "Dark mode";

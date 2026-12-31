@@ -149,6 +149,7 @@ export async function chatStream(prompt, opts = {}) {
       accept: "text/event-stream" },
     body: JSON.stringify({ prompt, stream: true, model: opts.model || undefined,
       provider: opts.provider || undefined, conversationId: opts.conversationId || undefined,
+      fileIds: opts.fileIds || undefined, attachments: opts.attachments || undefined,
       messages: opts.messages || undefined })
   });
   if (res.status === 401) clearRamSession();
@@ -259,7 +260,17 @@ export const live = {
     body: JSON.stringify({ prompt, model: opts.model || undefined,
       provider: opts.provider || undefined,
       conversationId: opts.conversationId || undefined,
+      fileIds: opts.fileIds || undefined, attachments: opts.attachments || undefined,
       messages: opts.messages || undefined }) }),
+  uploadFile: payload => api("/api/files/upload", { method: "POST",
+    body: JSON.stringify(payload) }),
+  files: conversationId => api("/api/files" +
+    (conversationId ? "?conversationId=" + encodeURIComponent(conversationId) : "")),
+  file: id => api("/api/files/" + encodeURIComponent(id)),
+  linkFile: (id, conversationId) => api("/api/files/" + encodeURIComponent(id) + "/link",
+    { method: "POST", body: JSON.stringify({ conversationId }) }),
+  deleteFile: (id, approvalId) => api("/api/files/" + encodeURIComponent(id),
+    { method: "DELETE", body: JSON.stringify({ approvalId }) }),
   chatStream,
   vision: ({ imageDataUrl, prompt, forceVision }) => api("/api/vision",
     { method: "POST", body: JSON.stringify({ imageDataUrl, prompt, forceVision }) }),

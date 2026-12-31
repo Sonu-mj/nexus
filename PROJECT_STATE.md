@@ -1,5 +1,33 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 file/document/ZIP upload (mocked + local Chromium; live Drive unverified)
+Composer + popover: Attach image / file-doc / ZIP, multi-file max 5,
+drag-and-drop, chips (name/type badge/size/honest state/remove), RAM only
+(zero localStorage/sessionStorage/IndexedDB for file contents). Theme-color
+light #E9ECEF / dark #131314 synced to app theme (white-on-white fix).
+Pure-JS file-parser.js shared browser+Worker: text/CSV/JSON/MD/code direct,
+ZIP tree + readable extraction (skips node_modules/.git/binaries), DOCX/
+XLSX/PPTX Office-XML text, all client-side (Worker CPU saved). Limits:
+10MB/file, 1.5MB images, ZIP 200 entries / 25MB uncompressed / 100x ratio,
+traversal + secret-filename (.env/*.pem/*.key/id_rsa*/credentials*.json/
+*secret*/*token*) hard-block top-level and in ZIP, backend magic-byte
+verification (disguised executables rejected). Authenticated
+POST /api/files/upload, GET /api/files, GET /api/files/:id,
+POST /api/files/:id/link, DELETE /api/files/:id (approval, soft tombstone).
+Original AES-GCM encrypted (HKDF from NEXUS_BACKUP_KEY) to Drive drive.file
+with hash dedupe + 30% admission; honest driveStatus saved only after Drive
+confirms, else queued_needs_payload (queue payload cap: original not held,
+re-upload needed) with metadata/manifest/extracted chunks in D1 file_index/
+file_chunks linked to conversation (+optional entity link). Chat/tasks:
+<attached_file> untrusted wrapping + system note, trusted providers only
+(Pollinations/AI Horde blocked), PDF native inline_data on Gemini only with
+honest refusal for explicit non-PDF model, follow-ups resolve thread files,
+My Space Files list + re-attach. Grill fixes: client extraction (Free CPU),
+HKDF not PBKDF2-100k, queue-cap honesty, semantic cache bypass for file
+chats. Evidence: mocked tests/file-upload.test.js (9 tests), local Chromium
+390x844 + 1280x800 chip layout zero overflow composer visible. Live Drive
+upload, live Gemini PDF, owner phone click-through: unverified.
+
 ## 1 Jan 2027 mobile UI + missing-messages fix (mocked + local Chromium)
 Bug 1 root cause: sending the first message re-keyed the RAM thread to
 its backend conversation id via upsert(), which swapped the still-empty

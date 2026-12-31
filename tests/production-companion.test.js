@@ -87,7 +87,7 @@ test("production files wire slots, Attach image and vision endpoint", () => {
   assert.match(html, /Attach image/);
   assert.match(html, /accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(app, /validateAttachment/);
-  assert.match(app, /send\(text, attachment\)/);
+  assert.match(app, /send\(text, ready\)/);
   assert.match(api, /\/api\/vision/);
   // Responsive shells for desktop + mobile widths stay in production CSS.
   const css = read("styles.css");

@@ -57,18 +57,31 @@ registerWorkspace({
     </div>`;
     ctx.bindControls(el);
     if (ctx.hasSession()) {
-      Promise.allSettled([ctx.live.filesRecent(), ctx.live.filesStatus()]).then(([recent, status]) => {
+      Promise.allSettled([ctx.live.files(), ctx.live.filesStatus()]).then(([recent, status]) => {
         const note = el.querySelector("#filesNote"), list = el.querySelector("#filesList");
         if (!note || !list) return;
         const rows = recent.status === "fulfilled"
-          ? (recent.value.entries || recent.value.recent || recent.value.files || []) : [];
+          ? (recent.value.files || recent.value.entries || recent.value.recent || []) : [];
         if (Array.isArray(rows) && rows.length) {
           list.innerHTML = rows.slice(0, 30).map(f =>
             `<div class="list-item row between"><strong>${escapeHtml(f.name || f.logicalPath || "File")}</strong>
-             <span class="status">${escapeHtml(f.status || f.category || "stored")}</span></div>`).join("");
-          note.textContent = "Live files from your NEXUS backend.";
+             <span class="status">${escapeHtml(f.driveSaved ? "Saved to Drive (encrypted)"
+               : f.driveStatus ? "Indexed, Drive pending" : (f.status || f.category || "stored"))}</span>
+             ${f.id ? `<button type="button" class="quiet-btn" data-reattach="${escapeHtml(f.id)}">Attach</button>` : ""}
+             </div>`).join("");
+          list.querySelectorAll("[data-reattach]").forEach(b =>
+            b.onclick = async () => {
+              b.disabled = true;
+              try {
+                const detail = await ctx.live.file(b.dataset.reattach);
+                ctx.attachStoredFile(detail.file, detail.extractedText);
+              } catch (err) { note.textContent = "Could not load that file: " + err.message; }
+              b.disabled = false;
+            });
+          note.textContent = "Your uploaded files. Attach one to ask about it in chat.";
         } else if (status.status === "fulfilled") {
-          note.textContent = "Live file index connected. No recent files listed yet.";
+          list.innerHTML = "";
+          note.textContent = "No uploaded files yet. Use + in the composer to attach a file, doc or ZIP.";
         }
       }).catch(() => {});
     }

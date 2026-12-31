@@ -3,13 +3,13 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v13-startup";
-// Precache only the boot-critical shell. Lazy/heavy assets
-// (workspaces.js, qr.js, big icons, legal pages) runtime-cache on
-// first use via stale-while-revalidate below.
+const CACHE = "nexus-shell-v14-file-upload";
+// Precache only the boot-critical shell (file-parser.js is a boot import
+// of app.js). Lazy/heavy assets runtime-cache on first use (SWR below).
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
   "./styles.css", "./app.js", "./api.js", "./registry.js",
-  "./companion-core.js", "./chat-storage-client.js", "./icons.js"];
+  "./companion-core.js", "./chat-storage-client.js", "./icons.js",
+  "./file-parser.js"];
 const RUNTIME_SHELL = ["./workspaces.js", "./qr.js", "./icon-192.png",
   "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
   "./privacy.html", "./terms.html"];

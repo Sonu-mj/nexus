@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="NEXUS">
 <title>NEXUS</title>
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F8F9FA">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#E9ECEF">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131314">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -140,13 +140,15 @@
   <form class="composer" aria-label="Message NEXUS">
     <div class="composer-top" hidden>
       <span class="mode-pill" data-mode-pill hidden></span>
-      <span class="attach-chip" data-attach-chip hidden></span>
+      <span class="attach-chips" data-attach-chips hidden></span>
     </div>
     <div class="composer-main">
       <div class="plus-wrap">
-        <button type="button" class="icon-btn plus-btn" data-plus aria-haspopup="menu" aria-expanded="false" aria-label="Attach image or choose a tool" title="Attach image / tools"></button>
+        <button type="button" class="icon-btn plus-btn" data-plus aria-haspopup="menu" aria-expanded="false" aria-label="Attach files or choose a tool" title="Attach files / tools"></button>
         <div class="plus-menu" data-plus-menu role="menu" hidden>
-          <button type="button" role="menuitem" data-attach>Attach image</button>
+          <button type="button" role="menuitem" data-attach="image">Attach image</button>
+          <button type="button" role="menuitem" data-attach="doc">Attach file / doc</button>
+          <button type="button" role="menuitem" data-attach="zip">Attach ZIP archive</button>
           <button type="button" role="menuitem" data-chip-mode="research" data-chip-prompt="Research: ">Research</button>
           <button type="button" role="menuitem" data-chip-mode="browser" data-chip-prompt="Browser task: ">Browser task</button>
           <button type="button" role="menuitem" data-chip-mode="dev" data-chip-prompt="Build app: ">Build app</button>
@@ -161,7 +163,9 @@
       <button type="button" class="action-btn" data-action aria-label="Voice input"></button>
     </div>
     <p class="composer-note" data-note aria-live="polite"></p>
-    <input type="file" class="sr" data-file accept="image/png,image/jpeg,image/webp" aria-label="Choose an image to attach">
+    <input type="file" class="sr" data-file-image accept="image/png,image/jpeg,image/webp" multiple aria-label="Choose images to attach">
+    <input type="file" class="sr" data-file-doc accept=".pdf,.docx,.xlsx,.pptx,.csv,.tsv,.txt,.md,.markdown,.json,.jsonl,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.go,.rs,.java,.c,.h,.cpp,.hpp,.cs,.php,.sh,.bash,.sql,.r,.swift,.kt,.scala,.pl,.lua,.vue,.svelte,.log,.ini,.cfg,.conf,.properties" multiple aria-label="Choose files or documents to attach">
+    <input type="file" class="sr" data-file-zip accept=".zip,application/zip" multiple aria-label="Choose ZIP archives to attach">
   </form>
 </template>
 <script type="module" src="./app.js"></script>

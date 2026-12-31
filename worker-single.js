@@ -28,6 +28,8 @@ import { encodeChatBundle, decodeChatBundle, encodeChatManifest,
   createHotCache, chatTtlHours, backupKeyOk,
   uploadBundleVerified } from "./src/chat-storage.js";
 import { driveFindByAppProperty } from "./src/limitations.js";
+import { validateFileMeta, verifyMagic, parseZipDirectory, guardZipEntries, kindOf, chunkText, MAX_ATTACHMENTS, MAX_EXTRACTED_CHARS } from "./src/file-parser.js";
+import { encryptFileBytes, decryptFileBytes, fileProviderGate, geminiPdfBody, buildAttachedContext, PDF_CAPABLE_KINDS, sha256HexBytes as fileSha256 } from "./src/file-upload.js";
 import { mergeConversationHistory, extractExplicitFacts, mergeIdentityFacts, asksAboutProfile, PERSONA_PROMPT, denumberCasual, HISTORY_LIMIT } from "./src/conversation.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
@@ -319,6 +321,8 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
     }
     if (entry.image && !VISION_KINDS.includes(p.kind))
       throw Object.assign(new Error("provider kind "+p.kind+" has no image support in router"), { status: 400, latencyMs: 0 });
+    if (entry.pdfBase64 && !PDF_CAPABLE_KINDS.has(p.kind))
+      throw Object.assign(new Error("provider kind "+p.kind+" cannot read PDF natively; PDF needs a trusted PDF-capable free provider (Gemini)"), { status: 400, latencyMs: 0 });
     if (p.kind === "pollinations") {
       if (key) { // gen.pollinations.ai: auth required, spends Quest/paid balance - only with user-configured key
         const r = await fetch("https://gen.pollinations.ai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
@@ -358,7 +362,8 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + entry.model + ":generateContent", {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify(entry.image ? visionMessages("gemini", text, entry.image) : { contents: [{ parts: [{ text }] }] }),
+        body: JSON.stringify(entry.pdfBase64 ? geminiPdfBody(text, entry.pdfBase64)
+          : entry.image ? visionMessages("gemini", text, entry.image) : { contents: [{ parts: [{ text }] }] }),
       });
     } else if (p.kind === "responses") {
       // OpenAI Responses format (aclide): no Chat Completions endpoint.
@@ -555,7 +560,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [] };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -651,6 +656,15 @@ async function ensureSchemaOnce(env) {
     "ALTER TABLE conversations ADD COLUMN hot_pruned_at TEXT",
     "ALTER TABLE conversations ADD COLUMN deleted_at TEXT",
     "CREATE TABLE IF NOT EXISTS chat_drive_manifest(id INTEGER PRIMARY KEY,file_id TEXT,checksum TEXT,revision INTEGER,updated_at TEXT)",
+    // Uploaded files: conversation link, Drive pointer/status, ZIP manifest,
+    // searchable extracted-text chunks (tolerant ALTERs for existing D1).
+    "ALTER TABLE file_index ADD COLUMN conversation_id TEXT",
+    "ALTER TABLE file_index ADD COLUMN drive_file_id TEXT",
+    "ALTER TABLE file_index ADD COLUMN drive_status TEXT",
+    "ALTER TABLE file_index ADD COLUMN manifest TEXT",
+    "CREATE TABLE IF NOT EXISTS file_chunks(id TEXT PRIMARY KEY,file_id TEXT,idx INTEGER,text TEXT,created_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_file_chunks_file ON file_chunks(file_id,idx)",
+    "CREATE INDEX IF NOT EXISTS idx_file_conversation ON file_index(conversation_id,status)",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -922,12 +936,12 @@ async function registerArtifact(env,body){
 // Central D1 index + unified virtual FS over AUTHORIZED locations only
 // (GitHub source, D1 records/small text, Drive after OAuth). Existing
 // personal Drive files are never listed/exposed. Delete/transfer approval-gated.
-const fileRow=(r)=>({id:r.id,name:r.name,logicalPath:r.logical_path,location:r.location,accountId:r.account_id,project:r.project,category:r.category,purpose:r.purpose,type:r.type,sizeBytes:r.size_bytes,contentHash:r.content_hash,tags:JSON.parse(r.tags||"[]"),version:r.version,retention:r.retention,storageClass:r.storage_class,importance:r.importance,taskId:r.task_id,status:r.status,contentText:r.content_text,createdAt:r.created_at,updatedAt:r.updated_at,lastAccessedAt:r.last_accessed_at});
+const fileRow=(r)=>({id:r.id,name:r.name,logicalPath:r.logical_path,location:r.location,accountId:r.account_id,project:r.project,category:r.category,purpose:r.purpose,type:r.type,sizeBytes:r.size_bytes,contentHash:r.content_hash,tags:JSON.parse(r.tags||"[]"),version:r.version,retention:r.retention,storageClass:r.storage_class,importance:r.importance,taskId:r.task_id,status:r.status,contentText:r.content_text,conversationId:r.conversation_id||null,driveFileId:r.drive_file_id||null,driveStatus:r.drive_status||null,manifest:r.manifest?JSON.parse(r.manifest):null,createdAt:r.created_at,updatedAt:r.updated_at,lastAccessedAt:r.last_accessed_at});
 async function listFiles(env){ const rows=await dbAll(env,"SELECT * FROM file_index ORDER BY updated_at DESC LIMIT 2000"); return rows?rows.map(fileRow):memStore.fileIndex; }
 async function saveFile(env,e){ e.updatedAt=nowIso(); e.createdAt=e.createdAt||e.updatedAt; e.lastAccessedAt=e.lastAccessedAt||e.createdAt;
   const i=memStore.fileIndex.findIndex(x=>x.id===e.id); if(i>=0)memStore.fileIndex[i]=e; else memStore.fileIndex.unshift(e);
-  await dbRun(env,"INSERT INTO file_index(id,name,logical_path,location,account_id,project,category,purpose,type,size_bytes,content_hash,tags,version,retention,storage_class,importance,task_id,status,content_text,created_at,updated_at,last_accessed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,logical_path=excluded.logical_path,location=excluded.location,account_id=excluded.account_id,project=excluded.project,category=excluded.category,purpose=excluded.purpose,type=excluded.type,size_bytes=excluded.size_bytes,content_hash=excluded.content_hash,tags=excluded.tags,version=excluded.version,retention=excluded.retention,storage_class=excluded.storage_class,importance=excluded.importance,task_id=excluded.task_id,status=excluded.status,content_text=excluded.content_text,updated_at=excluded.updated_at,last_accessed_at=excluded.last_accessed_at",
-  [e.id,e.name,e.logicalPath,e.location,e.accountId||null,e.project,e.category,e.purpose,e.type,e.sizeBytes,e.contentHash,JSON.stringify(e.tags||[]),e.version,e.retention,e.storageClass,e.importance,e.taskId||null,e.status,e.contentText||null,e.createdAt,e.updatedAt,e.lastAccessedAt]); return e; }
+  await dbRun(env,"INSERT INTO file_index(id,name,logical_path,location,account_id,project,category,purpose,type,size_bytes,content_hash,tags,version,retention,storage_class,importance,task_id,status,content_text,created_at,updated_at,last_accessed_at,conversation_id,drive_file_id,drive_status,manifest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,logical_path=excluded.logical_path,location=excluded.location,account_id=excluded.account_id,project=excluded.project,category=excluded.category,purpose=excluded.purpose,type=excluded.type,size_bytes=excluded.size_bytes,content_hash=excluded.content_hash,tags=excluded.tags,version=excluded.version,retention=excluded.retention,storage_class=excluded.storage_class,importance=excluded.importance,task_id=excluded.task_id,status=excluded.status,content_text=excluded.content_text,updated_at=excluded.updated_at,last_accessed_at=excluded.last_accessed_at,conversation_id=excluded.conversation_id,drive_file_id=excluded.drive_file_id,drive_status=excluded.drive_status,manifest=excluded.manifest",
+  [e.id,e.name,e.logicalPath,e.location,e.accountId||null,e.project,e.category,e.purpose,e.type,e.sizeBytes,e.contentHash,JSON.stringify(e.tags||[]),e.version,e.retention,e.storageClass,e.importance,e.taskId||null,e.status,e.contentText||null,e.createdAt,e.updatedAt,e.lastAccessedAt,e.conversationId||null,e.driveFileId||null,e.driveStatus||null,e.manifest?JSON.stringify(e.manifest).slice(0,100000):null]); return e; }
 async function listFileProjects(env){ const rows=await dbAll(env,"SELECT * FROM file_projects ORDER BY updated_at DESC");
   return rows?rows.map(r=>({id:r.id,name:r.name,objective:r.objective,progress:r.progress,nextSteps:r.next_steps,status:r.status,createdAt:r.created_at,updatedAt:r.updated_at})):memStore.fileProjects; }
 async function saveFileProject(env,pr){ pr.id=pr.id||"proj_"+slugify(pr.name); pr.updatedAt=nowIso(); pr.createdAt=pr.createdAt||pr.updatedAt;
@@ -955,6 +969,147 @@ async function organizeFile(env,body){
     storageClass:cls.storageClass,importance:cls.importance,taskId:body.taskId||null,status:"active",contentText:texty?content:null});
   await logEvent(env,"file_organized",e.logicalPath+" -> "+e.location);
   return {entry:e,classification:cls,storageDecision:reg.decision,admission:reg.admission};
+}
+
+
+// ---- Uploaded files (file/document/ZIP): client extracts text in RAM,
+// Worker verifies magic bytes + ZIP guards, encrypts original for Drive,
+// indexes metadata/chunks in D1. Drive status is honest: "saved" only
+// after Drive confirms; queue payload cap means large originals are
+// needs_payload (re-upload) rather than silently held. Rs 0.
+const publicUpload = (e) => e ? ({ id:e.id, name:e.name, type:e.type, kind:kindOf(e.name),
+  sizeBytes:e.sizeBytes, contentHash:e.contentHash, status:e.status,
+  conversationId:e.conversationId||null, driveStatus:e.driveStatus||"unknown",
+  driveSaved:e.driveStatus==="saved", manifest:e.manifest||null,
+  hasText:Boolean(e.contentText), createdAt:e.createdAt, updatedAt:e.updatedAt }) : null;
+async function saveFileChunks(env, fileId, text) {
+  const chunks = chunkText(String(text || "").slice(0, MAX_EXTRACTED_CHARS));
+  memStore.fileChunks = memStore.fileChunks.filter(c => c.fileId !== fileId);
+  await dbRun(env, "DELETE FROM file_chunks WHERE file_id=?", [fileId]);
+  for (const [i, t] of chunks.entries()) {
+    const row = { id: uid("fchunk"), fileId, idx: i, text: t, createdAt: nowIso() };
+    memStore.fileChunks.push(row);
+    await dbRun(env, "INSERT INTO file_chunks(id,file_id,idx,text,created_at) VALUES(?,?,?,?,?)",
+      [row.id, fileId, i, t, row.createdAt]);
+  }
+  return chunks.length;
+}
+async function handleFileUpload(env, body) {
+  const name = String(body.name || "").slice(0, 200);
+  const b64data = typeof body.contentBase64 === "string" ? body.contentBase64 : "";
+  if (!b64data) return { error: "contentBase64 required", status: 400 };
+  if (b64data.length > 14_000_000) return { error: "file too large: max 10MB per file", status: 413 };
+  let bytes;
+  try { bytes = unb64(b64data); } catch { return { error: "invalid base64 content", status: 400 }; }
+  const meta = validateFileMeta({ name, size: bytes.length });
+  if (!meta.ok) return { error: meta.error, status: 400 };
+  const magic = verifyMagic(name, bytes);
+  if (!magic.ok) return { error: magic.error, status: 400 };
+  let manifest = Array.isArray(body.manifest) ? body.manifest.slice(0, 200) : null;
+  if (meta.kind === "zip" || ["docx","xlsx","pptx"].includes(meta.kind)) {
+    let entries;
+    try { entries = parseZipDirectory(bytes); }
+    catch (e) { return { error: e.message, status: 400 }; }
+    const guard = guardZipEntries(entries);
+    if (!guard.ok) return { error: guard.error, status: 400 };
+    const names = new Set(entries.map(e => e.name));
+    const need = { docx: "word/document.xml", xlsx: "xl/workbook.xml", pptx: "ppt/presentation.xml" }[meta.kind];
+    if (need && !names.has(need))
+      return { error: `Invalid ${meta.kind.toUpperCase()}: ${need} missing.`, status: 400 };
+    if (meta.kind === "zip")
+      manifest = entries.map(e => ({ name: e.name, size: e.size, isDir: e.isDir }));
+  }
+  const hash = await fileSha256(bytes);
+  const existing = (await listFiles(env)).find(e => e.contentHash === hash && e.status !== "deleted");
+  const extracted = typeof body.extractedText === "string"
+    ? body.extractedText.slice(0, MAX_EXTRACTED_CHARS) : null;
+  if (existing) {
+    if (body.conversationId && !existing.conversationId) {
+      existing.conversationId = String(body.conversationId).slice(0, 100);
+      await saveFile(env, existing);
+    }
+    return { ok: true, deduped: true, file: publicUpload(existing),
+      note: "Exact hash duplicate: existing copy reused, no second upload." };
+  }
+  const admission = admissionCheck(await listFiles(env), await listStorageAccounts(env),
+    { sizeBytes: bytes.length, project: "uploads", status: "active", location: "google-drive" },
+    { justification: body.justification, approved: body.storageApproved === true });
+  if (["block","approval-required","justification-required"].includes(admission.verdict))
+    return { error: "storage-first policy: " + admission.why, status: 409, admission };
+  const cls = classifyArtifact({ name, type: body.type || "" });
+  const entry = { id: uid("file"), name,
+    logicalPath: logicalPath({ project: "uploads", category: cls.category, name }),
+    location: "google-drive", accountId: null, project: "uploads",
+    category: cls.category, purpose: "uploaded file", type: String(body.type || meta.kind).slice(0, 100),
+    sizeBytes: bytes.length, contentHash: hash, tags: [cls.category, meta.kind],
+    version: 1, retention: "permanent", storageClass: "Active", importance: "normal",
+    taskId: null, status: "active", contentText: extracted,
+    conversationId: body.conversationId ? String(body.conversationId).slice(0, 100) : null,
+    driveFileId: null, driveStatus: "pending", manifest };
+  await saveFile(env, entry);
+  const chunkCount = extracted ? await saveFileChunks(env, entry.id, extracted) : 0;
+  if (body.entityId) {
+    const link = { id: uid("elink"), entityId: String(body.entityId).slice(0, 100),
+      targetType: "file", targetId: entry.id, relation: "attached", createdAt: nowIso() };
+    memStore.entityLinks.unshift(link);
+    await dbRun(env, "INSERT OR IGNORE INTO entity_links(id,entity_id,target_type,target_id,relation,created_at) VALUES(?,?,?,?,?,?)",
+      [link.id, link.entityId, link.targetType, link.targetId, link.relation, link.createdAt]);
+  }
+  // Encrypted Drive save. Honest states: saved (Drive confirmed),
+  // queued_needs_payload (Drive unavailable; original NOT held, extracted
+  // text + metadata indexed; re-upload after Drive returns), failed.
+  let driveNote;
+  try {
+    if (oauthBlocked(env) || !driveConfig(env).configured)
+      throw Object.assign(new Error("drive not configured/blocked"), { code: "drive_unavailable" });
+    const sealed = await encryptFileBytes(bytes, env.NEXUS_BACKUP_KEY,
+      { name, type: entry.type });
+    const up = await driveUpload(env, {
+      name: "nexus-file-" + hash.slice(0, 16) + ".enc.json",
+      bytes: sealed.bytes, mimeType: "application/json", project: "nexus-files",
+      appProperties: { nexusFileId: entry.id, nexusFileSha256: hash } });
+    entry.driveFileId = up.file.id; entry.driveStatus = "saved";
+    driveNote = up.deduped ? "Encrypted original already in Drive (deduped by hash)."
+      : "Encrypted original saved to Google Drive.";
+  } catch (e) {
+    entry.driveStatus = "queued_needs_payload";
+    try { await enqueueDrive(env, "upload",
+      { name: "nexus-file-" + hash.slice(0, 16) + ".enc.json", sha256: hash,
+        mimeType: "application/json", project: "nexus-files",
+        note: "uploaded file " + entry.id + "; original needs re-upload, queue holds metadata only" },
+      "file upload drive unavailable: " + String(e.message || e).slice(0, 120)); } catch {}
+    driveNote = "Not saved to Drive yet (" + String(e.message || e).slice(0, 120) +
+      "). Extracted text and metadata are indexed; re-upload the original after Drive is back.";
+  }
+  await saveFile(env, entry);
+  await logEvent(env, "file_uploaded", entry.id + " " + meta.kind + " " + bytes.length + "B drive=" + entry.driveStatus);
+  return { ok: true, file: publicUpload(entry), chunks: chunkCount, admission,
+    driveNote, persistence: persistence(env) };
+}
+// Resolve attached file ids (this turn + earlier files in the thread) to
+// prompt context. PDF bytes come from encrypted Drive copy when needed.
+async function resolveAttachedFiles(env, body) {
+  const ids = [...new Set((Array.isArray(body?.fileIds) ? body.fileIds : [])
+    .map(x => String(x).slice(0, 100)))].slice(0, MAX_ATTACHMENTS);
+  const all = await listFiles(env);
+  let picked = ids.map(id => all.find(e => e.id === id && e.status !== "deleted")).filter(Boolean);
+  if (!picked.length && body?.conversationId)
+    picked = all.filter(e => e.conversationId === body.conversationId && e.status !== "deleted")
+      .slice(0, MAX_ATTACHMENTS);
+  const files = [];
+  for (const e of picked) {
+    const f = { id: e.id, name: e.name, type: e.type, kind: kindOf(e.name),
+      text: e.contentText || null, pdfBase64: null, driveStatus: e.driveStatus };
+    if (f.kind === "pdf" && e.driveFileId && driveConfig(env).configured && !oauthBlocked(env)) {
+      try {
+        const dl = await driveDownload(env, e.driveFileId);
+        const dec = await decryptFileBytes(dl.bytes, env.NEXUS_BACKUP_KEY);
+        f.pdfBase64 = b64(dec.bytes);
+      } catch { f.note = "PDF original could not be loaded from Drive for this turn."; }
+    }
+    files.push(f);
+  }
+  return files;
 }
 
 // --- semantic cache + devices (brain.js) ---
@@ -1210,7 +1365,7 @@ async function reconcileBrowserTask(env, task) {
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
   const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
-  const cacheCheck = (opts.image || opts.noFallback) ? { ok:false } : cacheable(messages, opts); // explicit test never cache-served
+  const cacheCheck = (opts.image || opts.noFallback || opts.hasFiles || opts.pdfBase64) ? { ok:false } : cacheable(messages, opts); // explicit test never cache-served
   if (cacheCheck.ok && !containsSecret(promptOnly)) {
     const hit = cacheLookup(await cacheEntries(env), promptOnly);
     if (hit) { cacheHits++; await dbRun(env,"UPDATE semantic_cache SET hits=hits+1 WHERE id=?",[hit.entry.id]);
@@ -1239,12 +1394,14 @@ export async function modelChat(env, messages, opts = {}) {
     ranked = opts.noFallback ? [entry]
       : [entry, ...ranked.filter((m) => !(m.model === opts.model && m.provider === hit.provider))];
   }
+  if (opts.pdfBase64) ranked = ranked.filter(e => PDF_CAPABLE_KINDS.has(PROVIDERS[e.provider].kind));
+  if (opts.hasFiles) ranked = ranked.filter(e => fileProviderGate(e.provider).allowed);
   const simulate429 = new Set(opts.simulate?.rateLimitProviders || []);
   const attempts = []; const startedAll = Date.now();
   for (const entry of ranked) {
     const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
     if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
-    const wg1 = providerAllowed(entry.provider, { sensitive: opts.sensitive, text: promptText, complexity: cx.complexity, taskType, allowWeakCrowdsourced: opts.allowWeakCrowdsourced });
+    const wg1 = providerAllowed(entry.provider, { sensitive: opts.sensitive || opts.hasFiles, text: promptText, complexity: cx.complexity, taskType, allowWeakCrowdsourced: opts.hasFiles ? false : opts.allowWeakCrowdsourced });
     if (!wg1.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg1.reason }); continue; }
     if (PROVIDERS[entry.provider].optIn && opts[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
     const u = usageFor(entry.provider, entry.model);
@@ -1252,7 +1409,7 @@ export async function modelChat(env, messages, opts = {}) {
     u.requests++; u.lastUsedAt = nowIso();
     try {
       if (simulate429.has(entry.provider)) throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-      const out = await callModel({ ...entry, tools: opts.tools, image: opts.image }, key, compressed.messages, env);
+      const out = await callModel({ ...entry, tools: opts.tools, image: opts.image, pdfBase64: opts.pdfBase64 }, key, compressed.messages, env);
       recordHealth(entry.provider, true, out.latencyMs);
       u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
@@ -1261,7 +1418,7 @@ export async function modelChat(env, messages, opts = {}) {
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       const structured = validateStructured(out.text, opts.schema);
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
-      if (!opts.image && !opts.noFallback) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
+      if (!opts.image && !opts.noFallback && !opts.hasFiles && !opts.pdfBase64) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, explicit: Boolean(opts.noFallback), fallback: !opts.noFallback, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
         verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text, role: opts.role || "worker",
@@ -1967,12 +2124,16 @@ export async function runAgent(env, task, opts = {}) {
         learningPrompt(await listLearnings(env), "task").prompt + "\n" + personal.prompt +
         (/profile|memory|critic|schedule|workflow|brain|google|calendar|gmail|extension|bridge|subsystem/i.test(task.goal)
           ? "\n" + subsystemStatusPrompt(await v2Status(env)) : "") +
-        (perfection ? "\nAcceptance criteria: " + criteria.map(c => c.check).join("; ") : "");
+        (perfection ? "\nAcceptance criteria: " + criteria.map(c => c.check).join("; ") : "") +
+        (opts.attachedCtx?.systemNote ? "\n" + opts.attachedCtx.systemNote : "");
       const msgs = [{ role: "system", content: sys },
         { role: "user", content: (repairContext || "Goal: " + task.goal) +
+          (opts.attachedCtx?.userBlock ? "\n" + opts.attachedCtx.userBlock : "") +
           "\nObservations: " + JSON.stringify(observations.filter((o) => o.tool !== "device_gmail_search")).slice(0, 8000) }];
       const out = await modelChat(env, msgs, { taskType: "tool", role: perfection ? "plan" : "worker",
-        simulate: opts.simulate, sensitive: opts.sensitive, allowCrowdsourced: opts.allowCrowdsourced });
+        simulate: opts.simulate, sensitive: opts.sensitive || opts.hasFiles,
+        allowCrowdsourced: opts.hasFiles ? false : opts.allowCrowdsourced,
+        hasFiles: Boolean(opts.hasFiles), pdfBase64: opts.pdfBase64 });
       if (!out.ok) { task.status = "checkpoint"; task.result = { error: out.error, attempts: out.attempts,
           recovery: recoveryPlan(out.attempts?.some(a=>a.status==="rate_limited") ? {status:429,message:"rate limited"} : out.error) };
         await record("checkpoint", "all free providers unavailable, resume after quota reset", { attempts: out.attempts }); return task; }
@@ -3744,7 +3905,9 @@ export default {
               note:"durable Workflow execution; poll task/Activity or subscribe to /api/brain/ws"},
               persistence:persistence(env)},202);
           }
-          const done = await runAgent(env, task, { maxSteps: task.maxSteps, simulate: body.simulate, approvalId: body.approvalId, sensitive: body.sensitive, allowCrowdsourced: body.allowCrowdsourced, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs, perfection: body.perfection, schema: body.schema, complexity: body.complexity });
+          const taskFiles = await resolveAttachedFiles(env, body);
+          const taskCtx = buildAttachedContext(taskFiles);
+          const done = await runAgent(env, task, { maxSteps: task.maxSteps, simulate: body.simulate, approvalId: body.approvalId, sensitive: body.sensitive || taskFiles.length > 0, allowCrowdsourced: taskFiles.length ? false : body.allowCrowdsourced, hasFiles: taskFiles.length > 0, attachedCtx: taskCtx, pdfBase64: taskFiles.find(f => f.kind === "pdf" && f.pdfBase64)?.pdfBase64, browserWaitMs: body.browserWaitMs, browserPollMs: body.browserPollMs, perfection: body.perfection, schema: body.schema, complexity: body.complexity });
           await learnFromMessage(env, task.goal, {context:"task"});
           await recordOutcomeLearning(env,{ok:done.status==="completed",task:task.goal,strategy:done.layer,context:"task"});
           return json(request,{ok:true,task:done,persistence:persistence(env)}); }
@@ -4269,6 +4432,41 @@ export default {
       }
 
       if (seg[1] === "files") {
+        // Uploaded files API (authenticated above, fail-closed).
+        if(seg[2]==="upload"&&request.method==="POST"){
+          const r=await handleFileUpload(env,body);
+          return json(request,r.error?{ok:false,...r}:{...r},r.status||200); }
+        if(!seg[2]&&request.method==="GET"){
+          const q=Object.fromEntries(url.searchParams);
+          let rows=(await listFiles(env)).filter(e=>e.status!=="deleted");
+          if(q.conversationId) rows=rows.filter(e=>e.conversationId===q.conversationId);
+          return json(request,{ok:true,files:rows.slice(0,100).map(publicUpload),
+            limits:{maxFileBytes:10000000,maxImageBytes:1500000,maxAttachments:5},
+            note:"driveSaved is true only after Google Drive confirms the encrypted upload"}); }
+        const RESERVED_FILES=new Set(["status","tree","recent","search","projects","organize","organize-plan","archive-suggest","demo","entries","upload"]);
+        if(seg[2]&&!RESERVED_FILES.has(seg[2])&&seg[3]==="link"&&request.method==="POST"){
+          const e=(await listFiles(env)).find(x=>x.id===seg[2]);
+          if(!e||e.status==="deleted") return json(request,{ok:false,error:"file not found"},404);
+          if(body.conversationId) e.conversationId=String(body.conversationId).slice(0,100);
+          await saveFile(env,e);
+          return json(request,{ok:true,file:publicUpload(e)}); }
+        if(seg[2]&&!RESERVED_FILES.has(seg[2])&&!seg[3]){
+          const e=(await listFiles(env)).find(x=>x.id===seg[2]);
+          if(!e||e.status==="deleted") return json(request,{ok:false,error:"file not found"},404);
+          if(request.method==="GET"){
+            const rows=await dbAll(env,"SELECT idx,text FROM file_chunks WHERE file_id=? ORDER BY idx",[e.id]);
+            const chunks=rows?rows.map(r=>r.text):memStore.fileChunks.filter(c=>c.fileId===e.id).sort((a,b)=>a.idx-b.idx).map(c=>c.text);
+            return json(request,{ok:true,file:publicUpload(e),
+              extractedText:e.contentText||null,chunks:chunks.length,
+              note:e.driveStatus==="saved"?"Encrypted original in Google Drive; text hydrated from D1 index."
+                :"Original not in Drive yet; extracted text hydrated from D1 index."}); }
+          if(request.method==="DELETE"){
+            const gate=await approvalGate(env,null,"file_delete",e.id+" "+e.name,body.approvalId);
+            if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"delete needs approval; approved delete is soft tombstone, Drive original is not erased by this call"},403);
+            e.status="deleted"; e.contentText=null; await saveFile(env,e);
+            await saveFileChunks(env,e.id,"");
+            return json(request,{ok:true,deleted:e.id,soft:true,note:"tombstoned in index; encrypted Drive original retained until owner deletes it in Drive"}); }
+        }
         const entries=await listFiles(env); const projects=await listFileProjects(env);
         const accounts=await listStorageAccounts(env);
         const capacity=accounts.filter(a=>a.authorized).reduce((s,a)=>s+(a.verifiedAvailableBytes||0),0);
@@ -4342,7 +4540,7 @@ export default {
             if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"never permanently delete without approval; approved delete is soft tombstone"},403);
             e.status="deleted"; await saveFile(env,e); return json(request,{ok:true,deleted:e.id,soft:true}); }
         }
-        return json(request,{ok:false,error:"unknown files route",routes:["GET /api/files/status|tree|recent|search|projects|projects/:id/overview|organize-plan","POST /api/files/projects|organize|archive-suggest|demo","GET /api/files/entries/:id|preview|versions","POST /api/files/entries/:id/version|move|archive|transfer","DELETE /api/files/entries/:id (approval)"]},404);
+        return json(request,{ok:false,error:"unknown files route",routes:["POST /api/files/upload","GET /api/files","GET /api/files/:id","DELETE /api/files/:id (approval)","GET /api/files/status|tree|recent|search|projects|projects/:id/overview|organize-plan","POST /api/files/projects|organize|archive-suggest|demo","GET /api/files/entries/:id|preview|versions","POST /api/files/entries/:id/version|move|archive|transfer","DELETE /api/files/entries/:id (approval)"]},404);
       }
 
       if (seg[1] === "engine" && seg[2] === "telemetry" && request.method === "GET")
@@ -4620,7 +4818,7 @@ export default {
         const text = tier1Save.text || tier1Save.error;
         if (body?.conversationId) await persistChatTurn(env, ctx, body.conversationId,
           messages, text, "deterministic", "tier1-profile-save");
-        if (body?.stream === true) {
+      if (body?.stream === true) {
           const payload = "event: delta\ndata: " + JSON.stringify({ text }) +
             "\n\nevent: done\ndata: " + JSON.stringify({ ok: tier1Save.ok,
               provider: "deterministic", model: "tier1-profile-save", text,
@@ -4660,8 +4858,38 @@ export default {
         ? "Backend persistence confirmed: saved " + factCapture.facts.map(f => f.text).join("; ") +
           " to owner_profile/explicit memory. You may truthfully acknowledge this save."
         : "";
-      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt].filter(Boolean).join("\n");
-      const withLearning = sysParts ? [{role:"system",content:sysParts}, ...messages] : messages;
+      // Attached files: untrusted-data wrapped context, trusted providers
+      // only, PDF native only on PDF-capable kinds. Follow-ups resolve
+      // earlier thread files from D1/Drive by conversationId.
+      const attachedFiles = await resolveAttachedFiles(env, body);
+      for (const a of (Array.isArray(body?.attachments) ? body.attachments.slice(0, MAX_ATTACHMENTS) : [])) {
+        if (!a || typeof a !== "object") continue;
+        const hit = attachedFiles.find(f => f.id && a.fileId && f.id === a.fileId);
+        const inline = { id: a.fileId || null, name: String(a.name || "file").slice(0,200),
+          type: String(a.type || "").slice(0,100), kind: kindOf(a.name || ""),
+          text: typeof a.text === "string" ? a.text.slice(0, MAX_EXTRACTED_CHARS) : null,
+          pdfBase64: null };
+        if (inline.kind === "pdf" && typeof a.pdfBase64 === "string" &&
+            a.pdfBase64.length <= 14_000_000) {
+          try { const head = unb64(a.pdfBase64.slice(0, 16));
+            if (String.fromCharCode(...head.subarray(0,5)) === "%PDF-") inline.pdfBase64 = a.pdfBase64;
+          } catch {}
+        }
+        if (hit) { if (inline.pdfBase64) hit.pdfBase64 = inline.pdfBase64;
+          if (!hit.text && inline.text) hit.text = inline.text; }
+        else if (attachedFiles.length < MAX_ATTACHMENTS) attachedFiles.push(inline);
+      }
+      const hasFiles = attachedFiles.length > 0;
+      const pdfFile = attachedFiles.find(f => f.kind === "pdf" && f.pdfBase64);
+      const pdfUnreadable = attachedFiles.find(f => f.kind === "pdf" && !f.pdfBase64);
+      const attachedCtx = buildAttachedContext(attachedFiles);
+      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt,
+        attachedCtx.systemNote,
+        pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
+      ].filter(Boolean).join("\n");
+      const messagesWithFiles = attachedCtx.userBlock
+        ? [...messages, { role: "user", content: attachedCtx.userBlock }] : messages;
+      const withLearning = sysParts ? [{role:"system",content:sysParts}, ...messagesWithFiles] : messagesWithFiles;
       const compressed = compressMessages(withLearning);
       const sendMessages = compressed.messages;
       await refreshRegistry(env); await loadRouterSettings(env);
@@ -4682,6 +4910,13 @@ export default {
         ranked = [...ranked.filter((m) => m.provider === body.provider),
                   ...ranked.filter((m) => m.provider !== body.provider)];
       }
+      if (pdfFile && (body?.provider || body?.model)) {
+        const chosen = ranked[0];
+        if (chosen && !PDF_CAPABLE_KINDS.has(PROVIDERS[chosen.provider].kind))
+          return json(request, { ok: false, error: "Selected model cannot read PDF natively. Switch routing to Auto or a Gemini free model for PDF attachments; nothing was sent to a crowdsourced provider." }, 400);
+      }
+      if (pdfFile) ranked = ranked.filter(e => PDF_CAPABLE_KINDS.has(PROVIDERS[e.provider].kind));
+      if (hasFiles) ranked = ranked.filter(e => fileProviderGate(e.provider).allowed);
       if (body?.stream === true) {
         // SSE: real deltas for OpenAI-compatible providers; honest
         // single-response fallback for others. 429 failover is surfaced
@@ -4696,7 +4931,7 @@ export default {
               for (const entry of ranked) {
                 const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
                 if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "no key configured" }); continue; }
-                const wg = weakProviderGate(entry.provider, { sensitive: body?.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: body?.allowWeakCrowdsourced });
+                const wg = weakProviderGate(entry.provider, { sensitive: body?.sensitive || hasFiles, complexity: cx.complexity, taskType, allowWeakCrowdsourced: hasFiles ? false : body?.allowWeakCrowdsourced });
                 if (!wg.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg.reason }); continue; }
                 if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required" }); continue; }
                 const u = usageFor(entry.provider, entry.model);
@@ -4706,14 +4941,16 @@ export default {
                 try {
                   let out;
                   try {
-                    out = await callModelStream({ ...entry, tools: toolDefinitions() }, key, sendMessages, env,
+                    out = pdfFile ? await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile.pdfBase64 }, key, sendMessages, env)
+                      : await callModelStream({ ...entry, tools: toolDefinitions() }, key, sendMessages, env,
                       d => emit("delta", { text: d }));
                   } catch (e) {
                     if (!e.unsupportedStream) throw e;
                     emit("status", { text: `${entry.provider} does not stream; waiting for its full reply...` });
-                    out = await callModel({ ...entry, tools: toolDefinitions() }, key, sendMessages, env);
+                    out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64 }, key, sendMessages, env);
                     emit("delta", { text: out.text });
                   }
+                  if (pdfFile && out.text) emit("delta", { text: out.text });
                   recordHealth(entry.provider, true, out.latencyMs);
                   u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst;
                   u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
@@ -4758,7 +4995,7 @@ export default {
         return new Response(stream, { headers: { "content-type": "text/event-stream",
           "cache-control": "no-cache", ...corsHeaders(request) } });
       }
-      if (!body?.conversationId && !body?.tools && !body?.schema && !body?.model) {
+      if (!hasFiles && !body?.conversationId && !body?.tools && !body?.schema && !body?.model) {
         const cc = cacheable(messages, body||{});
         if (cc.ok && !containsSecret(chatText)) { const hit = cacheLookup(await cacheEntries(env), chatText);
           if (hit) { cacheHits++; return json(request,{ok:true,cached:true,similarity:hit.similarity,provider:hit.entry.provider,
@@ -4771,7 +5008,7 @@ export default {
       for (const entry of ranked) {
         const key = PROVIDERS[entry.provider].env ? env[PROVIDERS[entry.provider].env] : null;
         if (!configured(env, entry.provider)) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: PROVIDERS[entry.provider].binding ? "env.AI binding missing" : "no key configured" }); continue; }
-        const wg2 = weakProviderGate(entry.provider, { sensitive: body?.sensitive, complexity: cx.complexity, taskType, allowWeakCrowdsourced: body?.allowWeakCrowdsourced });
+        const wg2 = weakProviderGate(entry.provider, { sensitive: body?.sensitive || hasFiles, complexity: cx.complexity, taskType, allowWeakCrowdsourced: hasFiles ? false : body?.allowWeakCrowdsourced });
         if (!wg2.allowed) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: wg2.reason }); continue; }
         if (PROVIDERS[entry.provider].optIn && body?.[PROVIDERS[entry.provider].optIn] !== true) { attempts.push({ provider: entry.provider, model: entry.model, status: "skipped", error: "opt-in required: " + PROVIDERS[entry.provider].optIn }); continue; }
         const u = usageFor(entry.provider, entry.model);
@@ -4780,7 +5017,7 @@ export default {
         try {
           if (simulate429.has(entry.provider)) // controlled test: no real request spent
             throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-          let out = await callModel({ ...entry, tools: toolDefinitions() }, key, sendMessages, env);
+          let out = await callModel({ ...entry, tools: toolDefinitions(), pdfBase64: pdfFile?.pdfBase64 }, key, sendMessages, env);
           // Chat tool loop: execute allowlisted calls, approval-gated writes
           // return needsApproval instead of executing. Max 3 rounds.
           for (let round = 0; round < 3; round++) {
@@ -4827,7 +5064,7 @@ export default {
               messages, enforced.text, entry.provider, entry.model);
             await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
           }
-          if (!body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
+          if (!hasFiles && !body?.conversationId) await cacheStore(env, messages.filter(m=>m.role==="user").slice(-1)[0]?.content||"", {text:enforced.text,provider:entry.provider,model:entry.model});
           return json(request, { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
             verification: verifyResponse(chatText, enforced.text, {schema:body?.schema}), selectiveVerification: await selectiveVerify(chatText, enforced.text, { complexity: cx.complexity, taskType }), structured: body?.schema?structured:{skipped:true},
             provider: entry.provider, model: entry.model, servedModel: out.servedModel, conversationId: body?.conversationId || null, sync, persistence: persistence(env),
