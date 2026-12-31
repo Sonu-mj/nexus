@@ -1,4 +1,6 @@
 # Changelog
+## 2026-12-31 production stabilization
+Blaze disabled (legacy full-access key unrevocable), backup key-check canary, storage integrity/allocation, execution classification, release gate docs/scripts. Tests 193/193, Rs 0. See STABILIZATION.md.
 ## 2026-12-31 extension maintenance v1.4.0
 Stable action library protocol v1, compatibility heartbeat, pairing-safe migrations, optional permissions, signed verified Update-Nexus.ps1 with rollback, dashboard compatibility detail. Tests 185/185, Rs 0.
 ## 2026-12-31 browser intent

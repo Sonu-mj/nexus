@@ -14,6 +14,7 @@ import { parseBrowserIntent, parseJobObservation, browserFinalText } from "./src
 import { parseGmailIntent, parseGmailObservation, verifyGmailResult, gmailFinalText } from "./src/gmail-workflow.js";
 import { LATEST_EXTENSION, compareVersions, RELOAD_STEPS } from "./src/extension-update.js";
 import { PROTOCOL_VERSION, ACTION_LIBRARY_VERSION, SUPPORTED_ACTIONS, normalizeHeartbeat, jobCompatibility, classifyChange } from "./src/extension-protocol.js";
+import { DISABLED_PROVIDERS, providerDisabled, backupKeyReport, classifyExecution, EXECUTION_AVAILABILITY, storageIntegrity, RELEASE_GATE } from "./src/stabilization.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -36,7 +37,7 @@ const PROVIDERS = {
   freemodel: { env: "FREEMODEL_API_KEY", kind: "openai", endpoint: "https://freemodel.in/v1/chat/completions", quotaReset: "30-day cycle (manual Claim)", quota: "Free plan 1,000,000 tokens/30 days, 30 RPM, 400K TPM, no card; Telegram verification required" },
   nabh: { env: "NABH_API_KEY", kind: "openai", endpoint: "https://api.nabh.cloud/v1/chat/completions", quotaReset: "monthly", quota: "Free plan 50 credits on signup + 50/month, 5 RPM, 500/day, no card; GPT-OSS 20B only" },
   meldport: { env: "MELDPORT_API_KEY", kind: "openai", endpoint: "https://api.meldport.com/v1/chat/completions", quotaReset: "00:00 UTC on 1st of month", quota: "Eligible accounts 3,000,000 free tokens/month shared across :free models; wallet fallback MUST stay off on account and key" },
-  blaze: { env: "BLAZE_API_KEY", kind: "openai", endpoint: "https://api.blazeapi.org/paid/v1/chat/completions", quotaReset: "daily", quota: "Free account 1,000,000 tokens/day on free/* models, 10 RPM, Google verification, no card; base URL is /paid/v1 even on Free per official docs" },
+  blaze: { env: "BLAZE_API_KEY", disabled: true, kind: "openai", endpoint: "https://api.blazeapi.org/paid/v1/chat/completions", quotaReset: "daily", quota: "Free account 1,000,000 tokens/day on free/* models, 10 RPM, Google verification, no card; base URL is /paid/v1 even on Free per official docs" },
   jamai: { env: "JAMAI_API_KEY", kind: "openai", endpoint: "https://api.jamaibase.com/api/v1/chat/completions", quotaReset: "monthly", quota: "Free plan ELLM-hosted chat tokens/month shared per organization (3M reported), no card; PAT + X-PROJECT-ID required" },
   dreamprompting: { env: "DREAMPROMPTING_API_KEY", kind: "openai", endpoint: "https://dreamprompting.com/api/v1/chat/completions", quotaReset: "rolling 24h", quota: "Free account 5,000 requests + 500,000 tokens/24h, 100 req/min/IP, Google sign-in, no card" },
   aclide: { env: "ACLIDE_API_KEY", kind: "responses", endpoint: "https://aclide.com/v1/responses", quotaReset: "5-hour session / week / month meters", quota: "Free EUR 0, no card, 1 API key, 20 RPM, API quota per 5h/week/month, max answer 8192 tokens, 3 images/request; at limit requests refused, nothing billed" },
@@ -254,7 +255,7 @@ export async function refreshRegistry(env, force = false) {
     const d = await fetchJson("https://api.meldport.com/v1/models", { Authorization: "Bearer " + cleanKey(env.MELDPORT_API_KEY) });
     (d.data || []).forEach((m) => add("meldport", m.id, { context_length: m.context_length || m.context, pricing: m.pricing }));
   })().catch((e) => errors.meldport = e.message));
-  if (env.BLAZE_API_KEY) jobs.push((async () => {
+  if (env.BLAZE_API_KEY && !providerDisabled("blaze")) jobs.push((async () => {
     const d = await fetchJson("https://api.blazeapi.org/paid/v1/models", { Authorization: "Bearer " + cleanKey(env.BLAZE_API_KEY) });
     (d.data || []).forEach((m) => add("blaze", m.id, { context_length: m.context_window || m.context_length, pricing: m.pricing, tags: m.tags }));
   })().catch((e) => errors.blaze = e.message));
@@ -279,6 +280,7 @@ export async function refreshRegistry(env, force = false) {
 export function registryModels() { return registry.models; }
 function configured(env, provider) {
   const p = PROVIDERS[provider];
+  if (p.disabled || providerDisabled(provider)) return false; // stabilization: e.g. Blaze legacy key
   if (p.keyless || p.optionalKey) return true;
   if (p.optInEnv && !(env && env[p.optInEnv] === "1")) return false;
   return p.binding ? Boolean(env && env[p.binding]) : Boolean(env && env[p.env]);
@@ -307,7 +309,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const w = WEIGHTS[taskType] || WEIGHTS.general;
   const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
-    .filter((m) => m.free && isVerifiedFree(m.provider, m.model))
+    .filter((m) => m.free && !providerDisabled(m.provider) && isVerifiedFree(m.provider, m.model))
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
     .map((m) => {
       const u = usageFor(m.provider, m.model);
@@ -331,6 +333,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
 }
 
 export function assertFree(provider, model) {
+  if (providerDisabled(provider)) throw new Error("provider disabled: " + provider + " - " + providerDisabled(provider).reason);
   if (!isVerifiedFree(provider, model))
     throw new Error("zero-cost guard blocked non-free model " + provider + ":" + model);
   const hit = registry.models.find((m) => m.provider === provider && m.model === model && m.free)
@@ -485,8 +488,8 @@ function providerStatus(env) {
     });
     const anyCooling = models.some((m) => m.cooldown);
     const conf = configured(env, id);
-    return { id, keyConfigured: conf, connection: conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
-      health: !conf ? "unknown" : anyCooling ? "cooldown" : "ok",
+    return { id, keyConfigured: conf, disabled: Boolean(providerDisabled(id)), disabledReason: providerDisabled(id)?.reason || null, connection: providerDisabled(id) ? "disabled - " + providerDisabled(id).reason : conf ? "connected" : (PROVIDERS[id].binding ? "not connected - env.AI binding missing" : "not connected - no key"),
+      health: providerDisabled(id) ? "disabled" : !conf ? "unknown" : anyCooling ? "cooldown" : "ok",
       quota: PROVIDERS[id].quota, quotaReset: PROVIDERS[id].quotaReset, freeEvidence: FREE_EVIDENCE[id], modelCount: models.length, models };
   });
 }
@@ -541,7 +544,7 @@ export const FREELLMAPI_REGISTRY = [
   ["freemodel","integrated","FREEMODEL_API_KEY secret, OpenAI-compatible https://freemodel.in/v1, six free-plan models only, 1M tokens/30d, live tested 2026-12-30"],
   ["nabh","integrated-tested-live","NABH_API_KEY secret, OpenAI-compatible https://api.nabh.cloud/v1, free plan GPT-OSS 20B only; live test 2026-12-30 NEXUS OK 1264ms"],
   ["meldport","integrated-tested-live","MELDPORT_API_KEY secret, OpenAI-compatible https://api.meldport.com/v1, :free aliases only, 3M free tokens/month shared, wallet fallback must stay off"],
-  ["blaze","integrated-tested-live","BLAZE_API_KEY secret, OpenAI-compatible https://api.blazeapi.org/paid/v1 (official base even on Free), free/* chat models only, 1M tokens/day 10 RPM no card"],
+  ["blaze","disabled-security","BLAZE_API_KEY secret, OpenAI-compatible https://api.blazeapi.org/paid/v1 (official base even on Free), free/* chat models only, 1M tokens/day 10 RPM no card"],
   ["jamai","integrated-tested-live","JAMAI_API_KEY secret + JAMAI_PROJECT_ID var, https://api.jamaibase.com/api/v1, ellm/* chat only, free-plan ELLM tokens/month no card"],
   ["dreamprompting","integrated-pending-secret","DREAMPROMPTING_API_KEY secret, OpenAI-compatible https://dreamprompting.com/api/v1, pinned free ids only, 5000 req + 500K tokens/24h no card"],
   ["aclide","integrated-pending-live-test","ACLIDE_API_KEY secret, Responses https://aclide.com/v1/responses (no Chat Completions), model aclide only, Free EUR0 no card 20 RPM quota meters, nothing billed at limit"],
@@ -1670,7 +1673,7 @@ export default {
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
-        backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), note: "compact; full health without ?compact=1" });
+        backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), disabledProviders: DISABLED_PROVIDERS, note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
       return json(request, { ok: true, service: "nexus-api", zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
@@ -2299,6 +2302,10 @@ export default {
             drive:{connected:driveConnected,authNeeded:!driveConnected,
               note:driveConnected?"authorized Drive account(s) connected":"connect AFTER policies: user OAuth consent per Google account; tokens go to Worker secrets, never registry/files; multiple accounts registered in storage_accounts"},
             rules:"metadata only; credentials in secret store only; never delete without approval; duplicate hash reuse; no blind uploads",zeroCost:true}); }
+        if (seg[2] === "integrity" && request.method === "GET") {
+          const entries=await listStorage(env);
+          return json(request,{ok:true,integrity:storageIntegrity(entries,await listStorageAccounts(env)),
+            oauthBlocked:oauthBlocked(env),note:"integrity/allocation only; Drive OAuth stays blocked until fresh consent verified"}); }
         if (seg[2] === "audit" && request.method === "GET")
           return json(request,{ok:true,audit:AUDIT,checkedAt:"2026-12-30",
             neverRetain:["passwords","OTPs","API keys in files","card data","private keys","browser cookies exported to files"],
@@ -2530,7 +2537,17 @@ export default {
           const rows = await dbAll(env,"SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 10");
           return json(request,{ok:true,drive:driveConfig(env),encryptionKeyConfigured:Boolean(env.NEXUS_BACKUP_KEY),
             schedule:"daily cron 03:30 UTC when Drive+backup key configured",records:rows||[],
+            key:backupKeyReport({configured:Boolean(env.NEXUS_BACKUP_KEY),backupRecords:(rows||[]).length}),
             restore:"isolated test only; production restore requires approval and is not automated"}); }
+        if (seg[2] === "key-check" && request.method === "POST") {
+          // Canary: encrypt+decrypt known plaintext with current secret.
+          // Proves key works without exposing value/fingerprint.
+          const rows = await dbAll(env,"SELECT id FROM backup_records LIMIT 100");
+          let canaryOk=false;
+          if (env.NEXUS_BACKUP_KEY) { try { const b=await encryptBackup({canary:"nexus-backup-key-check"},env.NEXUS_BACKUP_KEY);
+            canaryOk=(await restoreTest(b,env.NEXUS_BACKUP_KEY)).ok===true; } catch { canaryOk=false; } }
+          return json(request,{ok:canaryOk,key:backupKeyReport({configured:Boolean(env.NEXUS_BACKUP_KEY),
+            backupRecords:(rows||[]).length,canaryOk})}); }
         if (seg[2] === "run" && request.method === "POST") {
           if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"manual backup run"},OAUTH_BLOCKED_NOTE); return json(request,{ok:false,queued:true,queueItem:q.item,oauthBlocked:true,error:OAUTH_BLOCKED_NOTE,note:"queued in D1, no credential retry"},202); }
           try { const out = await runBackup(env); return json(request,{ok:true,...out}); }
@@ -2544,6 +2561,13 @@ export default {
             return json(request,{ok:true,...await restoreTest(bundle,env.NEXUS_BACKUP_KEY)}); }
           catch(e){ return json(request,{ok:false,error:e.message},e.status||400); } }
       }
+      if (seg[1] === "stabilization" && seg[2] === "status" && request.method === "GET") {
+        const rows = await dbAll(env,"SELECT id FROM backup_records LIMIT 100");
+        return json(request,{ok:true,disabledProviders:DISABLED_PROVIDERS,
+          backupKey:backupKeyReport({configured:Boolean(env.NEXUS_BACKUP_KEY),backupRecords:(rows||[]).length}),
+          drive:{oauthBlocked:oauthBlocked(env),queue:"D1 drive_queue intact, zero Google calls while blocked"},
+          releaseGate:RELEASE_GATE,execution:EXECUTION_AVAILABILITY,
+          classifyExample:classifyExecution(url.searchParams.get("goal")||"summarize this document")}); }
       if (seg[1] === "quota" && seg[2] === "status" && request.method === "GET") {
         const reg = await listStorage(env).catch(()=>[]);
         const storageBytes = (reg||[]).reduce((s,e)=>s+(e.sizeBytes||0),0);
