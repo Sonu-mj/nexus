@@ -1,6 +1,7 @@
 import { registerWorkspace } from "./registry.js";
 import { sumExpenses, formatRs, approvalCount, escapeHtml, quotaResetIn } from "./companion-core.js";
 import { icon } from "./icons.js";
+import { qrSvg } from "./qr.js";
 
 // Task workspaces. Live data replaces sample rows when signed in;
 // sample content stays clearly labelled and never fakes a result.
@@ -490,7 +491,11 @@ registerWorkspace({
             for (const x of t.value.slice(0, 30)) liveTasks.push({
               id: x.id, liveId: x.id, group: groupOf(x.status),
               title: String(x.goal || "Task").slice(0, 90),
-              desc: x.result ? String(x.result).slice(0, 160) : `Status: ${x.status}.`,
+              desc: (["checkpoint", "queued"].includes(x.status)
+                  && /extension|device|laptop|browser/i.test(JSON.stringify(x.result || "") + (x.goal || "")))
+                ? "Queued for Laptop (offline) - will run when online. Cloud tools still run immediately."
+                : x.result ? String(typeof x.result === "string" ? x.result : (x.result.text || x.result.error || x.status)).slice(0, 160)
+                : `Status: ${x.status}.`,
               when: x.createdAt || "", target: "chat", openLabel: "Open conversation",
               actions: x.status === "running" ? ["pause", "stop"]
                 : ["paused", "checkpoint", "queued"].includes(x.status) ? ["resume", "stop"] : [] });
@@ -536,6 +541,7 @@ registerWorkspace({
     ];
     const note = { text: "" };
     let profile = null, proposals = [], entities = [];
+    let pushState = null, pairState = null, sessionRows = [];
     const rows = [
       ["profile", "Core Profile", "Identity, priorities, style, non-negotiables"],
       ["proposals", "Memory Proposals", "Nightly suggestions, you approve first"],
@@ -602,12 +608,56 @@ registerWorkspace({
       if (id === "projects") return plain([["RetailIQ", "Live"], ["MARGIN", "Live"], ["NEXUS", "Daily operation"]]);
       if (id === "files") return plain([["Encrypted backup", "Restore tested"], ["Drive storage", "Within 30% target"],
         ["Personal files", "Never opened without you"]]);
-      if (id === "devices") return plain([["Chrome laptop", "Paired, extension v1.4.1"],
-        ["Android", "Interface only"], ["Offline tasks", "Queue and resume"]]);
+      if (id === "devices") {
+        const supported = ctx.pushSupported ? ctx.pushSupported() : false;
+        const on = Boolean(pushState?.thisDevice);
+        return plain([["Chrome laptop", "Paired, extension v2"],
+          ["Phone / tablet", "Install via Add to Home Screen"],
+          ["Offline laptop work", "Queued for Laptop (offline) - will run when online"],
+          ["Cloud tools", "Run immediately from any device"]]) + `
+          <div class="list-item switch-row">
+            <span><strong>Notifications on this device</strong>
+            <small>${!ctx.hasSession() ? "Sign in first."
+              : !supported ? "Unsupported here. iOS needs 16.4+ and Add to Home Screen install."
+              : pushState && !pushState.configured ? "Server push not configured yet (VAPID keys pending)."
+              : on ? "On - approvals, reminders and task results."
+              : "Off - approvals, reminders and task results."}</small></span>
+            <button class="primary-btn" id="pushToggle" ${!ctx.hasSession() || !supported ? "disabled" : ""}>
+              ${on ? "Turn off" : "Turn on"}</button>
+          </div>
+          ${on ? `<button class="quiet-btn" id="pushTest">Send test notification</button>` : ""}
+          ${pushState?.subscriptions?.length ? `<p class="fine">Subscribed devices: ${
+            pushState.subscriptions.map(x => escapeHtml(x.label || "device")).join(", ")}</p>` : ""}`;
+      }
       if (id === "privacy") return plain([["Memory", "Visible, editable, removable"],
         ["Secrets", "Never learned or shown"], ["Sensitive screens", "Paused for you"]]);
       if (id === "security") return plain([["Admin session", ctx.hasSession() ? "Live session active" : "Not logged in"],
-        ["Approvals", "One-time, scoped"], ["Engine Room", "Separately protected"]]) + `
+        ["Approvals", "One-time, scoped"], ["Engine Room", "Separately protected"]])
+        + (ctx.hasSession() ? `
+        <div class="list-item">
+          <strong>Pair another device</strong>
+          <small>Scan the QR or type the 6-digit code on the other device. Single-use, expires in 60 seconds.</small>
+          ${pairState ? `<div class="pair-qr">${qrSvg(pairState.qrPayload)}
+            <div class="pair-code">${escapeHtml(pairState.code)}</div>
+            <small>Expires ${escapeHtml(pairState.expiresAt)}</small></div>` : ""}
+          <button class="primary-btn" id="pairMint">${pairState ? "Generate new code" : "Show pairing code"}</button>
+        </div>
+        ${sessionRows.length ? `<div class="list">${sessionRows.map(x => `
+          <div class="list-item row between">
+            <span><strong>${escapeHtml(x.label || "session")}</strong>
+            <small>${x.current ? "This device - " : ""}${x.active ? "active" : "revoked/expired"} - expires ${escapeHtml(String(x.expiresAt || "").slice(0, 10))}</small></span>
+            ${x.active && !x.current ? `<button class="quiet-btn" data-revoke-session="${escapeHtml(x.id)}">Revoke</button>` : ""}
+          </div>`).join("")}</div>` : ""}` : `
+        <form id="pairRedeemForm" class="memory-edit">
+          <label class="fine">Pairing code from a signed-in device
+          <input id="pairCodeInput" inputmode="numeric" autocomplete="one-time-code"
+            maxlength="6" pattern="[0-9]{6}" placeholder="6-digit code"
+            value="${escapeHtml(sessionStorage.getItem("nexus_pair_code") || "")}"></label>
+          <label class="fine">Device label
+          <input id="pairLabelInput" maxlength="60" placeholder="e.g. My phone"></label>
+          <button class="primary-btn" type="submit">Pair this device</button>
+        </form>
+        <p class="fine">Or log in with the admin token below (fallback).</p>`) + `
         <form id="liveLogin" class="memory-edit">
           <label class="sr" for="adminToken">Admin token</label>
           <input id="adminToken" type="password" autocomplete="current-password"
@@ -704,6 +754,18 @@ registerWorkspace({
         } catch (err) { note.text = `Save failed, nothing changed: ${err.message}`; }
         renderRows(); return;
       }
+      if (e.target.id === "pairRedeemForm") {
+        e.preventDefault();
+        const code = el.querySelector("#pairCodeInput").value.trim();
+        const label = el.querySelector("#pairLabelInput").value.trim();
+        try {
+          await ctx.pairRedeem(code, label || undefined);
+          sessionStorage.removeItem("nexus_pair_code");
+          note.text = "Paired. This device has its own revocable session.";
+          loadLiveMemory(); loadPushState();
+        } catch (err) { note.text = `Pairing failed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id !== "liveLogin") return;
       e.preventDefault();
       const input = el.querySelector("#adminToken");
@@ -716,6 +778,35 @@ registerWorkspace({
       renderRows();
     });
     el.addEventListener("click", async e => {
+      if (e.target.id === "pushToggle") {
+        try {
+          if (pushState?.thisDevice) { await ctx.disablePush(); note.text = "Notifications off on this device."; }
+          else { await ctx.enablePush(); note.text = "Notifications on for this device."; }
+          await loadPushState();
+        } catch (err) { note.text = `Notifications: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "pushTest") {
+        try { const r = await ctx.live.pushTest();
+          note.text = r.sent ? "Test notification sent." : "No device accepted the test yet.";
+        } catch (err) { note.text = `Test failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      if (e.target.id === "pairMint") {
+        try { pairState = await ctx.live.pairCode();
+          note.text = "Pairing code ready - it expires in 60 seconds.";
+          setTimeout(() => { pairState = null; renderRows(); }, 61_000);
+        } catch (err) { note.text = `Pairing failed: ${err.message}`; }
+        renderRows(); return;
+      }
+      const revokeId = e.target.dataset?.revokeSession;
+      if (revokeId) {
+        try { await ctx.live.revokeSession(revokeId);
+          sessionRows = sessionRows.map(x => x.id === revokeId ? { ...x, active: false } : x);
+          note.text = "Session revoked.";
+        } catch (err) { note.text = `Revoke failed: ${err.message}`; }
+        renderRows(); return;
+      }
       const pb = e.target.closest?.("[data-proposal]");
       if (pb) {
         try {
@@ -732,8 +823,22 @@ registerWorkspace({
       note.text = "Logged out. Session revoked.";
       renderRows();
     });
+    const loadPushState = async () => {
+      if (!ctx.hasSession()) return;
+      try {
+        const [status, endpoint, sess] = await Promise.all([
+          ctx.live.pushStatus(), ctx.currentPushEndpoint().catch(() => null),
+          ctx.live.sessions().catch(() => null)]);
+        const mine = endpoint
+          ? await ctx.live.pushThisDevice(endpoint).catch(() => null) : null;
+        pushState = { ...status, thisDevice: Boolean(mine?.thisDevice) };
+        if (sess?.sessions) sessionRows = sess.sessions;
+      } catch { /* honest unknown: toggle shows server state on retry */ }
+      renderRows();
+    };
     const loadLiveMemory = () => {
       if (!ctx.hasSession()) return;
+      loadPushState();
       Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities()])
         .then(([pr, pp, en]) => {
           if (pr.status === "fulfilled") profile = pr.value.profile;

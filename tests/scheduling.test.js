@@ -18,4 +18,9 @@ test("Android PWA companion manifest + service worker, no API caching",()=>{
   const m=JSON.parse(readFileSync(new URL("../manifest.webmanifest",import.meta.url)));
   assert.equal(m.display,"standalone"); assert.ok(m.icons.length);
   const sw=readFileSync(new URL("../sw.js",import.meta.url),"utf8");
-  assert.match(sw,/method!=="GET"/); assert.match(sw,/origin!==location\.origin/);});
+  // Anywhere grill: stricter than before - shell allowlist only,
+  // /api/* and /chat explicitly network-only, legacy never cached.
+  assert.match(sw,/request\.method !== "GET"/);
+  assert.match(sw,/u\.origin !== self\.location\.origin/);
+  assert.match(sw,/SHELL_PATHS\.has/);
+  assert.ok(!sw.includes('"./legacy.html"'));});

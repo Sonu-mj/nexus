@@ -91,13 +91,69 @@ export async function chatStream(prompt, opts = {}) {
 // Receive-only; any failure silently falls back to existing HTTP polling.
 export function connectBrain(onEvent) {
   if (!hasSession() || typeof WebSocket === "undefined") return null;
-  try {
-    const base = apiBase() || location.origin;
-    const ws = new WebSocket(base.replace(/^http/, "ws") + "/api/brain/ws");
-    ws.onmessage = e => { try { onEvent?.(JSON.parse(e.data)); } catch {} };
-    ws.onerror = () => { try { ws.close(); } catch {} };
-    return ws;
-  } catch { return null; }
+  let ws = null, delay = 1000, closed = false;
+  const open = () => {
+    try {
+      const base = apiBase() || location.origin;
+      ws = new WebSocket(base.replace(/^http/, "ws") + "/api/brain/ws");
+      ws.onopen = () => { delay = 1000; };
+      ws.onmessage = e => { try { onEvent?.(JSON.parse(e.data)); } catch {} };
+      ws.onerror = () => { try { ws.close(); } catch {} };
+      ws.onclose = () => { // HTTP polling fallback covers the gap
+        if (!closed && hasSession()) { setTimeout(open, delay); delay = Math.min(delay * 2, 30000); } };
+    } catch { if (!closed) setTimeout(open, delay); }
+  };
+  open();
+  return { close() { closed = true; try { ws?.close(); } catch {} } };
+}
+// ---- Anywhere: Web Push + pairing (Rs 0, standard Web Push only) ----
+const b64uToBytes = t => {
+  const pad = "=".repeat((4 - t.length % 4) % 4);
+  const bin = atob((t + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+};
+export const pushSupported = () => "serviceWorker" in navigator
+  && "PushManager" in window && "Notification" in window;
+export async function enablePush(label) {
+  if (!pushSupported()) throw new Error(
+    "Web Push unsupported here. iOS needs 16.4+ and Add to Home Screen install first.");
+  const status = await live.pushStatus();
+  if (!status.configured) throw new Error(status.reason || "Push not configured on the server yet.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notification permission was not granted.");
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true,
+    applicationServerKey: b64uToBytes(status.publicKey) });
+  const json = sub.toJSON();
+  return live.pushSubscribe({ endpoint: json.endpoint, keys: json.keys,
+    label: label || navigator.platform || "device" });
+}
+export async function disablePush() {
+  if (!pushSupported()) return { removed: false };
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return { removed: false };
+  await live.pushUnsubscribe({ endpoint: sub.endpoint }).catch(() => {});
+  await sub.unsubscribe().catch(() => {});
+  return { removed: true };
+}
+export async function currentPushEndpoint() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.ready.catch(() => null);
+  const sub = await reg?.pushManager.getSubscription().catch(() => null);
+  return sub?.endpoint || null;
+}
+export async function pairRedeem(code, label) {
+  const res = await fetch(apiBase() + "/api/auth/pair-redeem", {
+    method: "POST", credentials: "include", cache: "no-store",
+    headers: { "content-type": "application/json", "x-nexus-cookie-only": "1" },
+    body: JSON.stringify({ code, label: label || navigator.platform || "paired device" }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  localStorage.setItem("nexus_session_present", "1");
+  localStorage.removeItem("nexus_session");
+  return data;
 }
 export const live = {
   health: () => api("/health?compact=1"),
@@ -149,5 +205,14 @@ export const live = {
   models: () => api("/models?compact=1&limit=60"),
   reliability: () => api("/api/reliability/status"),
   dailyDriver: () => api("/api/daily-driver/status"),
-  v2Status: () => api("/api/system/v2-status")
+  v2Status: () => api("/api/system/v2-status"),
+  pushStatus: () => api("/api/push"),
+  pushThisDevice: endpoint => api("/api/push/status", { method: "POST", body: JSON.stringify({ endpoint }) }),
+  pushSubscribe: sub => api("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub) }),
+  pushUnsubscribe: body => api("/api/push/unsubscribe", { method: "POST", body: JSON.stringify(body) }),
+  pushTest: () => api("/api/push/test", { method: "POST", body: "{}" }),
+  pairCode: () => api("/api/auth/pair-code", { method: "POST", body: "{}" }),
+  sessions: () => api("/api/auth/sessions"),
+  revokeSession: id => api(`/api/auth/sessions/${encodeURIComponent(id)}/revoke`,
+    { method: "POST", body: "{}" })
 };

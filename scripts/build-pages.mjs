@@ -5,7 +5,8 @@ import { cpSync, mkdirSync, rmSync, existsSync } from "node:fs";
 const OUT = "dist-pages";
 const FILES = ["index.html", "legacy.html", "privacy.html", "terms.html",
   "styles.css", "app.js", "api.js", "workspaces.js", "companion-core.js",
-  "icons.js", "registry.js", "sw.js", "manifest.webmanifest", "icon.svg",
+  "icons.js", "registry.js", "qr.js", "sw.js", "manifest.webmanifest", "icon.svg",
+  "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png",
   "extension-version.json"];
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });

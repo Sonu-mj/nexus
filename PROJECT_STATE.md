@@ -461,3 +461,34 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   "Windows roots: C:/ and C:\ equivalent, traversal refused"),
   evidence mocked (path.win32 semantics on Linux CI). Live Windows
   re-run unverified until owner runs pair/start again.
+
+## 2027-01-01 NEXUS Anywhere cross-device (mocked; live pending VAPID setup)
+- Plan+grill in ANYWHERE.md. Grill flaws fixed: old SW runtime-cached any
+  same-origin GET (would cache /api/* + /chat on single-origin Pages) ->
+  strict static-shell allowlist, api/chat/health/models network-only,
+  legacy.html never cached, canonical path-only cache keys (?pair= code
+  never persisted). 6-digit pairing hardened: HMAC hash-only storage,
+  one active code, 60s, 5 attempts then burned, per-IP limiter,
+  single-use, revocable labelled 30-day session, admin login fallback.
+- PWA: manifest PNG 192/512 + maskable + apple-touch icons, theme-color
+  light/dark, viewport-fit=cover, safe-area padding, overflow-x guard.
+  Viewport check (local Chromium, mocked backend): desktop 1280 +
+  mobile 375/390/430 zero horizontal overflow, composer visible.
+- Web Push RFC 8291 aes128gcm + VAPID ES256 in Worker Web Crypto
+  (src/push.js), D1 push_subscriptions (cap 10, excluded from backup),
+  auth+CSRF subscribe/unsubscribe/test/status, generic payloads only,
+  triggers approval-pending / schedule-fired / task completed-failed
+  via brainNotify with dedupe, 404/410 pruning. Unconfigured = honest
+  503 until owner sets VAPID_PUBLIC_KEY var + VAPID_PRIVATE_KEY secret.
+- Pairing: POST /api/auth/pair-code (auth) + QR payload, dependency-free
+  QR encoder qr.js (byte mode ECC M v1-5), POST /api/auth/pair-redeem,
+  My Space > Security pair/redeem/session list+revoke, Devices push
+  toggle. Brain broadcasts thread events (id/status only) to all owner
+  sockets; WS reconnect backoff + polling fallback. Offline laptop work
+  labelled "Queued for Laptop (offline) - will run when online".
+- Evidence: mocked tests/anywhere.test.js 9 tests (SW exclusion, push
+  encrypt/decrypt roundtrip, VAPID send/prune, pairing single-use/burn/
+  revoke, broadcast, QR structure/RS). Full suite 299/299, syntax sweep
+  pass, secret scan zero, release-check exit 0. Live push/pairing
+  unverified until deploy + VAPID keys + owner device check. iOS push
+  needs 16.4+ and Home Screen install (stated in UI).

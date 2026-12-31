@@ -1,6 +1,6 @@
 import "./workspaces.js";
 import { getWorkspace, MODES } from "./registry.js";
-import { api, live, login, logout, hasSession, connectBrain } from "./api.js";
+import { api, live, login, logout, hasSession, connectBrain, enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem } from "./api.js";
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn } from "./companion-core.js";
@@ -338,6 +338,7 @@ function newChat() {
 
 const ctx = {
   send, api, live, login, logout, hasSession, toast, prefillComposer, newChat, openThread,
+  enablePush, disablePush, currentPushEndpoint, pushSupported, pairRedeem,
   get mode() { return state.mode; },
   get engineUnlocked() { return hasSession(); },
   get engineTab() { return state.engineTab; },
@@ -833,4 +834,18 @@ renderRailHistory();
 loadModelOptions();
 loadHealth();
 loadLiveHistory();
-connectBrain(() => { if (["activity","engine"].includes(state.view)) render(); });
+connectBrain(ev => {
+  // Multi-device sync: task/approval/thread events refresh every device.
+  if (["activity", "engine", "memory"].includes(state.view)) render();
+  if (ev?.type === "thread") { loadLiveHistory(); renderRailHistory(); }
+  if (ev?.type === "approval" && ev.status === "pending")
+    toast("Approval needed - open Activity to review.");
+});
+// Pairing QR deep link: ?pair=123456 -> open My Space > Security with the
+// code prefilled, then strip it from the URL/history immediately.
+if (/^\d{6}$/.test(params.get("pair") || "")) {
+  sessionStorage.setItem("nexus_pair_code", params.get("pair"));
+  history.replaceState(null, "", location.pathname + location.hash);
+  ctx.open("memory");
+  toast("Pairing code received - confirm in My Space > Security within 60 seconds.");
+}

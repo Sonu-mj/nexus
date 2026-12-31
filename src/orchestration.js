@@ -134,7 +134,7 @@ export function nextAlarmAt(schedules, now = Date.now()) {
 // memory text or secrets ever enter the DO or a WebSocket frame.
 export function sanitizeBrainEvent(e = {}) {
   const clean = (v, n) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
-  const type = ["task", "approval", "device", "schedule", "system"].includes(e.type)
+  const type = ["task", "approval", "device", "schedule", "system", "thread"].includes(e.type)
     ? e.type : "system";
   return { type, id: clean(e.id, 80), status: clean(e.status, 40),
     label: clean(e.label, 120), at: new Date().toISOString() };

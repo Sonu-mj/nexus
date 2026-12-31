@@ -20,6 +20,8 @@ import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerP
 import { roleRouting, isComplexTask, acceptanceCriteria, criticCheck, repairPrompt, validateAgentAction, MAX_REPAIRS } from "./src/perfection.js";
 import { GOOGLE_SERVICES, GMAIL_BLOCKED_VERBS, googleWorkspaceStatus, verifyGoogleScopes, detailHashFor, validateCalendarEvent, calendarListEvents, freeBusyFromEvents, calendarCreateEvent, calendarUpdateEvent, validateTask, tasksList, tasksCreate, validateDocCreate, validateDocAppend, docsCreate, docsGet, docsAppend, docPlainText, gmailSearch, gmailGetMessage, mailSummaryMessages, validateDraft, gmailCreateDraft, isTrustedMailProvider } from "./src/google-workspace.js";
 import { validatePlaybook, planPlaybookRun, sanitizeSomMap } from "./src/playbooks.js";
+import { vapidConfig, validatePushSubscription, sanitizePushPayload, PUSH_EVENTS, sendPush, MAX_PUSH_SUBSCRIPTIONS } from "./src/push.js";
+import { newPairCode, pairCodeHash, isPairCodeShape, timingSafeEqualHex, pairRedeemDecision, sanitizeDeviceLabel, PAIR_CODE_TTL_MS, PAIR_MAX_ATTEMPTS } from "./src/pairing.js";
 import { WORKFLOW_FREE, DO_FREE, approvalEventType, approvalDetailHash, signApprovalEvent, verifyApprovalEvent, runAgentWorkflow, nextAlarmAt, sanitizeBrainEvent, validateBrainClientMessage, aiGatewayConfig, gatewayEndpoint } from "./src/orchestration.js";
 // Cloudflare runtime base classes. Dynamic import keeps Node unit tests
 // working (mocked evidence) while Wrangler/Workers resolve the real module.
@@ -545,7 +547,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [] };
 let schemaReady = false;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const nowIso = () => new Date().toISOString();
@@ -618,6 +620,10 @@ async function ensureSchema(env) {
     // Phase 4: playbooks + NEXUS-created Google Docs tracking
     "CREATE TABLE IF NOT EXISTS playbooks(id TEXT PRIMARY KEY,name TEXT,origin TEXT,description TEXT,steps TEXT,created_at TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS google_docs(id TEXT PRIMARY KEY,title TEXT,created_at TEXT)",
+    // Anywhere: Web Push subscriptions (endpoint+keys are capability data,
+    // excluded from Drive backup) + hash-only single-use pairing codes.
+    "CREATE TABLE IF NOT EXISTS push_subscriptions(id TEXT PRIMARY KEY,endpoint TEXT UNIQUE,p256dh TEXT,auth TEXT,label TEXT,created_at TEXT,last_seen_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS pair_codes(id TEXT PRIMARY KEY,code_hash TEXT,attempts INTEGER,expires_at TEXT,consumed_at TEXT,created_at TEXT)",
   ];
   // Grill fix: sequential schema DDL alone can exceed the Free-plan
   // 50 D1 queries/invocation. One batch counts as one invocation query;
@@ -1652,7 +1658,7 @@ export async function v2Status(env) {
   const heartbeats = await deviceHeartbeatStatus(env).catch(() =>
     ({ extension: [], localBridge: [], all: [] }));
   const schedules = await listSchedules(env).catch(() => []);
-  return { ok: true, build: "v2-selfcheck-2027-01-01",
+  return { ok: true, build: "anywhere-2027-01-01",
     gitSha: env.GIT_SHA || null,
     deploymentVersion: env.CF_VERSION_METADATA?.id || null,
     deploymentTag: env.CF_VERSION_METADATA?.tag || null,
@@ -2021,12 +2027,58 @@ function brainStub(env) {
     return id ? env.NEXUS_BRAIN.get(id) : env.NEXUS_BRAIN.getByName?.("owner");
   } catch { return null; }
 }
+// Anywhere push triggers: approval pending, schedule fired, background
+// task completed/failed. Generic payload only; deduped per id+status so
+// workflow segment + finish cannot double-notify. No-op until VAPID set.
+const pushDedupe = new Map();
+async function notifyPush(env, payload) {
+  if (!vapidConfig(env).configured) return { sent: 0, pruned: 0, configured: false };
+  const subs = await listPushSubs(env);
+  let sent = 0, pruned = 0;
+  for (const sub of subs.slice(0, MAX_PUSH_SUBSCRIPTIONS)) {
+    const r = await sendPush(env, sub, payload).catch(() => ({ status: 0, pruned: false }));
+    if (r.pruned) { await deletePushSub(env, sub.id); pruned++; }
+    else if (r.status >= 200 && r.status < 300) sent++;
+  }
+  return { sent, pruned, configured: true };
+}
+function pushForEvent(event) {
+  const e = sanitizeBrainEvent(event);
+  if (e.type === "approval" && e.status === "pending") return PUSH_EVENTS.approval(e.id);
+  if (e.type === "schedule") return PUSH_EVENTS.reminder(e.id);
+  if (e.type === "task" && e.status === "completed") return PUSH_EVENTS.taskDone(e.id);
+  if (e.type === "task" && ["failed", "blocked", "partial"].includes(e.status))
+    return PUSH_EVENTS.taskFailed(e.id);
+  return null;
+}
+async function listPushSubs(env) {
+  const rows = await dbAll(env, "SELECT * FROM push_subscriptions ORDER BY created_at LIMIT 20");
+  if (rows) return rows.map(r => ({ id: r.id, endpoint: r.endpoint,
+    keys: { p256dh: r.p256dh, auth: r.auth }, label: r.label,
+    createdAt: r.created_at, lastSeenAt: r.last_seen_at }));
+  return [...memStore.pushSubs];
+}
+async function deletePushSub(env, id) {
+  memStore.pushSubs = memStore.pushSubs.filter(x => x.id !== id);
+  await dbRun(env, "DELETE FROM push_subscriptions WHERE id=?", [id]);
+}
 async function brainNotify(env, event) {
+  const clean = sanitizeBrainEvent(event);
+  const payload = pushForEvent(clean);
+  if (payload) {
+    const key = clean.type + ":" + clean.id + ":" + clean.status;
+    const last = pushDedupe.get(key) || 0;
+    if (Date.now() - last > 600_000) {
+      pushDedupe.set(key, Date.now());
+      if (pushDedupe.size > 200) pushDedupe.clear();
+      await notifyPush(env, payload).catch(() => {});
+    }
+  }
   const stub = brainStub(env); if (!stub) return false;
   try {
     await stub.fetch("https://brain.internal/notify", { method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(sanitizeBrainEvent(event)) });
+      body: JSON.stringify(clean) });
     return true;
   } catch { return false; } // polling fallback remains authoritative
 }
@@ -2444,7 +2496,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
     if (url.pathname === "/health" && request.method === "GET" && url.searchParams.get("compact") === "1")
-      return json(request, { ok: true, service: "nexus-api", build: "v2-selfcheck-2027-01-01", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled }, zeroCostGuard: true, registryTotal: registry.models.length,
+      return json(request, { ok: true, service: "nexus-api", build: "anywhere-2027-01-01", features: { routerTest: true, workflows: Boolean(env.NEXUS_AGENT_WORKFLOW), brain: Boolean(env.NEXUS_BRAIN), aiGateway: aiGatewayConfig(env).enabled, push: vapidConfig(env).configured, pairing: true }, zeroCostGuard: true, registryTotal: registry.models.length,
         providers: providerStatus(env).map((x) => ({ id: x.id, keyConfigured: x.keyConfigured, connection: x.connection, health: x.health, modelCount: x.modelCount })),
         persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) },
         adminAuthConfigured: adminConfigured(env), drive: { configured: driveConfig(env).configured, oauthBlocked: oauthBlocked(env) },
@@ -2453,7 +2505,7 @@ export default {
           .map(([k, v]) => [k, { configured: v.configured, requiredScopes: v.requiredScopes }])),
         note: "compact; full health without ?compact=1" });
     if (url.pathname === "/health" && request.method === "GET")
-      return json(request, { ok: true, service: "nexus-api", build: "v2-selfcheck-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
+      return json(request, { ok: true, service: "nexus-api", build: "anywhere-2027-01-01", features: { routerTest: true }, zeroCostGuard: true, mode: "live-router", registryTotal: registry.models.length, providers: providerStatus(env), health: providerHealth(), freellmapiRegistry: FREELLMAPI_REGISTRY, persistence: persistence(env), browser: { configured: Boolean(env.BROWSER_ENGINE_URL) }, tools: TOOLS.map(t=>t.name), agent: true, devModule: true, improvementEngine: true, adaptiveLearning: true, storageIntelligence: true, fileOrganization: true, adminAuthConfigured: adminConfigured(env), secureLogin: { endpoint: "POST /api/auth/login", sessions: "revocable, hashed at rest, default 30d expiry", logout: "POST /api/auth/logout" }, drive: { ...driveConfig(env), deferredQueue: "failures auto-queue in D1 drive_queue; GET/POST /api/drive/queue, POST /api/drive/queue/process (auth); integrations unchanged while OAuth deferred" }, backupConfigured: Boolean(env.NEXUS_BACKUP_KEY), quotaGovernor: quotaGovernor({}), demoApp: "/api/demo/health" });
 
     if (url.pathname === "/models" && request.method === "GET") {
       if (url.searchParams.get("compact") !== "1") { await ensureSchema(env); await loadBenchmarks(env); } // compact: no D1 cold stall
@@ -2499,6 +2551,46 @@ export default {
           note: cookieOnly ? "session in HttpOnly cookie only; nothing stored in localStorage"
             : "store session token only; admin token is not stored by the dashboard" },
           200, { "Set-Cookie": sessionCookie(token, ttlDays, request) });
+      }
+
+      // Cross-device pairing redeem: unauthenticated by design (the code
+      // is the credential), so it is rate-limited like login, single-use,
+      // 60s expiry, max attempts then burned. Mints a revocable session.
+      if (seg[1] === "auth" && seg[2] === "pair-redeem" && request.method === "POST") {
+        if (!adminConfigured(env)) return json(request,{ok:false,error:"admin auth not configured; pairing fails closed"},503);
+        const ipKey = "pair:" + (await sessionHash(request.headers.get("CF-Connecting-IP") || "unknown")).slice(0,16);
+        const rate = loginRateCheck(ipKey);
+        if (!rate.ok) return json(request,{ok:false,error:rate.error},429,{"Retry-After":String(rate.retryAfterSec)});
+        if (!isPairCodeShape(body.code)) { loginRateFail(ipKey);
+          return json(request,{ok:false,error:"enter the 6-digit pairing code"},400); }
+        const rows = await dbAll(env,"SELECT * FROM pair_codes ORDER BY created_at DESC LIMIT 1");
+        const row = rows ? rows[0] : memStore.pairCodes[0];
+        const decision = pairRedeemDecision(row);
+        if (!decision.ok) { loginRateFail(ipKey);
+          return json(request,{ok:false,error:decision.error},decision.status); }
+        const hash = await pairCodeHash(env, body.code);
+        if (!timingSafeEqualHex(hash, row.code_hash)) {
+          row.attempts = (row.attempts || 0) + 1;
+          await dbRun(env,"UPDATE pair_codes SET attempts=? WHERE id=?",[row.attempts,row.id]);
+          loginRateFail(ipKey);
+          const left = Math.max(0, PAIR_MAX_ATTEMPTS - row.attempts);
+          return json(request,{ok:false,error:"wrong pairing code" + (left ? ` (${left} attempts left)` : "; code burned, generate a new one")},401);
+        }
+        // Consume first (single-use even if session creation races).
+        row.consumed_at = nowIso();
+        await dbRun(env,"UPDATE pair_codes SET consumed_at=? WHERE id=? AND consumed_at IS NULL",[row.consumed_at,row.id]);
+        loginRateClear(ipKey);
+        const label = sanitizeDeviceLabel(body.label);
+        const { token, row: sess, ttlDays, persistence: sessPersistence } =
+          await createSession(env, request, { label, ttlDays: 30 });
+        await logEvent(env,"device_paired_session",sess.id+" "+label);
+        await brainNotify(env,{type:"device",id:sess.id,status:"paired",label});
+        const cookieOnly = request.headers.get("X-Nexus-Cookie-Only") === "1";
+        return json(request,{ok:true,...(cookieOnly?{}:{sessionToken:token}),
+          session:publicSession(sess,sess.id),expiresAt:sess.expires_at,
+          persistence:sessPersistence,
+          note:"independent revocable 30-day session; revoke anytime in My Space > Security"},
+          200,{"Set-Cookie":sessionCookie(token,ttlDays,request)});
       }
       // Device heartbeat/snapshot: device token only (hashed at rest), never admin.
       if (seg[1] === "devices" && ["heartbeat","snapshot"].includes(seg[2]) && request.method === "POST") {
@@ -2603,8 +2695,79 @@ export default {
           await revokeSession(env, seg[3]); await logEvent(env, "admin_session_revoked", seg[3]);
           return json(request, { ok:true, revoked:seg[3] });
         }
+
+        if (seg[2] === "pair-code" && request.method === "POST") {
+          // One active code only: minting invalidates any previous code.
+          const code = newPairCode();
+          const row = { id: uid("pair"), code_hash: await pairCodeHash(env, code),
+            attempts: 0, expires_at: new Date(Date.now() + PAIR_CODE_TTL_MS).toISOString(),
+            consumed_at: null, created_at: nowIso() };
+          memStore.pairCodes = [row];
+          await dbRun(env,"DELETE FROM pair_codes");
+          await dbRun(env,"INSERT INTO pair_codes(id,code_hash,attempts,expires_at,consumed_at,created_at) VALUES(?,?,?,?,NULL,?)",
+            [row.id,row.code_hash,0,row.expires_at,row.created_at]);
+          await logEvent(env,"pair_code_minted",row.id); // id only, never the code
+          const origin = request.headers.get("Origin") || "";
+          const base = origin === "https://sonu-mj.github.io"
+            ? "https://sonu-mj.github.io/nexus/"
+            : /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin)
+              ? origin + "/" : "https://sonu-mj.github.io/nexus/";
+          return json(request,{ok:true,code,expiresAt:row.expires_at,ttlSec:60,
+            qrPayload: base + "?pair=" + code,
+            note:"single-use, expires in 60 seconds; anyone who sees it can pair one device"});
+        }
         return json(request, { ok:false, error:"unknown auth route",
-          routes:["POST /api/auth/login","GET /api/auth/session","POST /api/auth/logout","GET /api/auth/sessions","POST /api/auth/sessions/:id/revoke","POST /api/auth/sessions/revoke-all"] }, 404);
+          routes:["POST /api/auth/login","POST /api/auth/pair-code","POST /api/auth/pair-redeem","GET /api/auth/session","POST /api/auth/logout","GET /api/auth/sessions","POST /api/auth/sessions/:id/revoke","POST /api/auth/sessions/revoke-all"] }, 404);
+      }
+
+
+      // ---- Anywhere: Web Push (VAPID, Rs 0, authenticated + CSRF gate) ----
+      if (seg[1] === "push") {
+        const cfg = vapidConfig(env);
+        if (request.method === "GET" && !seg[2]) {
+          const subs = await listPushSubs(env);
+          return json(request,{ok:true,configured:cfg.configured,
+            publicKey:cfg.publicKey || null,reason:cfg.reason,
+            subscriptions:subs.map(x=>({id:x.id,label:x.label,createdAt:x.createdAt,lastSeenAt:x.lastSeenAt})),
+            note:"iOS needs 16.4+ and Add to Home Screen install for Web Push"});
+        }
+        if (request.method === "POST" && seg[2] === "status") {
+          const subs = await listPushSubs(env);
+          return json(request,{ok:true,configured:cfg.configured,
+            thisDevice: subs.some(x => x.endpoint === String(body.endpoint || ""))});
+        }
+        if (request.method === "POST" && seg[2] === "subscribe") {
+          if (!cfg.configured) return json(request,{ok:false,error:cfg.reason},503);
+          const v = validatePushSubscription(body);
+          if (!v.ok) return json(request,{ok:false,error:v.error},400);
+          const subs = await listPushSubs(env);
+          const existing = subs.find(x => x.endpoint === v.subscription.endpoint);
+          if (!existing && subs.length >= MAX_PUSH_SUBSCRIPTIONS)
+            return json(request,{ok:false,error:`subscription cap ${MAX_PUSH_SUBSCRIPTIONS} reached; unsubscribe an old device first`},409);
+          const id = existing?.id || uid("push");
+          const row = { id, endpoint: v.subscription.endpoint,
+            keys: v.subscription.keys, label: v.subscription.label,
+            createdAt: existing?.createdAt || nowIso(), lastSeenAt: nowIso() };
+          memStore.pushSubs = [row, ...memStore.pushSubs.filter(x => x.id !== id)];
+          await dbRun(env,"INSERT INTO push_subscriptions(id,endpoint,p256dh,auth,label,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,label=excluded.label,last_seen_at=excluded.last_seen_at",
+            [id,row.endpoint,row.keys.p256dh,row.keys.auth,row.label,row.createdAt,row.lastSeenAt]);
+          await logEvent(env,"push_subscribed",id+" "+row.label);
+          return json(request,{ok:true,id,label:row.label,subscriptions:(await listPushSubs(env)).length});
+        }
+        if (request.method === "POST" && seg[2] === "unsubscribe") {
+          const subs = await listPushSubs(env);
+          const hit = subs.find(x => x.endpoint === String(body.endpoint || "") || x.id === body.id);
+          if (hit) await deletePushSub(env, hit.id);
+          return json(request,{ok:true,removed:Boolean(hit)});
+        }
+        if (request.method === "POST" && seg[2] === "test") {
+          if (!cfg.configured) return json(request,{ok:false,error:cfg.reason},503);
+          const out = await notifyPush(env, PUSH_EVENTS.test());
+          return json(request,{ok:true,...out,
+            note:out.sent ? "test notification sent" : "no subscription accepted it; enable notifications on a device first"});
+        }
+        return json(request,{ok:false,error:"unknown push route",
+          routes:["GET /api/push","POST /api/push/subscribe","POST /api/push/unsubscribe","POST /api/push/test"]},404);
       }
 
       // ---- Phase 4: Google Workspace (least privilege, approval writes) ----
@@ -2984,6 +3147,7 @@ export default {
           return json(request, rows ? rows.map(r=>({id:r.id,title:r.title,createdAt:r.created_at,updatedAt:r.updated_at,pinned:Boolean(r.pinned),archived:Boolean(r.archived),target:r.target||"chat"})) : [...memStore.conversations.values()].reverse()); }
         if (request.method === "POST" && !seg[2]) { const c={id:uid("conv"),title:String(body.title||"New conversation").slice(0,120),createdAt:nowIso(),updatedAt:nowIso()};
           memStore.conversations.set(c.id,c); await dbRun(env,"INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",[c.id,c.title,c.createdAt,c.updatedAt]);
+          await brainNotify(env,{type:"thread",id:c.id,status:"created",label:"conversation"});
           return json(request,{ok:true,conversation:c,persistence:persistence(env)}); }
         if (request.method === "PATCH" && seg[2]) {
           const patch = {};
@@ -3000,6 +3164,7 @@ export default {
           if (patch.target !== undefined) { sets.push("target=?"); binds.push(patch.target); }
           sets.push("updated_at=?"); binds.push(nowIso(), seg[2]);
           await dbRun(env, `UPDATE conversations SET ${sets.join(",")} WHERE id=?`, binds);
+          await brainNotify(env,{type:"thread",id:seg[2],status:"updated",label:"conversation"});
           return json(request,{ok:true,id:seg[2],patch}); }
         if (request.method === "DELETE" && seg[2]) {
           memStore.conversations.delete(seg[2]);
@@ -3143,7 +3308,7 @@ export default {
             queuedJobs:jobs.filter(j=>j.status==="queued").length,
             note:"paused: poll assigns nothing; claimed consequential jobs reconcile as uncertain, never duplicated"}); }
         if (request.method==="GET" && seg[2]==="jobs") return json(request,{ok:true,jobs:await listDeviceJobs(env),
-          note:"queued jobs survive offline laptop; claimed lease 120s; 3 failures -> checkpoint kept, never deleted"});
+          note:"Queued for Laptop (offline) - will run when online; claimed lease 120s; 3 failures -> checkpoint kept, never deleted"});
         if (request.method==="GET" && !seg[2]) { const ds=await listDevices(env);
           return json(request,{ok:true,devices:ds,selection:selectDevice(ds,{capability:url.searchParams.get("capability")||undefined}),
             pairing:"POST /api/devices {name,kind,capabilities} returns deviceToken once; store only in extension/Android secure storage",
@@ -3160,7 +3325,7 @@ export default {
           const job={id:uid("job"),...v.job,status:"queued",attempts:0,deviceId:null,leaseUntil:null,createdAt:nowIso()};
           await saveDeviceJob(env,job); await logEvent(env,"device_job_queued",job.id+" "+job.action);
           const sel=selectDevice(await listDevices(env),{capability:job.capability});
-          return json(request,{ok:true,job,deviceOnline:Boolean(sel.device),note:sel.device?"laptop Chrome online; extension polls every minute":"laptop offline; job queued safely in D1, resumes on poll"},201); }
+          return json(request,{ok:true,job,deviceOnline:Boolean(sel.device),note:sel.device?"laptop Chrome online; extension polls every minute":"Queued for Laptop (offline) - will run when online; cloud tools still run immediately from any device"},201); }
         if (request.method==="POST" && !seg[2]) { const token=newSessionToken(); const hash=await sessionHash(token);
           const norm=normalizeDevice(body.kind||"chrome-extension", Array.isArray(body.capabilities)?body.capabilities:["dom","accessibility","screenshot","click","type","scroll","navigate","extract"]);
           const d={id:uid("dev"),name:String(body.name||"device").slice(0,80),kind:norm.kind,
@@ -4065,6 +4230,7 @@ export default {
                       memStore.messages.push(row);
                       await dbRun(env,"INSERT INTO messages(id,conversation_id,role,content,provider,model,created_at) VALUES(?,?,?,?,?,?,?)",[row.id,row.conversationId,row.role,row.content,row.provider,row.model,row.at]); }
                     await dbRun(env,"UPDATE conversations SET updated_at=? WHERE id=?",[nowIso(),body.conversationId]);
+                    await brainNotify(env,{type:"thread",id:body.conversationId,status:"updated",label:"conversation"});
                   }
                   emit("done", { ok: true, provider: entry.provider, model: entry.model,
                     servedModel: out.servedModel, text: out.text, streamed: Boolean(out.streamed),

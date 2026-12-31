@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027-01-01 - NEXUS Anywhere cross-device
+- Installable PWA (PNG/maskable icons, theme-color light/dark, safe-area),
+  strict shell-only service worker (api/chat never cached, legacy uncached).
+- Web Push RFC 8291 + VAPID in Worker (Rs 0, no Firebase/OneSignal):
+  approval/reminder/task triggers, 404/410 pruning, generic payloads.
+- QR + 6-digit pairing (HMAC hash-only, 60s, single-use, attempt burn)
+  minting revocable labelled sessions; multi-device brain sync with
+  honest queued-for-laptop labelling. Tests 299/299 (mocked).
+
 ## 2026-12-31 - v2 Phase 4 execution hands (branch, not deployed)
 - Google Calendar/Tasks/Docs/Gmail APIs, per-service least-privilege
   OAuth, approval-bound writes, Gmail drafts only (send/delete/archive
