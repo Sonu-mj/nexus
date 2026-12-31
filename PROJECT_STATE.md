@@ -1,5 +1,31 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 mobile UI + missing-messages fix (mocked + local Chromium)
+Bug 1 root cause: sending the first message re-keyed the RAM thread to
+its backend conversation id via upsert(), which swapped the still-empty
+messages array for a fresh [], orphaning the array createSender pushed
+the optimistic user/assistant bubbles into; sidebar/header showed "hi"
+while renderMessages read the empty merged thread. Fixes: upsert
+preserves messages-array identity and never shrinks a longer local
+transcript; send() adopts the merged store object; openThread hydrates
+when loaded-but-empty; prefetch/placeholder-removal never clobber an
+in-flight send. Bug 2: mobile drawer one left-aligned column
+min(280px,85vw), overflow-x hidden, ellipsis thread titles, pinned
+footer with top border (collapsed-rail centering specificity was the
+cause). Bug 3: <768px workspaces full-screen with Back to chat, split
+divider + conversation FAB hidden, Activity filter tabs scroll, and
+authenticated Activity shows real D1 rows or honest empty state, never
+sample/Prototype data (sample remains signed-out only, labelled).
+Bug 4: visualViewport-driven --app-height shell, interactive-widget
+resizes-content, pinned header/composer, messages scroll between.
+SW cache v12-mobile-fix. Evidence: mocked tests/mobile-ui.test.js
+(hi bubbles survive re-key/refresh/hydration, zero localStorage chat
+writes), local Chromium 390x844 + desktop 1280 programmatic bounds
+(zero overflow, drawer items inside 280px left-aligned, divider none,
+back visible mobile only, no Prototype data authenticated), full
+suite 321/321, secret scan zero, release-check exit 0. Owner Android
+re-check after deploy: unverified until he refreshes.
+
 ## 1 Jan 2027 same-origin Workers Static Assets (mocked; live pending deploy)
 Frontend now serves from https://nexus-api.crazzyjadu.workers.dev/ via
 Workers Static Assets (Free plan, Rs 0). Grill fix: assets directory is

@@ -498,3 +498,62 @@ img,svg{max-width:100%}
 .sync-badge[data-state="synced"]{color:#2e7d4f}
 .sync-badge[data-state="queued"],.sync-badge[data-state="syncing"],.sync-badge[data-state="checking"],.sync-badge[data-state="ready"]{color:#b7791f}
 @media(max-width:640px){.sync-badge{display:none}}
+
+/* ---- Mobile bugfix pass 2027-01-01: drawer, full-screen workspaces,
+   keyboard viewport. Overrides earlier rules by order + specificity. ---- */
+html,body{height:var(--app-height,100dvh)}
+.app-shell{height:var(--app-height,100dvh)}
+.main-col{min-height:0}
+.topbar{flex:none}
+.shell{flex:1;min-height:0}
+.thread-col{min-height:0}
+.messages{flex:1;min-height:0;overflow-y:auto}
+.composer-slot.dock{flex:none}
+.mobile-back{display:none}
+.tabs{scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none}
+@media(max-width:767px){
+  /* Drawer: one left-aligned column, no clipping, pinned footer */
+  .side-rail,.side-rail.is-collapsed{
+    width:min(280px,85vw);max-width:85vw;overflow-x:hidden;overflow-y:hidden;
+    display:flex;flex-direction:column;align-items:stretch;text-align:left;
+    padding:14px 10px calc(10px + env(safe-area-inset-bottom))}
+  .side-rail>*{max-width:100%;min-width:0}
+  .side-rail .rail-logo,.side-rail.is-collapsed .rail-logo,
+  .side-rail .rail-item,.side-rail.is-collapsed .rail-item{
+    width:100%;height:auto;min-height:44px;padding:9px 10px;
+    justify-content:flex-start;text-align:left;border-radius:12px}
+  .side-rail .rail-label{display:inline}
+  .rail-search{width:100%}
+  .rail-history{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;
+    width:100%;max-width:100%;scrollbar-gutter:auto}
+  .rail-group{text-align:left;margin:16px 10px 5px}
+  .rail-thread-row{width:100%;max-width:100%;overflow:hidden}
+  .rail-thread{flex:1;min-width:0;width:100%;max-width:100%}
+  .rail-thread span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;text-align:left}
+  .rail-manage{display:block;text-align:left}
+  .rail-foot{flex:none;margin-top:0;align-items:stretch;
+    border-top:1px solid var(--line);padding-top:8px}
+  .side-rail .rail-avatar,.side-rail.is-collapsed .rail-avatar{
+    align-self:flex-start;margin:6px 10px}
+  .rail-menu{max-width:calc(85vw - 20px)}
+  /* Workspaces: clean full-screen view, no cramped split, no divider */
+  .shell.mode-split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+  .shell.mode-split .thread-col{display:none}
+  .shell.mode-split .workspace-slot{border-top:0}
+  .split-divider{display:none!important}
+  .conversation-fab{display:none!important}
+  .workspace-slot{padding-right:0;min-height:0}
+  .mobile-back{display:inline-flex;align-items:center;gap:6px;
+    margin:10px 14px 0;padding:9px 14px;border-radius:999px;min-height:44px;
+    background:var(--surface-2);font-weight:600;font-size:14px;text-align:left}
+  .workspace{padding:14px 16px 28px}
+  .tabs{gap:18px;overflow-x:auto;overflow-y:hidden}
+  /* Keyboard: header + composer pinned, messages scroll between */
+  .topbar{min-height:52px}
+  .hero-center{padding-bottom:24px}
+  .msg{max-width:100%}
+  .msg.user .msg-body{max-width:88%}
+}

@@ -9,7 +9,7 @@ const tag = `<span class="tag">Prototype data</span>`;
 
 // Contextual header: title, live task state, and only the controls that
 // belong to this workspace. No permanent sidebar or global view nav.
-const head = (eyebrow, title, sub, stateLabel, stateClass = "is-working") => `
+const head = (eyebrow, title, sub, stateLabel, stateClass = "is-working", live = false) => `
   <div class="workspace-head">
     <div>
       <p class="eyebrow">${eyebrow}</p>
@@ -18,7 +18,7 @@ const head = (eyebrow, title, sub, stateLabel, stateClass = "is-working") => `
     </div>
     <div class="head-side">
       <span class="state-pill ${stateClass}"><span class="state-dot" aria-hidden="true"></span>${stateLabel}</span>
-      ${tag}
+      ${live ? "" : tag}
     </div>
   </div>`;
 
@@ -56,7 +56,7 @@ registerWorkspace({
   description: "Stored files and backups",
   render(el, ctx) {
     el.innerHTML = `<div class="workspace">
-      ${head("Library", "Files", "Stored NEXUS files, backups and project documents. Personal files are never opened without you.", ctx.hasSession() ? "Live" : "Sign in for live files", ctx.hasSession() ? "is-done" : "is-pending")}
+      ${head("Library", "Files", "Stored NEXUS files, backups and project documents. Personal files are never opened without you.", ctx.hasSession() ? "Live" : "Sign in for live files", ctx.hasSession() ? "is-done" : "is-pending", ctx.hasSession())}
       <p class="fine" id="filesNote" aria-live="polite"></p>
       <div class="list" id="filesList">
         ${[["Encrypted backup", "Restore tested - sample"], ["Drive storage", "Within 30% target - sample"],
@@ -210,7 +210,7 @@ registerWorkspace({
     // Human-readable sample tasks. Genuine progress is described as the
     // current step, never an invented percentage. Advanced workflow,
     // scheduling and diagnostic detail stays in Engine Room.
-    const tasks = [
+    const sampleTasks = [
       { id: "t1", group: "approval", title: "Send your internship application email",
         desc: "Draft is ready with your resume attached. Nothing is sent until you approve it.",
         when: "Waiting since today, 8:40 PM", target: "chat", openLabel: "Review draft",
@@ -280,6 +280,10 @@ registerWorkspace({
         when: "Failed today, then recovered by fallback", target: "chat", openLabel: "Review what happened",
         actions: ["retry", "dismiss"] }
     ];
+    // Authenticated: real D1 rows only. Sample tasks exist solely for
+    // the signed-out preview and are never shown once signed in, not
+    // even while the live fetch is in flight or returns empty.
+    const tasks = ctx.hasSession() ? [] : sampleTasks;
     const GROUPS = [
       ["approval", "Needs your approval", "Actionable first. Nothing here moves without you."],
       ["running", "Running now", "Live work, described by its current step."],
@@ -294,10 +298,10 @@ registerWorkspace({
     const ACTION_LABEL = { approve: "Approve", reject: "Reject", pause: "Pause", stop: "Stop",
       resume: "Resume", retry: "Try again", dismiss: "Dismiss", pauseSchedule: "Pause schedule" };
     let filter = "all", query = "";
-    const note = { text: "" };
+    const note = { text: ctx.hasSession() ? "Loading live activity..." : "" };
 
     el.innerHTML = `<div class="workspace activity">
-      ${head("Activity", "Everything NEXUS is doing", "Approvals first, then live work, waiting tasks, schedules and results. No job IDs or raw logs here.", "", "is-blocked")}
+      ${head("Activity", "Everything NEXUS is doing", "Approvals first, then live work, waiting tasks, schedules and results. No job IDs or raw logs here.", "", "is-blocked", ctx.hasSession())}
       <div class="activity-search">
         <span aria-hidden="true">${icon("search",16)}</span>
         <label class="sr" for="activitySearch">Search task history</label>
@@ -310,9 +314,13 @@ registerWorkspace({
       </div>
       <p class="fine" id="activityNote" aria-live="polite"></p>
       <div id="activityGroups"></div>
-      <p class="fine">Prototype sample tasks only - production history is not read here.
-        Advanced workflow management, scheduling configuration, provider history and
-        diagnostics stay in <button class="text-link" data-open="memory">Engine Room</button>.</p>
+      ${ctx.hasSession()
+        ? `<p class="fine">Live tasks, approvals and schedules from your NEXUS backend.
+           Advanced workflow management and diagnostics stay in
+           <button class="text-link" data-open="memory">Engine Room</button>.</p>`
+        : `<p class="fine">Prototype sample tasks only - sign in for your live history.
+           Advanced workflow management, scheduling configuration, provider history and
+           diagnostics stay in <button class="text-link" data-open="memory">Engine Room</button>.</p>`}
       ${controls(ctx)}
       <div class="sheet-scrim" id="approvalScrim" hidden></div>
       <section class="approval-sheet" id="approvalSheet" role="dialog" aria-modal="true"
@@ -330,7 +338,7 @@ registerWorkspace({
           <div class="row between"><strong>${t.title}</strong>
             <span class="state-pill ${pillClass}"><span class="state-dot" aria-hidden="true"></span>${t.pill || pillLabel}</span></div>
           <p>${t.desc}</p>
-          <small>${t.when} - sample</small>
+          <small>${t.when}${t.liveId || ctx.hasSession() ? "" : " - sample"}</small>
         </div>
         <div class="task-actions">
           <button class="quiet-btn" data-open-task="${t.target}">${t.openLabel}</button>
@@ -354,8 +362,10 @@ registerWorkspace({
           <div class="list">${items.map(card).join("")}</div>
         </section>`).join("") +
         (query ? `<p class="fine">Search covers the full task history shown above. Clear the search to see everything.</p>` : "")
-        : `<div class="result-card"><strong>Nothing matches</strong>
-           <p>No task in your history matches that search. Try a shorter word.</p></div>`;
+        : `<div class="result-card"><strong>${ctx.hasSession() && !query && filter === "all" ? "Nothing here yet" : "Nothing matches"}</strong>
+           <p>${ctx.hasSession() && !query && filter === "all"
+             ? "No live tasks, approvals or schedules yet. Work you start will appear here."
+             : "No task in your history matches that search. Try a shorter word."}</p></div>`;
       groupsEl.querySelectorAll("[data-open-task]").forEach(b => b.onclick = () => ctx.open(b.dataset.openTask));
       groupsEl.querySelectorAll("[data-action]").forEach(b => b.onclick = () => act(b.dataset.task, b.dataset.action));
     };
@@ -517,12 +527,15 @@ registerWorkspace({
               desc: x.enabled === false ? "Paused schedule." : "Active schedule.",
               when: x.nextRunAt ? `Next: ${x.nextRunAt}` : "", target: "activity",
               openLabel: "Open activity", actions: [] });
-          if (liveTasks.length) {
-            tasks.splice(0, tasks.length, ...liveTasks);
-            note.text = "Live data from your NEXUS backend.";
-            renderGroups();
-          }
-        }).catch(() => {});
+          tasks.splice(0, tasks.length, ...liveTasks);
+          note.text = liveTasks.length
+            ? "Live data from your NEXUS backend."
+            : "Live data from your NEXUS backend. Nothing needs you right now.";
+          renderGroups();
+        }).catch(() => {
+          note.text = "Could not load live activity. Nothing sample is shown while signed in.";
+          renderGroups();
+        });
     }
     ctx.bindControls(el);
   }
@@ -557,7 +570,7 @@ registerWorkspace({
       ["security", "Security", "Revocable session, approval first"]
     ];
     el.innerHTML = `<div class="workspace">
-      ${head("My space", "Yours, plainly", "Projects, files, memory and settings in simple rows. Advanced controls live in Engine Room.", "Private", "is-done")}
+      ${head("My space", "Yours, plainly", "Projects, files, memory and settings in simple rows. Advanced controls live in Engine Room.", "Private", "is-done", ctx.hasSession())}
       <p class="fine" id="spaceNote" aria-live="polite"></p>
       <div class="list" id="spaceRows"></div>
       <button class="engine-entry" data-open="engine">
@@ -1036,7 +1049,7 @@ registerWorkspace({
     let routerData = null; // live /api/router/settings payload
     let telemetry = null; // live /api/engine/telemetry payload
     el.innerHTML = `<div class="workspace engine" data-theme="${theme}">
-      ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done")}
+      ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done", ctx.hasSession())}
       <div class="engine-layout">
         <nav class="engine-nav" aria-label="Engine Room sections">
           ${ENGINE_GROUPS.map(([group, items]) => `

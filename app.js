@@ -181,7 +181,7 @@ scrollBottomBtn.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight
 let abortCurrent = null;
 async function send(text, attachment = null) {
   await ensureSession(); // never emit Sign in needed while boot probe runs
-  const thread = activeThread();
+  let thread = activeThread();
   const clean = String(text || "").trim();
   if ((clean || attachment) && thread.messages.every(m => m.role !== "user"))
     thread.title = titleFromPrompt(clean || attachment.name);
@@ -200,7 +200,9 @@ async function send(text, attachment = null) {
           // Re-key the RAM thread to its backend id (still RAM only).
           threads.remove(thread.id);
           thread.id = thread.liveId;
-          threads.upsert(thread);
+          // Adopt the store's merged object so the sender, the rail and
+          // renderMessages all read the SAME thread + messages array.
+          thread = threads.upsert(thread);
           if (!incognitoThread) activeThreadId = thread.id;
         }
       } catch { /* local thread still works; backend sync retried next send */ }
@@ -216,6 +218,8 @@ async function send(text, attachment = null) {
   } finally {
     state.running = Math.max(0, state.running - 1);
     if (abortCurrent === ctrl) abortCurrent = null;
+    thread = threads.get(thread.id) || thread;
+    thread.loaded = true;
     threads.touch(thread.id);
     const lastMeta = [...thread.messages].reverse()
       .find(m => m.meta?.sync)?.meta;
@@ -375,10 +379,11 @@ async function openThread(id) {
   if (!t) return;
   incognitoThread = null; syncIncognito();
   activeThreadId = id; 
-  if (t.liveId && hasSession() && !t.loaded) {
+  if (t.liveId && hasSession() && (!t.loaded || !t.messages.length)) {
     try {
       const data = await live.conversation(t.liveId, { limit: 30 });
-      t.messages = (data.messages || []).map(mapBackendMessage);
+      const fetched = (data.messages || []).map(mapBackendMessage);
+      if (fetched.length >= t.messages.length) t.messages = fetched;
       t.nextCursor = data.nextCursor || null;
       t.loaded = true;
       if (data.sync) t.sync = data.sync;
@@ -478,6 +483,14 @@ function render() {
   if (!workspaceSlot.hidden) {
     workspaceSlot.innerHTML = "";
     getWorkspace(state.view).render(workspaceSlot, ctx);
+    // Mobile: workspaces are full-screen views (CSS), so give an
+    // explicit way back to the conversation. Hidden on desktop.
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "mobile-back";
+    back.innerHTML = `${icon("arrowLeft", 17)} Back to chat`;
+    back.onclick = () => ctx.open(activeThread().messages.length ? "chat" : "home");
+    workspaceSlot.prepend(back);
   }
   document.querySelectorAll("[data-rail-open]").forEach(b => {
     const active = b.dataset.railOpen === state.view;
@@ -827,7 +840,7 @@ async function loadLiveHistoryOnce() {
       loaded: threads.get(r.id)?.loaded || false,
       nextCursor: threads.get(r.id)?.nextCursor || null });
     if (rows.length && placeholder && !placeholder.liveId &&
-        !placeholder.messages.length) {
+        !placeholder.messages.length && !state.running) {
       threads.remove(placeholder.id);
       if (activeThreadId === placeholder.id) activeThreadId = rows[0].id;
     }
@@ -838,8 +851,10 @@ async function loadLiveHistoryOnce() {
       const t = threads.get(r.id);
       if (!t || t.loaded) return;
       const data = await live.conversation(r.id, { limit: 30 });
-      if (!t.messages.length)
-        t.messages = (data.messages || []).map(mapBackendMessage);
+      const fetched = (data.messages || []).map(mapBackendMessage);
+      if (fetched.length > t.messages.length &&
+          !(t.id === activeThreadId && state.running))
+        t.messages = fetched;
       t.nextCursor = data.nextCursor || null;
       t.loaded = true;
       if (data.sync) t.sync = data.sync;
@@ -970,6 +985,23 @@ onSessionState(auth => {
     loadLiveHistory(); startBrain(); pollSyncBadge();
   }
 });
+// Android keyboard: size the shell to the visual viewport so the
+// header stays put and the composer + latest message stay visible.
+function syncVisualViewport() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty("--app-height", `${Math.round(h)}px`);
+  if (document.activeElement === composerInput)
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", syncVisualViewport);
+  window.visualViewport.addEventListener("scroll", syncVisualViewport);
+}
+addEventListener("resize", syncVisualViewport);
+composerInput.addEventListener("focus", () =>
+  setTimeout(syncVisualViewport, 60));
+syncVisualViewport();
 render();
 renderRailHistory();
 renderSyncBadge();

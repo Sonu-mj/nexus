@@ -235,8 +235,16 @@ export function createThreadStore(saved = []) {
     },
     upsert(t) {
       const prev = threads.get(t.id);
+      // Preserve the exact messages array identity when either side is
+      // empty: an in-flight sender holds a reference to that array, and
+      // swapping in a fresh [] orphaned the optimistic user/assistant
+      // bubbles (the mobile "hi" thread rendered empty). A non-empty
+      // incoming transcript still wins over a shorter local one.
+      const messages = t.messages?.length
+        ? (prev?.messages?.length > t.messages.length ? prev.messages : t.messages)
+        : (prev?.messages?.length ? prev.messages : (t.messages || prev?.messages || []));
       const merged = { messages: [], pinned: false, archived: false, ...prev, ...t,
-        messages: t.messages?.length ? t.messages : (prev?.messages || []) };
+        messages };
       threads.set(t.id, merged);
       return merged;
     },
