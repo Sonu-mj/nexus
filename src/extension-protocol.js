@@ -19,7 +19,7 @@ export const ACTION_LIBRARY = {
   navigate: { capability: "navigate", consequential: true, since: "1.0.0",
     fields: { url: ["string", 500, true] } },
   gmail_search: { capability: "extract", consequential: false, readOnly: true,
-    approvalRequired: true, since: "1.2.0", fields: { query: ["string", 100, true] } },
+    approvalRequired: true, since: "1.4.1", fields: { query: ["string", 100, true] } },
 };
 export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 // Actions an older build can run, inferred from its version when the
@@ -27,10 +27,10 @@ export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 export function actionsForVersion(version) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version || ""));
   if (!m) return ["snapshot", "extract", "scroll", "click", "type", "navigate"];
-  const [maj, min] = [Number(m[1]), Number(m[2])];
+  const v = m.slice(1).map(Number);
   return SUPPORTED_ACTIONS.filter((a) => {
     const s = ACTION_LIBRARY[a].since.split(".").map(Number);
-    return maj > s[0] || (maj === s[0] && min >= s[1]);
+    return v[0] > s[0] || (v[0] === s[0] && (v[1] > s[1] || (v[1] === s[1] && v[2] >= s[2])));
   });
 }
 const FORBIDDEN_KEYS = ["script", "code", "eval", "function", "html", "selectorAll"];
@@ -97,6 +97,10 @@ export function jobCompatibility(device = {}, job = {}) {
   if (!ACTION_LIBRARY[job.action])
     return { compatible: false, updateRequired: false,
       reason: "unknown action " + job.action + "; rejected, no extension can run it" };
+  if (job.action === "gmail_search" && device.extensionVersion &&
+      !actionsForVersion(device.extensionVersion).includes("gmail_search"))
+    return { compatible: false, updateRequired: true,
+      reason: "extension v" + device.extensionVersion + " lacks Gmail host permission; update to v1.4.1+, job stays queued (not claimed/retried)" };
   if (!actions.includes(job.action))
     return { compatible: false, updateRequired: true,
       reason: "extension v" + (device.extensionVersion || "unknown") +

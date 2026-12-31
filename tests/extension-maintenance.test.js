@@ -17,10 +17,10 @@ async function pair(version) {
     kind: "chrome-extension", capabilities: ["dom","accessibility","screenshot","click","type","scroll","navigate","extract"] });
   const tok = p.body.deviceToken;
   await call("/api/devices/heartbeat", "POST",
-    { extensionVersion: version, protocolVersion: version === "1.4.0" ? 1 : 0,
+    { extensionVersion: version, protocolVersion: version >= "1.4.0" ? 1 : 0,
       supportedActions: actionsForVersion(version),
       grantedPermissions: ["storage","alarms","activeTab","scripting","tabs"],
-      pendingPermissions: version === "1.4.0" ? ["notifications"] : [] },
+      pendingPermissions: version >= "1.4.0" ? ["notifications"] : [] },
     { authorization: "Bearer " + tok });
   return { id: p.body.device.id, tok };
 }
@@ -41,10 +41,10 @@ test("cloud workflow + model change need no extension reload", () => {
   assert.equal(classifyChange({ kind: "permission" }).extensionUpdateRequired, true);
 });
 test("heartbeat carries version/protocol/actions/permissions; legacy compatible", async () => {
-  const { id } = await pair("1.4.0");
+  const { id } = await pair("1.4.1");
   const list = await call("/api/devices");
   const dev = list.body.devices.find((d) => d.id === id);
-  assert.equal(dev.extensionVersion, "1.4.0");
+  assert.equal(dev.extensionVersion, "1.4.1");
   assert.equal(dev.protocolVersion, PROTOCOL_VERSION);
   assert.ok(dev.supportedActions.includes("gmail_search"));
   assert.deepEqual(dev.pendingPermissions, ["notifications"]);
@@ -52,7 +52,8 @@ test("heartbeat carries version/protocol/actions/permissions; legacy compatible"
   const legacy = normalizeHeartbeat({ extensionVersion: "1.1.0" });
   assert.equal(legacy.protocolVersion, 0);
   assert.ok(!legacy.supportedActions.includes("gmail_search")); // added 1.2
-  assert.ok(actionsForVersion("1.3.0").includes("gmail_search"));
+  assert.ok(!actionsForVersion("1.4.0").includes("gmail_search")); // pre-1.4.1 lacks Gmail host permission
+  assert.ok(actionsForVersion("1.4.1").includes("gmail_search"));
 });
 test("unsupported command safely rejected and queued with explanation", async () => {
   const old = await pair("1.1.0");
@@ -65,7 +66,7 @@ test("unsupported command safely rejected and queued with explanation", async ()
   assert.ok(!poll.body.job || poll.body.job.id !== job.body.job.id);
   const incompat = (poll.body.queuedIncompatible || []).find((x) => x.jobId === job.body.job.id);
   assert.ok(incompat && incompat.updateRequired);
-  assert.match(incompat.reason, /stays queued until you update/);
+  assert.match(incompat.reason, /stays queued/);
   const c = jobCompatibility({ extensionVersion: "1.1.0" }, { action: "gmail_search" });
   assert.equal(c.compatible, false);
   // unknown action rejected at queue time outright
@@ -131,4 +132,16 @@ test("interrupted update recoverable; permission changes user-controlled", () =>
   assert.match(ps1, /Unsafe archive path/);
   assert.match(ps1, /Rollback/);
   assert.match(ps1, /No silent auto-update was claimed/);
+});
+
+test("gmail claimed/queued loop regression: v1.4.0 advertised gmail_search never assigned; permanent error checkpoints", async () => {
+  const { jobResultTransition } = await import("../src/optimize.js");
+  const c = jobCompatibility({ extensionVersion: "1.4.0", protocolVersion: 1,
+    supportedActions: ["snapshot","gmail_search"] }, { action: "gmail_search" });
+  assert.equal(c.compatible, false); assert.match(c.reason, /host permission/);
+  const t = jobResultTransition({ id: "j", action: "gmail_search", attempts: 0 },
+    { ok: false, error: "Cannot access contents of url https://mail.google.com/" });
+  assert.equal(t.status, "checkpoint"); assert.equal(t.attempts, 1);
+  const manifest = JSON.parse(fs.readFileSync("chrome-extension/manifest.json", "utf8"));
+  assert.ok(manifest.host_permissions.includes("https://mail.google.com/*"));
 });

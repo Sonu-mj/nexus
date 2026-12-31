@@ -312,3 +312,6 @@ permissions/heartbeat/cloud-vs-extension distinction. Tests 185/185
 (177 preserved + 8 acceptance). Rs 0. No silent-update claim.
 Pending live: user reloads v1.4.0 once (or runs updater), dashboard
 shows ONLINE protocol v1, then Gmail search validation.
+
+## 2026-12-31 gmail_search loop fix v1.4.1
+Root cause: extension manifest lacked https://mail.google.com/* host permission, so scripting.executeScript into Gmail threw Cannot access contents; result error requeued job (claimed/queued loop). Fix: Gmail host permission, v1.4.1 signed release, server never assigns gmail_search to <1.4.1 even if advertised, permanent device errors checkpoint immediately with lastError, extension single-flight poll + HTTP error surfacing. Tests 186/186 (185 preserved +1 regression). User reload v1.4.1 required; pairing token kept if same folder/extension.

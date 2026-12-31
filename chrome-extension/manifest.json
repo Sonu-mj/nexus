@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEXUS Companion",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Pair this Chrome with NEXUS: stable predefined browser actions, heartbeat with protocol/capabilities, read-only Gmail search, verified update check. No banking, no password capture, no email send/delete.",
   "permissions": [
     "storage",
@@ -12,7 +12,8 @@
   ],
   "host_permissions": [
     "https://nexus-api.crazzyjadu.workers.dev/*",
-    "https://sonu-mj.github.io/*"
+    "https://sonu-mj.github.io/*",
+    "https://mail.google.com/*"
   ],
   "background": {
     "service_worker": "background.js"

@@ -5,3 +5,5 @@ Stable action library protocol v1, compatibility heartbeat, pairing-safe migrati
 Open email/example.com goals queue navigate jobs to paired Chrome extension and verify observed page title; extension v1.1.0 new-tab navigate with title report, 30s poll.
 ## 0.1.0 - 30 Dec 2026
 MVP: dashboard, agent, router, policy, memory, workflows, approvals, tests, docs, GitHub Pages.
+
+- 2026-12-31: gmail_search claimed/queued loop fixed v1.4.1 (Gmail host permission + compatibility gate + permanent-error checkpoint); tests 186/186.

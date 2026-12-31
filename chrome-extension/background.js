@@ -86,7 +86,9 @@ async function post(c, path, body) {
   const r = await fetch(c.api + path, { method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer " + c.token },
     body: JSON.stringify(body || {}) });
-  return r.json().catch(() => ({}));
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("server " + r.status + ": " + (data.error || "request failed"));
+  return data;
 }
 function snapshotPage() {
   const txt = (el) => (el.innerText || el.getAttribute("aria-label") || "").trim().slice(0, 120);
@@ -194,8 +196,13 @@ async function execute(job) {
       || (tab.url && tab.url.startsWith("https://mail.google.com/") ? tab : null);
     if (!gmailTab) throw new Error("gmail tab not open; navigate job must run first");
     await chrome.tabs.update(gmailTab.id, { active: true }).catch(() => {});
-    const [{ result }] = await chrome.scripting.executeScript({
-      target: { tabId: gmailTab.id }, func: gmailSearchPage, args: [query] });
+    let result;
+    try {
+      [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: gmailTab.id }, func: gmailSearchPage, args: [query] });
+    } catch (e) {
+      throw new Error("gmail host permission missing in this build; update extension to v1.4.1+ (" + String(e.message || e).slice(0, 120) + ")");
+    }
     return JSON.stringify(result);
   }
   if (job.action === "scroll") return run(() => { scrollBy(0, innerHeight * 0.8); return "scrolled"; }, []);
@@ -213,7 +220,13 @@ async function execute(job) {
   }, [p.selector, p.text || ""]);
   throw new Error("unknown job action " + job.action);
 }
+let pollInFlight = false;
 async function heartbeatAndPoll() {
+  if (pollInFlight) return; // one claimed job at a time; no overlap races
+  pollInFlight = true;
+  try { await heartbeatAndPollInner(); } finally { pollInFlight = false; }
+}
+async function heartbeatAndPollInner() {
   const c = await cfg(); if (!c) return;
   try {
     await post(c, "/api/devices/heartbeat", await heartbeatMeta());

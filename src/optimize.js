@@ -331,10 +331,11 @@ export function jobResultTransition(job, result = {}, now = Date.now()) {
     leaseUntil: null, updatedAt: new Date(now).toISOString() };
   const attempts = (job.attempts || 0) + 1;
   const recovery = recoveryPlan(result.error || "device job failed", { attempt: attempts });
-  return { ...job, attempts, status: attempts >= 3 ? "checkpoint" : "queued",
+  const permanent = /cannot access contents|host permission|manifest|unsupported action|field not allowed|needs string|gmail tab not open/i.test(String(result.error || ""));
+  return { ...job, attempts, status: permanent || attempts >= 3 ? "checkpoint" : "queued",
     lastError: String(result.error || "failed").slice(0, 300), recovery, leaseUntil: null,
     updatedAt: new Date(now).toISOString(),
-    note: attempts >= 3 ? "kept at checkpoint after 3 attempts, never deleted, no side-effect replay" : "requeued for next poll" };
+    note: permanent ? "permanent device error; checkpointed immediately, fix/update extension then create fresh job (no claimed/queued loop)" : attempts >= 3 ? "kept at checkpoint after 3 attempts, never deleted, no side-effect replay" : "requeued for next poll" };
 }
 
 // ---- Deep milestone: composable skills, hierarchical memory, secure jobs,

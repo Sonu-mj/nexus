@@ -1,6 +1,6 @@
 {
   "name": "NEXUS Companion",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "downloadUrl": "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
   "notes": "Stable action library protocol v1, compatibility heartbeat, verified signed updater (Update-Nexus.ps1). Cloud workflows/models need no reload; extension update only for new action/permission. Pairing token kept.",
   "releasedAt": "2026-12-31",
@@ -27,8 +27,9 @@
   ],
   "hostPermissions": [
     "https://nexus-api.crazzyjadu.workers.dev/*",
-    "https://sonu-mj.github.io/*"
+    "https://sonu-mj.github.io/*",
+    "https://mail.google.com/*"
   ],
-  "sha256": "c309155225d5d4bcda61c57299937a6365b62839151046f0184d53129b4132a9",
-  "signature": "Mu2zCXAuyjmZtY35hHpU6mois5tW8WXfmEiIZoqaXys20rXF8rPVTkvd5+nnJCsmwkEeiovZ7dlSwTPjz8QfbA=="
+  "sha256": "91dad767479f5e0fa286b2ea1b9cdc2fea27a971dc94e27e78914c08c441e5d9",
+  "signature": "2uus4XW9EVq4HI+MRyj93lJCmh+rJKg573WT+GxWVxDzxXuHHH7CttGA1FJFUs8rC2MLe0wAWc7fj3ibxCIBrQ=="
 }

@@ -11,7 +11,7 @@ export const EXTENSION_MANIFEST_URL =
 export const EXTENSION_DOWNLOAD_URL =
   "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip";
 export const LATEST_EXTENSION = {
-  version: "1.4.0",
+  version: "1.4.1",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
   notes: "Stable action library protocol v1, compatibility heartbeat, verified signed updater. Cloud features need no reload.",
