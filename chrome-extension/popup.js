@@ -15,7 +15,7 @@ $("save").onclick = async () => {
   if (!token) return out("Paste the device token from the NEXUS dashboard Devices card first.");
   await chrome.storage.local.set({ api, token }); $("token").value = "";
   const r = await fetch(api + "/api/devices/heartbeat", { method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: JSON.stringify({ extensionVersion: chrome.runtime.getManifest().version, protocolVersion: 1, supportedActions: ["snapshot","extract","scroll","click","type","navigate","gmail_search"] }) });
+    headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: JSON.stringify({ extensionVersion: chrome.runtime.getManifest().version, protocolVersion: 2, supportedActions: ["snapshot","extract","scroll","click","type","navigate","gmail_search","som_snapshot","som_click","som_type","list_tabs","read_tab","read_multiple_tabs","click_ref","type_ref","select_ref","wait_for","screenshot_tab","read_page_diagnostics"] }) });
   out(await r.json());
 };
 async function inTab(fn, args) {
@@ -94,7 +94,7 @@ chrome.storage.local.get(["updateInfo"]).then(({ updateInfo }) => {
   const optional = chrome.runtime.getManifest().optional_permissions || [];
   const granted = (await chrome.permissions.getAll().catch(() => ({}))).permissions || [];
   const pending = optional.filter((p) => !granted.includes(p));
-  $("proto").textContent = "protocol v1, actions: snapshot/extract/scroll/click/type/navigate/gmail_search" +
+  $("proto").textContent = "protocol v2, actions: snapshot/extract/scroll/click/type/navigate/gmail_search/som_*/list_tabs/read_tab/read_multiple_tabs/click_ref/type_ref/select_ref/wait_for/screenshot_tab/read_page_diagnostics" +
     (pending.length ? " | pending optional: " + pending.join(",") : " | no pending permissions");
   if (pending.length) { $("optperm").style.display = "block";
     $("optperm").onclick = async () => {
@@ -103,3 +103,15 @@ chrome.storage.local.get(["updateInfo"]).then(({ updateInfo }) => {
       if (ok) $("optperm").style.display = "none";
     }; }
 })();
+
+// v2.1.0: side panel is the Auto-Browse control surface.
+$("opensidepanel").onclick = async () => {
+  try {
+    const win = await chrome.windows.getCurrent();
+    await chrome.sidePanel.open({ windowId: win.id });
+    window.close();
+  } catch (e) { out("Side panel unavailable in this Chrome: " + String(e.message || e)); }
+};
+
+$("opennexus").onclick = () =>
+  chrome.tabs.create({ url: "https://nexus-api.crazzyjadu.workers.dev/" });

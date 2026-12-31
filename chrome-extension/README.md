@@ -77,3 +77,40 @@ playbooks (server-side, validated schema, no eval) replay these
 predefined actions deterministically; consequential steps need fresh
 approval on every replay. Backward compatible: v1 devices keep
 working and get update-required for v2 actions. Pairing survives.
+
+## v2.1.0 Chrome Auto-Browse (side panel)
+Canonical live app: https://nexus-api.crazzyjadu.workers.dev/ (update
+manifest + download host; sonu-mj.github.io host permission kept only for
+legacy rollback reads). Reload required for this version; pairing in
+chrome.storage.local survives, no re-pairing.
+- Side panel (popup -> "Open Side Panel"): active-tab badge, multi-tab
+  checkbox selector ("Include N selected tabs"), goal -> POST
+  /api/browser/tasks (device token), Live Task Control
+  Pause/Take Over/Resume/Stop, step log (capped 50), pending-approval
+  Approve button. Optional all-sites host permission is requested only
+  from the explicit side-panel button; declining changes nothing.
+- New primitives: list_tabs, read_tab, read_multiple_tabs (CSV tabIds),
+  click_ref/type_ref/select_ref, wait_for, screenshot_tab,
+  read_page_diagnostics. Existing gmail_search/som_*/navigate/snapshot/
+  click/type/scroll unchanged.
+- Compact snapshot: refs e1.. with role/name/non-sensitive value/bbox,
+  masked text (head+tail+error lines, ~6000-char cap), urlHash + structural
+  domEpoch. Ref actions verify both hashes or throw BROWSER_PAGE_STALE.
+  Repeated failure on same ref/epoch (2x) throws ANTI_LOOP: fresh snapshot,
+  different ref/strategy.
+- Firewall: banking/UPI/password-manager/auth-console/payment domains and
+  password/OTP/CAPTCHA/payment elements -> HUMAN_TAKEOVER. Write labels
+  (submit/send/post/comment/delete/purchase/checkout/download/...) need
+  approved="1" or APPROVAL_REQUIRED with binding shown in the side panel;
+  approving records it and the server re-issues that exact job - approval
+  never transfers. Cookies/page storage/passwords are never read.
+- Task state, epoch leases, log, pending approval and screenshot dataUrl
+  live only in chrome.storage.session. Screenshot returns byte count only
+  (server detail cap 4000 chars); Set-of-Mark tags are removed immediately.
+- Diagnostics only on localhost/127.0.0.1/*.local or the canonical NEXUS
+  host (github.io legacy); console capture is best-effort after injection.
+- Keepalive during a task: 0.5-min alarm + WebSocket /api/brain/ws pinged
+  every 20s (device token in first message, never in URL, bounded
+  reconnect). Overlay on the browsed tab offers Take Over/Stop.
+- Pause/Take Over/Stop fence execution: queued jobs wait until Resume or a
+  new task from the side panel.

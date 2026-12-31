@@ -4,16 +4,25 @@
 // Token lives only in chrome.storage.local; server stores only its hash.
 // Consequential jobs (click/type/navigate) were approved by the user at
 // creation in the dashboard; password/banking are refused here and server-side.
-const CAPS = ["dom", "accessibility", "screenshot", "click", "type", "scroll", "navigate", "extract"];
+const CAPS = ["dom", "accessibility", "screenshot", "click", "type", "scroll", "navigate", "extract", "sidepanel", "multi-tab", "ref-actions", "diagnostics"];
 const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.0.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.1.0";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
   navigate: ["url"], gmail_search: ["query"],
-  som_snapshot: [], som_click: ["index"], som_type: ["index", "text"] };
+  som_snapshot: [], som_click: ["index"], som_type: ["index", "text"],
+  // v2.1.0 auto-browse primitives. tabId/urlHash/domEpoch/approved are
+  // optional (see OPTIONAL_FIELDS); tabIds is a CSV string of tab ids.
+  list_tabs: [], read_tab: ["tabId"], read_multiple_tabs: ["tabIds"],
+  click_ref: ["ref", "tabId", "urlHash", "domEpoch", "approved"],
+  type_ref: ["ref", "text", "tabId", "urlHash", "domEpoch", "approved"],
+  select_ref: ["ref", "value", "tabId", "urlHash", "domEpoch", "approved"],
+  wait_for: ["text", "tabId"], screenshot_tab: ["tabId"],
+  read_page_diagnostics: ["tabId"] };
+const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved"]);
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
@@ -26,6 +35,9 @@ function validateCommand(job) {
     if (f === "index") {
       if (!Number.isInteger(payload[f]) || payload[f] < 1 || payload[f] > 60)
         throw new Error(job.action + " needs integer index 1..60");
+    } else if (OPTIONAL_FIELDS.has(f)) {
+      if (payload[f] != null && typeof payload[f] !== "string")
+        throw new Error(job.action + " needs string " + f);
     } else if (typeof payload[f] !== "string" || !payload[f])
       throw new Error(job.action + " needs string " + f);
   }
@@ -35,6 +47,7 @@ function validateCommand(job) {
 // contexts only, migrations never overwrite api/token.
 async function migrateStorage() {
   try { await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }); } catch (e) {}
+  try { await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }); } catch (e) {}
   const stored = await chrome.storage.local.get(null);
   if ((stored.schemaVersion || 1) < 2)
     await chrome.storage.local.set({ schemaVersion: 2,
@@ -56,7 +69,8 @@ async function heartbeatMeta() {
 // we check, badge the icon, and the popup offers one-click download +
 // reload steps. Most features ship server-side via the generic job
 // protocol, so reloads stay rare (new primitive/permission only).
-const UPDATE_MANIFEST_URL = "https://sonu-mj.github.io/nexus/extension-version.json";
+// Canonical live app: https://nexus-api.crazzyjadu.workers.dev/
+const UPDATE_MANIFEST_URL = "https://nexus-api.crazzyjadu.workers.dev/extension-version.json";
 function cmpVer(a, b) {
   const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((pa[i]||0) !== (pb[i]||0)) return (pa[i]||0) < (pb[i]||0) ? -1 : 1; }
@@ -68,7 +82,9 @@ async function checkForUpdate() {
     const m = await r.json();
     const dl = new URL(String(m.downloadUrl || ""));
     if (!/^\d+\.\d+\.\d+$/.test(String(m.version || "")) ||
-        dl.protocol !== "https:" || dl.hostname !== "sonu-mj.github.io") return null;
+        dl.protocol !== "https:" ||
+        !["nexus-api.crazzyjadu.workers.dev", "sonu-mj.github.io"].includes(dl.hostname)) return null;
+        // download host: canonical workers.dev, github.io = legacy rollback only
     const info = { current: EXT_VERSION, latest: String(m.version),
       updateAvailable: cmpVer(EXT_VERSION, m.version) < 0,
       downloadUrl: dl.href, notes: String(m.notes || "").slice(0, 300),
@@ -212,6 +228,8 @@ function somActPage(index, mode, text) {
 }
 async function execute(job) {
   const p = validateCommand(job);
+  await assertTaskRunnable(job.action); // pause/takeover/stop fence (session state)
+  if (V21_ACTIONS.has(job.action)) return executeV21(job, p);
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) throw new Error("no active tab");
@@ -219,6 +237,7 @@ async function execute(job) {
     const u = new URL(p.url);
     if (u.protocol !== "https:" || /bank|payment|checkout|paypal|wallet/i.test(u.hostname + u.pathname))
       throw new Error("refused: navigate target");
+    assertNotBlocked(u.href); // HUMAN_TAKEOVER for banking/auth/payment hosts
     // New tab: never replace the dashboard tab the user is looking at.
     const created = await chrome.tabs.create({ url: u.href, active: true });
     await new Promise((resolve) => {
@@ -308,14 +327,19 @@ async function heartbeatAndPollInner() {
   const c = await cfg(); if (!c) return;
   try {
     await post(c, "/api/devices/heartbeat", await heartbeatMeta());
+    const task = await getTaskState();
+    if (["paused", "takeover", "stopped"].includes(task.state)) return; // jobs stay queued
     const { job } = await post(c, "/api/devices/jobs/poll", {});
     if (!job) return;
     try {
+      await logStep("job " + job.action + " started");
       const detail = await execute(job);
+      await logStep("job " + job.action + " done");
       const ok = !/^not found|^refused/.test(String(detail));
       await post(c, "/api/devices/jobs/" + job.id + "/result", { ok, detail: String(detail).slice(0, 4000),
         error: ok ? null : String(detail) });
     } catch (e) {
+      await logStep("job " + job.action + " failed: " + String(e.message || e).slice(0, 160));
       await post(c, "/api/devices/jobs/" + job.id + "/result", { ok: false, error: String(e.message || e).slice(0, 300) });
     }
   } catch (e) { /* offline: jobs stay queued in D1 until next poll */ }
@@ -323,19 +347,624 @@ async function heartbeatAndPollInner() {
 chrome.runtime.onInstalled.addListener(() => { migrateStorage();
   chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
   chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
+  chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
   checkForUpdate();
 });
 chrome.runtime.onStartup.addListener(() => { migrateStorage();
   chrome.alarms.create("nexus-heartbeat", { periodInMinutes: 0.5 });
   chrome.alarms.create("nexus-update-check", { periodInMinutes: 360 });
+  chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
   heartbeatAndPoll(); checkForUpdate();
 });
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "nexus-check-update") {
+  if (!msg) return;
+  if (msg.type === "nexus-check-update") {
     checkForUpdate().then((info) => sendResponse(info)); return true;
+  }
+  if (msg.type === "nexus-task-control") {
+    applyTaskControl(msg).then((st) => sendResponse(st))
+      .catch((e) => sendResponse({ error: String(e.message || e) }));
+    return true;
+  }
+  if (msg.type === "nexus-approve") {
+    approvePending(msg).then((r) => sendResponse(r))
+      .catch((e) => sendResponse({ error: String(e.message || e) }));
+    return true;
+  }
+  if (msg.type === "nexus-get-state") {
+    sessionSnapshot().then((st) => sendResponse(st)); return true;
   }
 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "nexus-heartbeat") heartbeatAndPoll();
   if (a.name === "nexus-update-check") checkForUpdate();
+  if (a.name === "nexus-keepalive") keepaliveTick();
 });
+// Tab tracking for the side panel / epoch leases. Registered synchronously
+// at top level like every other listener (MV3 requirement).
+chrome.tabs.onActivated.addListener(({ tabId }) => { noteActiveTab(tabId); });
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.url) clearEpochLease(tabId); // navigation invalidates ref epochs
+  if (tab && tab.active && (info.url || info.title)) noteActiveTab(tabId);
+});
+chrome.tabs.onRemoved.addListener((tabId) => { clearEpochLease(tabId); });
+
+// ---------------------------------------------------------------------------
+// v2.1.0 Chrome Auto-Browse: side panel, multi-tab read, compact ref
+// snapshots with epoch fencing, approval-gated writes, human-takeover
+// firewall, Set-of-Mark screenshot, local diagnostics, task control.
+// Transient state (task/leases/epochs/log/pending approval/screenshot)
+// lives ONLY in chrome.storage.session. Pairing (api/token) stays in
+// chrome.storage.local and is never touched here. No page-storage use anywhere.
+// Cookies, page storage and password values are never read.
+// ---------------------------------------------------------------------------
+const V21_ACTIONS = new Set(["list_tabs", "read_tab", "read_multiple_tabs",
+  "click_ref", "type_ref", "select_ref", "wait_for", "screenshot_tab",
+  "read_page_diagnostics"]);
+// Conservative firewall: banking/UPI/password managers/auth consoles/payment.
+const BLOCKED_RE = /bank|upi|paytm|phonepe|gpay|razorpay|paypal|stripe\.com|checkout|1password|lastpass|bitwarden|dashlane|keepass|accounts\.google\.com|login\.microsoftonline|auth0|okta|console\.aws|console\.cloud\.google|portal\.azure/i;
+function assertNotBlocked(url) {
+  let u; try { u = new URL(String(url || "")); } catch (e) {
+    throw new Error("HUMAN_TAKEOVER: unparseable page URL"); }
+  if (BLOCKED_RE.test(u.hostname + u.pathname))
+    throw new Error("HUMAN_TAKEOVER: blocked domain (banking/UPI/password manager/auth/payment): " + u.hostname);
+  return u;
+}
+function simpleHash(s) { // duplicated inside injected fns; keep in sync
+  let h = 5381; const str = String(s || "");
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+async function sessionGet(keys) {
+  try { return await chrome.storage.session.get(keys); } catch (e) { return {}; }
+}
+async function sessionSet(obj) {
+  try { await chrome.storage.session.set(obj); } catch (e) {}
+}
+async function getTaskState() {
+  const { nexusTask } = await sessionGet(["nexusTask"]);
+  return nexusTask || { state: "idle" };
+}
+async function setTaskState(patch) {
+  const next = { ...(await getTaskState()), ...patch, updatedAt: new Date().toISOString() };
+  await sessionSet({ nexusTask: next });
+  try { chrome.runtime.sendMessage({ type: "nexus-state-update" }).catch(() => {}); } catch (e) {}
+  return next;
+}
+async function logStep(message) { // capped at 50, no page content, no secrets
+  const { nexusLog } = await sessionGet(["nexusLog"]);
+  const log = Array.isArray(nexusLog) ? nexusLog : [];
+  log.push({ at: new Date().toISOString(), message: String(message).slice(0, 200) });
+  await sessionSet({ nexusLog: log.slice(-50) });
+}
+async function sessionSnapshot() {
+  const s = await sessionGet(["nexusTask", "nexusLog", "nexusPendingApproval", "nexusActiveTab"]);
+  return { task: s.nexusTask || { state: "idle" }, log: s.nexusLog || [],
+    pendingApproval: s.nexusPendingApproval || null, activeTab: s.nexusActiveTab || null };
+}
+async function assertTaskRunnable(action) {
+  const { state } = await getTaskState();
+  if (state === "paused") throw new Error("TASK_PAUSED: resume from the side panel (" + action + " not run)");
+  if (state === "takeover") throw new Error("HUMAN_TAKEOVER: user took over the browser (" + action + " not run)");
+  if (state === "stopped") throw new Error("TASK_STOPPED: start/resume from the side panel (" + action + " not run)");
+}
+async function noteActiveTab(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    await sessionSet({ nexusActiveTab: { tabId: tab.id, title: (tab.title || "").slice(0, 120),
+      url: BLOCKED_RE.test(tab.url || "") ? "[blocked]" : (tab.url || "").slice(0, 300) } });
+  } catch (e) {}
+}
+async function clearEpochLease(tabId) {
+  const { nexusEpochs } = await sessionGet(["nexusEpochs"]);
+  if (nexusEpochs && nexusEpochs[tabId]) { delete nexusEpochs[tabId]; await sessionSet({ nexusEpochs }); }
+}
+async function storeEpochLease(tabId, snap) {
+  const { nexusEpochs } = await sessionGet(["nexusEpochs"]);
+  const epochs = nexusEpochs || {};
+  epochs[tabId] = { urlHash: snap.urlHash, domEpoch: snap.domEpoch, at: new Date().toISOString() };
+  await sessionSet({ nexusEpochs: epochs });
+}
+
+// Injected: tab indicator overlay. Runs in the isolated world, where
+// chrome.runtime.sendMessage is available; wrapped in try/catch because
+// some pages/contexts refuse it. Buttons ask the worker to pause control.
+function nexusOverlayPage(show) {
+  const old = document.getElementById("nexus-task-overlay");
+  if (old) old.remove();
+  if (!show) return "overlay hidden";
+  const bar = document.createElement("div");
+  bar.id = "nexus-task-overlay";
+  bar.style.cssText = "position:fixed;top:10px;right:10px;z-index:2147483647;" +
+    "background:#14532d;color:#fff;font:600 12px system-ui;padding:8px 10px;" +
+    "border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.35);display:flex;gap:8px;align-items:center";
+  const label = document.createElement("span");
+  label.textContent = "NEXUS is browsing this tab";
+  bar.appendChild(label);
+  for (const [text, action] of [["Take Over", "takeover"], ["Stop", "stop"]]) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.style.cssText = "background:#fff;color:#14532d;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;font:600 12px system-ui";
+    b.onclick = () => { try {
+      chrome.runtime.sendMessage({ type: "nexus-task-control", action });
+    } catch (e) { /* isolated-world messaging refused: use side panel */ } };
+    bar.appendChild(b);
+  }
+  document.body.appendChild(bar);
+  return "overlay shown";
+}
+async function showOverlay(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, func: nexusOverlayPage, args: [true] });
+    const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
+    const tabs = new Set(nexusOverlayTabs || []); tabs.add(tabId);
+    await sessionSet({ nexusOverlayTabs: [...tabs] });
+  } catch (e) { /* no host permission for this origin yet: side panel still controls */ }
+}
+async function hideOverlays() {
+  const { nexusOverlayTabs } = await sessionGet(["nexusOverlayTabs"]);
+  for (const tabId of nexusOverlayTabs || []) {
+    try { await chrome.scripting.executeScript({ target: { tabId }, func: nexusOverlayPage, args: [false] }); }
+    catch (e) {}
+  }
+  await sessionSet({ nexusOverlayTabs: [] });
+}
+
+// Injected compact snapshot: interactive refs e1.., role/name/value
+// (non-sensitive only)/bbox, cleaned text, urlHash + structural domEpoch.
+// Self-contained; hash + structure logic duplicated in nexusActRefPage.
+function nexusCompactSnapshotPage() {
+  const hash = (s) => { let h = 5381; const str = String(s || "");
+    for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+    return h.toString(36); };
+  const sel = "a[href],button,[role=button],input,textarea,select,[role=tab]," +
+    "[role=menuitem],[role=checkbox],[role=radio],[role=switch],[contenteditable=true]";
+  const sensitive = (el) => {
+    if (el.type === "password" || el.type === "hidden") return true;
+    const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+    if (/one-time-code|cc-|current-password|new-password/.test(ac)) return true;
+    const hint = (el.name || "") + " " + (el.getAttribute("aria-label") || "") +
+      " " + (el.placeholder || "") + " " + (el.id || "");
+    return /\b(password|passwd|otp|cvv|cvc|secret)\b|one[- ]time|card number|credit card|\bupi\b/i.test(hint);
+  };
+  const visible = (el) => { const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return r.width >= 4 && r.height >= 4 && st.visibility !== "hidden" &&
+      st.display !== "none" && !el.disabled; };
+  const roleOf = (el) => el.getAttribute("role") ||
+    (el.tagName === "A" ? "link" : el.tagName === "BUTTON" ? "button"
+      : el.tagName === "SELECT" ? "combobox"
+      : el.type === "checkbox" ? "checkbox" : el.type === "radio" ? "radio"
+      : el.type === "search" ? "searchbox" : "textbox");
+  const structEls = [...document.querySelectorAll(sel)].filter(visible);
+  const domEpoch = hash(structEls.map((el) =>
+    el.tagName + ":" + (el.type || "") + ":" + roleOf(el)).join("|") +
+    "#" + document.querySelectorAll("h1,h2,h3").length + "#" + location.pathname);
+  document.querySelectorAll("[data-nexus-ref]").forEach((e) => e.removeAttribute("data-nexus-ref"));
+  const captchaPresent = !!document.querySelector(
+    'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],.g-recaptcha,[class*="captcha" i]');
+  let sensitivePresent = false;
+  const elements = [];
+  for (const el of structEls) {
+    if (sensitive(el)) { sensitivePresent = true; continue; } // never ref'd, value never read
+    if (elements.length >= 60) break;
+    const ref = "e" + (elements.length + 1);
+    el.setAttribute("data-nexus-ref", ref);
+    const r = el.getBoundingClientRect();
+    const entry = { ref, role: roleOf(el),
+      name: (el.getAttribute("aria-label") || el.innerText || el.placeholder ||
+        el.name || el.title || "").trim().replace(/\s+/g, " ").slice(0, 80),
+      bbox: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] };
+    if (el.tagName === "SELECT") entry.value = String(el.value || "").slice(0, 80);
+    else if (el.type === "checkbox" || el.type === "radio") entry.value = el.checked ? "checked" : "unchecked";
+    else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA")
+      entry.value = String(el.value || "").slice(0, 80); // non-sensitive only (checked above)
+    elements.push(entry);
+  }
+  const rawText = document.body ? document.body.innerText : "";
+  const errorLines = rawText.split("\n").map((l) => l.trim())
+    .filter((l) => /error|failed|exception|warning/i.test(l) && l.length > 3)
+    .slice(0, 5).map((l) => l.slice(0, 120));
+  let text = rawText.replace(/\s+/g, " ").trim()
+    .replace(/\b\d[\d -]{11,}\d\b/g, "[masked-number]"); // card-like runs
+  if (text.length > 3500) // observation masking: head + tail, middle dropped
+    text = text.slice(0, 1800) + " ...[masked " + (text.length - 3000) +
+      " chars]... " + text.slice(-1200);
+  if (errorLines.length) text += " | error lines: " + errorLines.join(" / ");
+  return { url: location.href, title: document.title,
+    urlHash: hash(location.href), domEpoch, elements, text: text.slice(0, 3800),
+    sensitivePresent, captchaPresent, humanTakeover: captchaPresent };
+}
+// Injected ref action with epoch fencing + approval/takeover gates.
+// Returns {ok} or {error: CODE, ...}; the worker turns codes into throws.
+function nexusActRefPage(ref, mode, value, expectUrlHash, expectEpoch, approved) {
+  const hash = (s) => { let h = 5381; const str = String(s || "");
+    for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+    return h.toString(36); };
+  const sel = "a[href],button,[role=button],input,textarea,select,[role=tab]," +
+    "[role=menuitem],[role=checkbox],[role=radio],[role=switch],[contenteditable=true]";
+  const roleOf = (el) => el.getAttribute("role") ||
+    (el.tagName === "A" ? "link" : el.tagName === "BUTTON" ? "button"
+      : el.tagName === "SELECT" ? "combobox"
+      : el.type === "checkbox" ? "checkbox" : el.type === "radio" ? "radio"
+      : el.type === "search" ? "searchbox" : "textbox");
+  const visible = (el) => { const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return r.width >= 4 && r.height >= 4 && st.visibility !== "hidden" &&
+      st.display !== "none" && !el.disabled; };
+  const urlHash = hash(location.href);
+  const domEpoch = hash([...document.querySelectorAll(sel)].filter(visible).map((el) =>
+    el.tagName + ":" + (el.type || "") + ":" + roleOf(el)).join("|") +
+    "#" + document.querySelectorAll("h1,h2,h3").length + "#" + location.pathname);
+  if ((expectUrlHash && expectUrlHash !== urlHash) || (expectEpoch && expectEpoch !== domEpoch))
+    return { error: "BROWSER_PAGE_STALE", url: location.href, urlHash, domEpoch,
+      note: "page changed since snapshot; read_tab again" };
+  const el = document.querySelector('[data-nexus-ref="' + ref + '"]');
+  if (!el) return { error: "BROWSER_PAGE_STALE", url: location.href, urlHash, domEpoch,
+    note: "ref " + ref + " gone; read_tab again" };
+  const hint = (el.name || "") + " " + (el.getAttribute("aria-label") || "") +
+    " " + (el.placeholder || "") + " " + (el.id || "");
+  const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+  if (el.type === "password" || /one-time-code|cc-|current-password|new-password/.test(ac) ||
+      /\b(password|passwd|otp|cvv|cvc|secret)\b|one[- ]time|card number|credit card|\bupi\b/i.test(hint) ||
+      el.closest('[class*="captcha" i],.g-recaptcha'))
+    return { error: "HUMAN_TAKEOVER", ref, url: location.href,
+      note: "password/OTP/CAPTCHA/payment element: human must do this step" };
+  const label = (el.getAttribute("aria-label") || el.innerText || el.placeholder ||
+    el.name || el.title || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const isWrite = el.type === "submit" ||
+    /\b(submit|send|post|comment|delete|purchase|checkout|download|pay|buy)\b/i.test(label);
+  if (isWrite && approved !== "1")
+    return { error: "APPROVAL_REQUIRED",
+      binding: { ref, label, action: mode, url: location.href, urlHash, domEpoch } };
+  el.scrollIntoView({ block: "center" });
+  if (mode === "click") { el.click(); }
+  else if (mode === "select") {
+    const opt = [...el.options || []].find((o) =>
+      o.value === value || o.textContent.trim() === value);
+    if (!opt) return { error: "OPTION_NOT_FOUND", ref, label,
+      options: [...el.options || []].slice(0, 20).map((o) => o.textContent.trim().slice(0, 60)) };
+    el.value = opt.value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  } else { // type
+    el.focus();
+    if (el.isContentEditable) { document.execCommand("selectAll", false, null);
+      document.execCommand("insertText", false, value); }
+    else {
+      const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(el, value); else el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  return { ok: true, ref, label, action: mode, url: location.href, urlHash, domEpoch };
+}
+function nexusWaitForPage(text, timeoutMs) {
+  const needle = String(text || "").toLowerCase(), start = Date.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      const found = (document.body ? document.body.innerText : "").toLowerCase().includes(needle);
+      if (found || Date.now() - start >= timeoutMs)
+        resolve({ found, waitedMs: Date.now() - start, url: location.href, title: document.title });
+      else setTimeout(check, 250);
+    };
+    check();
+  });
+}
+// Injected in MAIN world for local dev pages only, so console.error wrapping
+// sees page errors. Best-effort: only errors after first injection are kept.
+function nexusDiagnosticsPage() {
+  if (!window.__nexusDiagInstalled) {
+    window.__nexusDiagInstalled = true;
+    window.__nexusConsoleErrors = [];
+    const orig = console.error.bind(console);
+    console.error = (...args) => {
+      try { window.__nexusConsoleErrors.push(
+        args.map((a) => String(a && a.message || a)).join(" ").slice(0, 300));
+        window.__nexusConsoleErrors = window.__nexusConsoleErrors.slice(-20); } catch (e) {}
+      orig(...args);
+    };
+    window.addEventListener("error", (e) => {
+      try { window.__nexusConsoleErrors.push(String(e.message || "error").slice(0, 300)); } catch (err) {}
+    });
+  }
+  const failed = performance.getEntriesByType("resource")
+    .filter((r) => (r.responseStatus && r.responseStatus >= 400) ||
+      (r.transferSize === 0 && r.duration > 0 && r.decodedBodySize === 0 && r.responseStatus === 0))
+    .slice(0, 20)
+    .map((r) => ({ name: r.name.slice(0, 200), status: r.responseStatus || 0,
+      durationMs: Math.round(r.duration) }));
+  return { url: location.href, title: document.title, failedResources: failed,
+    consoleErrors: (window.__nexusConsoleErrors || []).slice(-20),
+    note: "console errors are best-effort, captured only after first diagnostics injection" };
+}
+function capJson(obj, max) { // ~6000-char token cap for snapshots
+  const cap = max || 6000;
+  let s = JSON.stringify(obj);
+  while (s.length > cap && obj && typeof obj.text === "string" && obj.text.length > 200) {
+    obj.text = obj.text.slice(0, Math.floor(obj.text.length / 2));
+    s = JSON.stringify(obj);
+  }
+  while (s.length > cap && obj && Array.isArray(obj.elements) && obj.elements.length > 5) {
+    obj.elements = obj.elements.slice(0, Math.floor(obj.elements.length / 2));
+    s = JSON.stringify(obj);
+  }
+  return s.length > cap ? s.slice(0, cap) : s;
+}
+async function resolveTab(tabIdStr) {
+  const id = parseInt(tabIdStr, 10);
+  if (Number.isInteger(id)) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab) throw new Error("BROWSER_PAGE_STALE: tab " + id + " no longer exists");
+    return tab;
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab) throw new Error("no active tab");
+  return tab;
+}
+async function runInTab(tabId, func, args, world) {
+  const opts = { target: { tabId }, func, args: args || [] };
+  if (world) opts.world = world;
+  const [{ result }] = await chrome.scripting.executeScript(opts);
+  return result;
+}
+async function readTabSnapshot(tab) {
+  const u = assertNotBlocked(tab.url);
+  if (!/^https?:$/.test(u.protocol))
+    throw new Error("HUMAN_TAKEOVER: cannot automate " + u.protocol + " pages");
+  if (u.hostname === "mail.google.com") // private mail content never leaves the tab
+    return { tabId: tab.id, url: tab.url, title: tab.title || "", elements: [], text: "",
+      note: "gmail content withheld; use gmail_search" };
+  let snap;
+  try { snap = await runInTab(tab.id, nexusCompactSnapshotPage, []); }
+  catch (e) { throw new Error("HUMAN_TAKEOVER: cannot read tab (grant optional host permission in side panel?): " +
+    String(e.message || e).slice(0, 140)); }
+  snap.tabId = tab.id;
+  await storeEpochLease(tab.id, snap);
+  await showOverlay(tab.id);
+  return snap;
+}
+async function executeV21(job, p) {
+  if (job.action === "list_tabs") {
+    const tabs = await chrome.tabs.query({});
+    return capJson({ tabs: tabs.slice(0, 50).map((t) => {
+      const blocked = BLOCKED_RE.test(t.url || "");
+      return { tabId: t.id, active: !!t.active, windowId: t.windowId, pinned: !!t.pinned,
+        title: blocked ? "[blocked - human takeover]" : (t.title || "").slice(0, 120),
+        url: blocked ? "[blocked]" : (t.url || "").slice(0, 300) };
+    }) });
+  }
+  if (job.action === "read_tab") {
+    const tab = await resolveTab(p.tabId);
+    const snap = await readTabSnapshot(tab);
+    await logStep("read_tab " + tab.id + " (" + (snap.elements || []).length + " refs)");
+    return capJson(snap);
+  }
+  if (job.action === "read_multiple_tabs") {
+    const ids = String(p.tabIds || "").split(",").map((x) => parseInt(x.trim(), 10))
+      .filter(Number.isInteger).slice(0, 8);
+    if (!ids.length) throw new Error("read_multiple_tabs needs tabIds csv");
+    const out = [];
+    for (const id of ids) {
+      try {
+        const tab = await resolveTab(String(id));
+        const snap = await readTabSnapshot(tab);
+        snap.text = (snap.text || "").slice(0, 1000);
+        snap.elements = (snap.elements || []).slice(0, 25);
+        out.push(snap);
+      } catch (e) { out.push({ tabId: id, error: String(e.message || e).slice(0, 200) }); }
+    }
+    await logStep("read_multiple_tabs " + ids.join(","));
+    return capJson({ tabs: out });
+  }
+  if (job.action === "click_ref" || job.action === "type_ref" || job.action === "select_ref") {
+    const tab = await resolveTab(p.tabId);
+    assertNotBlocked(tab.url);
+    const mode = job.action === "click_ref" ? "click" : job.action === "type_ref" ? "type" : "select";
+    if ((await refFailCount(tab.id, p.ref, p.domEpoch || "")) >= 2)
+      throw new Error("ANTI_LOOP: " + mode + "_ref " + p.ref +
+        " already failed 2x on this epoch; fresh snapshot, different ref/strategy");
+    const value = mode === "type" ? p.text : mode === "select" ? p.value : "";
+    let res;
+    try { res = await runInTab(tab.id, nexusActRefPage,
+      [p.ref, mode, value, p.urlHash || "", p.domEpoch || "", p.approved || ""]); }
+    catch (e) { throw new Error("HUMAN_TAKEOVER: cannot act in tab: " + String(e.message || e).slice(0, 140)); }
+    if (res && res.error === "APPROVAL_REQUIRED") {
+      const pending = { id: Date.now() + "-" + p.ref, status: "pending",
+        createdAt: new Date().toISOString(), tabId: tab.id, ...res.binding };
+      await sessionSet({ nexusPendingApproval: pending });
+      await logStep("approval required: " + mode + " " + p.ref + " \"" + res.binding.label + "\"");
+      try { chrome.runtime.sendMessage({ type: "nexus-state-update" }).catch(() => {}); } catch (e) {}
+      throw new Error("APPROVAL_REQUIRED " + JSON.stringify(res.binding));
+    }
+    if (res && res.error) {
+      const fails = await bumpRefFail(tab.id, p.ref, p.domEpoch || res.domEpoch || "");
+      if (fails >= 2)
+        throw new Error("ANTI_LOOP: " + mode + "_ref " + p.ref + " failed " + fails +
+          "x on same epoch; take a fresh snapshot and use a different ref/strategy");
+      throw new Error(res.error + ": " + (res.note || JSON.stringify(res).slice(0, 200)));
+    }
+    await clearRefFails(tab.id, p.ref);
+    await showOverlay(tab.id);
+    await logStep(mode + "_ref " + p.ref + " \"" + (res.label || "") + "\"");
+    return JSON.stringify(res);
+  }
+  if (job.action === "wait_for") {
+    const tab = await resolveTab(p.tabId);
+    assertNotBlocked(tab.url);
+    const res = await runInTab(tab.id, nexusWaitForPage, [p.text, 10000]);
+    await logStep("wait_for \"" + String(p.text).slice(0, 60) + "\" found=" + res.found);
+    return JSON.stringify(res);
+  }
+  if (job.action === "screenshot_tab") {
+    const tab = await resolveTab(p.tabId);
+    assertNotBlocked(tab.url);
+    // captureVisibleTab only captures the visible tab: activate it, hide the
+    // task overlay, draw Set-of-Mark tags, capture, remove tags in finally.
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
+    await new Promise((r) => setTimeout(r, 350));
+    let map = null;
+    try {
+      await runInTab(tab.id, nexusOverlayPage, [false]).catch(() => {});
+      map = await runInTab(tab.id, somSnapshotPage, []).catch(() => null);
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      // Data URL stays in session storage only, never logged, never in the
+      // job detail (server caps detail at 4000 chars). Side panel can read it.
+      await sessionSet({ nexusScreenshot: { tabId: tab.id, at: new Date().toISOString(), dataUrl } });
+      const bytes = Math.round((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
+      await logStep("screenshot_tab " + tab.id + " (" + bytes + " bytes, session only)");
+      return JSON.stringify({ tabId: tab.id, screenshotBytes: bytes,
+        elements: map ? map.count : 0,
+        note: "screenshot dataUrl kept in chrome.storage.session only; not sent in job detail (4000-char server cap)" });
+    } finally {
+      await runInTab(tab.id, () => {
+        document.querySelectorAll("[data-nexus-som]").forEach((e) => e.remove());
+        return "tags removed";
+      }, []).catch(() => {});
+      const { state } = await getTaskState();
+      if (state === "running") await showOverlay(tab.id);
+    }
+  }
+  if (job.action === "read_page_diagnostics") {
+    const tab = await resolveTab(p.tabId);
+    const u = new URL(tab.url || "");
+    const local = ["localhost", "127.0.0.1", "::1"].includes(u.hostname) ||
+      u.hostname.endsWith(".local") ||
+      u.hostname === "nexus-api.crazzyjadu.workers.dev" || // canonical live app
+      u.hostname === "sonu-mj.github.io"; // legacy rollback surface
+    if (!local) throw new Error("DIAGNOSTICS_NOT_ALLOWED: local/allowlisted dev pages only (" + u.hostname + ")");
+    const res = await runInTab(tab.id, nexusDiagnosticsPage, [], "MAIN");
+    await logStep("read_page_diagnostics " + tab.id);
+    return capJson(res);
+  }
+  throw new Error("unknown v2.1 action " + job.action);
+}
+
+// Task control from side panel / overlay. Pause/takeover/stop fence job
+// execution (poll gate + assertTaskRunnable); resume/start re-enable it.
+async function applyTaskControl(msg) {
+  const action = String(msg.action || "");
+  if (action === "start") {
+    await setTaskState({ state: "running", goal: String(msg.goal || "").slice(0, 200),
+      taskId: msg.taskId || null, startedAt: new Date().toISOString() });
+    await sessionSet({ nexusPendingApproval: null });
+    await logStep("task started" + (msg.goal ? ": " + String(msg.goal).slice(0, 120) : ""));
+    chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
+    ensureWs();
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) await showOverlay(tab.id);
+    heartbeatAndPoll().catch(() => {});
+  } else if (action === "pause") {
+    await setTaskState({ state: "paused" }); await logStep("task paused by user");
+  } else if (action === "resume") {
+    await setTaskState({ state: "running" }); await logStep("task resumed by user");
+    chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
+    ensureWs(); heartbeatAndPoll().catch(() => {});
+  } else if (action === "takeover") {
+    await setTaskState({ state: "takeover" });
+    await logStep("human takeover: automation fenced off");
+    await hideOverlays(); closeWs();
+  } else if (action === "stop") {
+    await setTaskState({ state: "stopped" });
+    await sessionSet({ nexusPendingApproval: null });
+    await logStep("task stopped by user");
+    await hideOverlays(); closeWs();
+  } else throw new Error("unknown task control action: " + action);
+  return sessionSnapshot();
+}
+async function approvePending(msg) {
+  const { nexusPendingApproval } = await sessionGet(["nexusPendingApproval"]);
+  if (!nexusPendingApproval || nexusPendingApproval.status !== "pending")
+    return { ok: false, error: "no pending approval" };
+  if (msg.id && msg.id !== nexusPendingApproval.id)
+    return { ok: false, error: "approval id mismatch (stale approval refused)" };
+  const approved = { ...nexusPendingApproval, status: "approved",
+    approvedAt: new Date().toISOString() };
+  await sessionSet({ nexusPendingApproval: approved });
+  // Honest boundary: the extension records the approval; the server must
+  // re-issue the bound job with approved="1", which is re-checked at
+  // execution time in nexusActRefPage. Approval never transfers.
+  await logStep("approved " + approved.action + " " + approved.ref +
+    " \"" + approved.label + "\" (server re-issues with approved=1)");
+  return { ok: true, pendingApproval: approved };
+}
+
+// 20s keepalive during an active task: 0.5-min alarm (MV3 minimum period
+// is 30s) plus a WebSocket to /api/brain/ws pinged every 20s. The device
+// token is sent in the first WS message, never in the URL. Reconnect is
+// bounded (5 tries, backoff) and only while a task is running/paused.
+let nexusWs = null, nexusWsPing = null, nexusWsRetries = 0;
+async function ensureWs() {
+  if (nexusWs && (nexusWs.readyState === WebSocket.OPEN ||
+      nexusWs.readyState === WebSocket.CONNECTING)) return;
+  const c = await cfg(); if (!c) return;
+  const { state } = await getTaskState();
+  if (state !== "running" && state !== "paused") return;
+  let ws;
+  try { ws = new WebSocket(c.api.replace(/^http/, "ws") + "/api/brain/ws"); }
+  catch (e) { return; }
+  nexusWs = ws;
+  ws.onopen = () => {
+    nexusWsRetries = 0;
+    try { ws.send(JSON.stringify({ type: "auth", token: c.token })); } catch (e) {}
+    clearInterval(nexusWsPing);
+    nexusWsPing = setInterval(() => {
+      try { if (ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: "ping", at: Date.now() })); } catch (e) {}
+    }, 20000);
+  };
+  ws.onmessage = (ev) => { // server may relay task control; ignore the rest
+    try {
+      const m = JSON.parse(String(ev.data || ""));
+      if (m && m.type === "task-control" && m.action)
+        applyTaskControl({ action: m.action }).catch(() => {});
+    } catch (e) {}
+  };
+  ws.onclose = () => {
+    clearInterval(nexusWsPing); nexusWsPing = null;
+    if (nexusWs === ws) nexusWs = null;
+    if (nexusWsRetries < 5) {
+      const delay = Math.min(30000, 1000 * 2 ** nexusWsRetries);
+      nexusWsRetries++;
+      setTimeout(() => { ensureWs().catch(() => {}); }, delay);
+    }
+  };
+  ws.onerror = () => { try { ws.close(); } catch (e) {} };
+}
+function closeWs() {
+  nexusWsRetries = 5; // no reconnect after takeover/stop
+  clearInterval(nexusWsPing); nexusWsPing = null;
+  if (nexusWs) { try { nexusWs.close(); } catch (e) {} nexusWs = null; }
+}
+async function keepaliveTick() {
+  const { state } = await getTaskState();
+  if (state === "running" || state === "paused") {
+    await ensureWs();
+    if (state === "running") heartbeatAndPoll().catch(() => {});
+  }
+}
+
+// Anti-loop bookkeeping (session only): key tabId:ref:domEpoch.
+async function refFailCount(tabId, ref, epoch) {
+  const { nexusRefFails } = await sessionGet(["nexusRefFails"]);
+  return (nexusRefFails || {})[tabId + ":" + ref + ":" + epoch] || 0;
+}
+async function bumpRefFail(tabId, ref, epoch) {
+  const { nexusRefFails } = await sessionGet(["nexusRefFails"]);
+  const fails = nexusRefFails || {};
+  const key = tabId + ":" + ref + ":" + epoch;
+  fails[key] = (fails[key] || 0) + 1;
+  const keys = Object.keys(fails);
+  if (keys.length > 50) for (const k of keys.slice(0, keys.length - 50)) delete fails[k];
+  await sessionSet({ nexusRefFails: fails });
+  return fails[key];
+}
+async function clearRefFails(tabId, ref) {
+  const { nexusRefFails } = await sessionGet(["nexusRefFails"]);
+  if (!nexusRefFails) return;
+  for (const k of Object.keys(nexusRefFails))
+    if (k.startsWith(tabId + ":" + ref + ":")) delete nexusRefFails[k];
+  await sessionSet({ nexusRefFails });
+}

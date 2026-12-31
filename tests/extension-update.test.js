@@ -57,7 +57,7 @@ test("heartbeat reports version; dashboard devices flag outdated", async () => {
   assert.equal(hb.body.online, true);
   assert.equal(hb.body.extension.reported, "1.2.0");
   assert.equal(hb.body.extension.updateAvailable, true);
-  assert.match(hb.body.extension.downloadUrl, /sonu-mj\.github\.io/);
+  assert.match(hb.body.extension.downloadUrl, /nexus-api\.crazzyjadu\.workers\.dev/);
   const list = await call("/api/devices");
   const dev = list.body.devices.find((d) => d.id === pair.body.device.id);
   assert.equal(dev.extensionVersion, "1.2.0");

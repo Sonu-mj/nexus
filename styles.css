@@ -199,7 +199,7 @@ html[data-theme="dark"] .composer{background:#1E1F20;border-color:rgba(255,255,2
 .composer textarea::placeholder{color:var(--muted)}
 .plus-wrap,.model-wrap{position:relative;flex:none}
 .plus-btn{width:42px;height:42px}
-.plus-menu,.model-menu{position:absolute;bottom:calc(100% + 10px);z-index:30;min-width:230px;
+.plus-menu,.model-menu{position:absolute;bottom:calc(100% + 10px);z-index:30;min-width:230px;max-width:min(92vw,340px);box-sizing:border-box;
   background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:6px}
 .plus-menu{left:0}.model-menu{right:0;max-height:340px;overflow-y:auto;scrollbar-width:thin}
 .plus-menu button,.model-menu button{display:flex;align-items:center;gap:10px;width:100%;

@@ -1,18 +1,20 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.0.0",
-  "downloadUrl": "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
-  "notes": "Protocol v2: Set-of-Mark element indexing + declarative playbooks, compatibility heartbeat, verified signed updater (Update-Nexus.ps1). Cloud workflows/models need no reload; extension update only for new action/permission. Pairing token kept.",
+  "version": "2.1.0",
+  "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
+  "notes": "Auto-Browse v2.1: Side Panel, multi-tab read, epoch-fenced ref actions, safety firewall. Pairing kept; reload unpacked extension.",
   "releasedAt": "2026-12-31",
   "costRs": 0,
-  "channel": "github-pages",
+  "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.0.0",
+  "actionLibraryVersion": "2.1.0",
   "files": [
     "manifest.json",
     "background.js",
     "popup.html",
     "popup.js",
+    "sidepanel.html",
+    "sidepanel.js",
     "README.md"
   ],
   "permissions": [
@@ -20,7 +22,8 @@
     "alarms",
     "activeTab",
     "scripting",
-    "tabs"
+    "tabs",
+    "sidePanel"
   ],
   "optionalPermissions": [
     "notifications"
@@ -30,6 +33,6 @@
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
-  "sha256": "09fe6b86bd749382446f2b005d70fea403c93d21f5ad999f59834a7dfa672f54",
-  "signature": "2JZpfB0eQDJSSHyBQWQ+ghcMQj2dLoyhjjwW5PqW7JG9SAA82/Va6T1yn45QT03EsmSB1hG9lAHz4XykVV6Rig=="
+  "sha256": "a875ebaf5859c3124c03d1135bc59ddc8461c9f917a4a3602413f344f9dc8708",
+  "signature": "I/UctiAlSFEM/2O0+DRQYA47u4SbKBuQ4gE6uY7/HHeEgmFJnXX6Lqh/yBQaULmxrxhBbcj/QgGzaoX+wxSrng=="
 }

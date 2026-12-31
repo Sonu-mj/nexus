@@ -32,7 +32,7 @@ export function vapidConfig(env = {}) {
     } catch { reason = "VAPID keys are not valid base64url"; }
   }
   return { configured: valid, publicKey: valid ? publicKey : "",
-    subject: String(env.VAPID_SUBJECT || "https://sonu-mj.github.io/nexus/"),
+    subject: String(env.VAPID_SUBJECT || "https://nexus-api.crazzyjadu.workers.dev/"),
     reason };
 }
 

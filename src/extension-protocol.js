@@ -6,7 +6,7 @@
 // remote-code interpreter: unknown actions/fields are rejected.
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 0; // protocol 0 = pre-1.4 heartbeat
-export const ACTION_LIBRARY_VERSION = "2.0.0";
+export const ACTION_LIBRARY_VERSION = "2.1.0";
 // action -> {capability, consequential, fields:{name:[type,maxLen,required]}}
 export const ACTION_LIBRARY = {
   snapshot: { capability: "accessibility", consequential: false, since: "1.0.0", fields: {} },
@@ -29,6 +29,30 @@ export const ACTION_LIBRARY = {
     fields: { index: ["number", 4, true] } },
   som_type: { capability: "type", consequential: true, since: "2.0.0",
     fields: { index: ["number", 4, true], text: ["string", 1000, true] } },
+  // Auto-Browse v2.1: multi-tab read + epoch-fenced ref actions.
+  list_tabs: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0", fields: {} },
+  read_tab: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0",
+    fields: { tabId: ["number", 12, false] } },
+  read_multiple_tabs: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0",
+    fields: { tabIds: ["string", 200, true] } },
+  click_ref: { capability: "click", consequential: true, since: "2.1.0",
+    fields: { ref: ["string", 10, true], tabId: ["number", 12, false],
+      urlHash: ["string", 20, false], domEpoch: ["string", 40, false],
+      approved: ["string", 2, false] } },
+  type_ref: { capability: "type", consequential: true, since: "2.1.0",
+    fields: { ref: ["string", 10, true], text: ["string", 1000, true],
+      tabId: ["number", 12, false], urlHash: ["string", 20, false],
+      domEpoch: ["string", 40, false], approved: ["string", 2, false] } },
+  select_ref: { capability: "type", consequential: true, since: "2.1.0",
+    fields: { ref: ["string", 10, true], value: ["string", 200, true],
+      tabId: ["number", 12, false], urlHash: ["string", 20, false],
+      domEpoch: ["string", 40, false], approved: ["string", 2, false] } },
+  wait_for: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0",
+    fields: { text: ["string", 200, true], tabId: ["number", 12, false] } },
+  screenshot_tab: { capability: "screenshot", consequential: false, readOnly: true, since: "2.1.0",
+    fields: { tabId: ["number", 12, false] } },
+  read_page_diagnostics: { capability: "dom", consequential: false, readOnly: true, since: "2.1.0",
+    fields: { tabId: ["number", 12, false] } },
 };
 export const SUPPORTED_ACTIONS = Object.keys(ACTION_LIBRARY);
 // Actions an older build can run, inferred from its version when the
@@ -66,8 +90,10 @@ export function validateCommand(cmd = {}) {
       clean[name] = null; continue;
     }
     if (typeof v !== type) return { error: action + "." + name + " must be " + type };
-    if (type === "number" && (!Number.isInteger(v) || v < 1 || v > 60))
+    if (type === "number" && name === "index" && (!Number.isInteger(v) || v < 1 || v > 60))
       return { error: action + "." + name + " must be an integer 1..60" };
+    if (type === "number" && name !== "index" && (!Number.isInteger(v) || v < 0))
+      return { error: action + "." + name + " must be a non-negative integer" };
     if (String(v).length > maxLen) return { error: action + "." + name + " too long" };
     clean[name] = v;
   }
@@ -152,9 +178,10 @@ export function migrateStorage(stored = {}) {
     credentialsPreserved: out.token === stored.token && out.api === stored.api };
 }
 // --- Verified release channel (updater) ---
-export const RELEASE_CHANNEL_ORIGIN = "https://sonu-mj.github.io";
+export const RELEASE_CHANNEL_ORIGIN = "https://nexus-api.crazzyjadu.workers.dev";
+export const RELEASE_ROLLBACK_ORIGIN = "https://sonu-mj.github.io";
 export const EXPECTED_RELEASE_FILES = ["manifest.json", "background.js",
-  "popup.html", "popup.js", "README.md"];
+  "popup.html", "popup.js", "sidepanel.html", "sidepanel.js", "README.md"];
 export function validateArchivePaths(entries = []) {
   for (const e of entries) {
     const p = String(e).replace(/\\/g, "/");
@@ -190,7 +217,7 @@ export async function verifyRelease(manifest, { publicKeyJwk, sha256Hex } = {}) 
   if (!manifest || !/^\d+\.\d+\.\d+$/.test(String(manifest.version || "")))
     return { ok: false, error: "bad release version" };
   let dl; try { dl = new URL(String(manifest.downloadUrl || "")); } catch { dl = null; }
-  if (!dl || dl.protocol !== "https:" || dl.origin !== RELEASE_CHANNEL_ORIGIN)
+  if (!dl || dl.protocol !== "https:" || ![RELEASE_CHANNEL_ORIGIN, RELEASE_ROLLBACK_ORIGIN].includes(dl.origin))
     return { ok: false, error: "untrusted release origin" };
   if (!/^[0-9a-f]{64}$/.test(String(manifest.sha256 || "")))
     return { ok: false, error: "release sha256 missing" };

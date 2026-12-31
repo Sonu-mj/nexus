@@ -7,14 +7,14 @@
 // navigate/snapshot/click/type/scroll/extract/gmail_search), so extension
 // reloads are needed only for new browser primitives or permissions.
 export const EXTENSION_MANIFEST_URL =
-  "https://sonu-mj.github.io/nexus/extension-version.json";
+  "https://nexus-api.crazzyjadu.workers.dev/extension-version.json";
 export const EXTENSION_DOWNLOAD_URL =
-  "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip";
+  "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip";
 export const LATEST_EXTENSION = {
-  version: "2.0.0",
+  version: "2.1.0",
   downloadUrl: EXTENSION_DOWNLOAD_URL,
   manifestUrl: EXTENSION_MANIFEST_URL,
-  notes: "Protocol v2 Set-of-Mark + playbooks, compatibility heartbeat, verified signed updater. Cloud features need no reload.",
+  notes: "Auto-Browse v2.1: Side Panel, multi-tab read, epoch-fenced ref actions, safety firewall. Pairing kept; reload unpacked extension.",
 };
 export function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());
@@ -34,7 +34,7 @@ export function validateUpdateManifest(m) {
   if (!parseVersion(m.version)) return null;
   let dl;
   try { dl = new URL(String(m.downloadUrl || "")); } catch { return null; }
-  if (dl.protocol !== "https:" || dl.hostname !== "sonu-mj.github.io") return null;
+  if (dl.protocol !== "https:" || !["nexus-api.crazzyjadu.workers.dev","sonu-mj.github.io"].includes(dl.hostname)) return null;
   return { version: String(m.version), downloadUrl: dl.href,
     notes: String(m.notes || "").slice(0, 300),
     releasedAt: String(m.releasedAt || "").slice(0, 40) || null };

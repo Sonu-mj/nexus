@@ -268,6 +268,10 @@ export function normalizeDevice(kind, capabilities) {
 export const JOB_ACTIONS = { snapshot: "accessibility", extract: "dom", scroll: "scroll",
   click: "click", type: "type", navigate: "navigate", gmail_search: "extract",
   som_snapshot: "dom", som_click: "click", som_type: "type",
+  list_tabs: "dom", read_tab: "dom", read_multiple_tabs: "dom",
+  click_ref: "click", type_ref: "type", select_ref: "type",
+  wait_for: "dom", screenshot_tab: "screenshot",
+  read_page_diagnostics: "dom",
   bridge_tool: "bridge" };
 export function validateDeviceJob(body = {}) {
   const action = String(body.action || "");
@@ -280,7 +284,7 @@ export function validateDeviceJob(body = {}) {
     : validateCommand({ action, payload });
   if (cmd.error) return { error: cmd.error };
   const consequential = ["click", "type", "navigate", "som_click", "som_type",
-    "bridge_tool"].includes(action);
+    "click_ref", "type_ref", "select_ref", "bridge_tool"].includes(action);
   // gmail_search is read-only (types into Gmail search, extracts row metadata,
   // never sends/deletes/modifies) but still needs explicit user approval.
   if ((consequential || action === "gmail_search") && body.approved !== true)
@@ -316,8 +320,8 @@ export function validateDeviceJob(body = {}) {
       idempotencyKey: String(body.idempotencyKey || "").slice(0, 80) || null,
       expiresAt: new Date(Date.now() + Math.min(86400, Math.max(60, Number(body.ttlSec || 3600))) * 1000).toISOString() },
     payload: action === "bridge_tool" ? payload
-      : { selector: selector || null,
-          text: ["type", "som_type"].includes(action) ? payload.text : null,
+      : { ...cmd.payload, selector: selector || null,
+          text: ["type", "som_type", "type_ref", "wait_for"].includes(action) ? payload.text : null,
           index: ["som_click", "som_type"].includes(action) ? payload.index : null,
           url, query },
     priority: Math.min(5, Math.max(1, Number(body.priority || 3))),

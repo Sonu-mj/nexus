@@ -1,22 +1,30 @@
 {
   "manifest_version": 3,
   "name": "NEXUS Companion",
-  "version": "2.0.0",
-  "description": "Pair this Chrome with NEXUS: predefined browser actions, Set-of-Mark element indexing, read-only Gmail search, verified update check. No banking, no password capture, no email send/delete.",
+  "version": "2.1.0",
+  "description": "Pair this Chrome with NEXUS: side-panel auto-browse with multi-tab read, compact ref snapshots, approval-gated writes, human-takeover firewall, read-only Gmail search. No banking, no password capture, no email send/delete.",
   "permissions": [
     "storage",
     "alarms",
     "activeTab",
     "scripting",
-    "tabs"
+    "tabs",
+    "sidePanel"
   ],
   "host_permissions": [
     "https://nexus-api.crazzyjadu.workers.dev/*",
     "https://sonu-mj.github.io/*",
     "https://mail.google.com/*"
   ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   },
   "action": {
     "default_popup": "popup.html",

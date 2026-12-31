@@ -13,10 +13,10 @@ execFileSync("zip", ["-X", "-q", "-r", "nexus-companion.zip",
 const zip = fs.readFileSync("chrome-extension/nexus-companion.zip");
 const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
 const release = { name: "NEXUS Companion", version: manifest.version,
-  downloadUrl: "https://sonu-mj.github.io/nexus/chrome-extension/nexus-companion.zip",
-  notes: "Protocol v2: Set-of-Mark element indexing + declarative playbooks, compatibility heartbeat, verified signed updater (Update-Nexus.ps1). Cloud workflows/models need no reload; extension update only for new action/permission. Pairing token kept.",
-  releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "github-pages",
-  protocolVersion: 2, actionLibraryVersion: "2.0.0",
+  downloadUrl: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
+  notes: "Auto-Browse v2.1: Side Panel, multi-tab read, epoch-fenced ref actions, safety firewall. Pairing kept; reload unpacked extension.",
+  releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "workers-dev",
+  protocolVersion: 2, actionLibraryVersion: "2.1.0",
   files: EXPECTED_RELEASE_FILES, permissions: manifest.permissions || [],
   optionalPermissions: manifest.optional_permissions || [],
   hostPermissions: manifest.host_permissions || [], sha256 };

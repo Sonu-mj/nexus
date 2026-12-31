@@ -29,6 +29,8 @@ import { parseGitHubUrl, parseSkillMarkdown, isSkillPath, selectSkills, skillPro
 import { CURATED_REPOS, CORE_PACK_REPOS } from "./src/skills/curated-catalog.js";
 import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subrequestBudget, percentile } from "./src/agent/optimizer.js";
 import { compilePrompt } from "./src/agent/prompt-compiler.js";
+import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
+const browserApprovals = new ApprovalLedger();
 const agentMemo = new MemoCache();
 const agentTraces = [];
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
@@ -312,9 +314,9 @@ export function assertFree(provider, model) {
 
 function corsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
-  const allowed = origin === "https://sonu-mj.github.io" || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
+  const allowed = origin === "https://nexus-api.crazzyjadu.workers.dev" || origin === "https://sonu-mj.github.io" || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/.test(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1") || origin.startsWith("chrome-extension://");
   return {
-    "Access-Control-Allow-Origin": allowed ? origin : "https://sonu-mj.github.io",
+    "Access-Control-Allow-Origin": allowed ? origin : "https://nexus-api.crazzyjadu.workers.dev",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Nexus-Request, X-Nexus-Cookie-Only, X-Nexus-Ram-Session",
     "Access-Control-Allow-Credentials": "true",
@@ -3925,6 +3927,25 @@ export default {
             { method: "GET", headers }));
         }
       }
+      // Side-panel browser task: paired device token only (hashed at rest).
+      if (seg[1] === "browser" && seg[2] === "tasks" && request.method === "POST" &&
+          bearerOf(request)) {
+        const dev = await deviceByToken(env, bearerOf(request));
+        if (dev) {
+          const goal = String(body.goal || "").slice(0, 1000);
+          if (!goal) return json(request, { ok: false, error: "goal required" }, 400);
+          const tabIds = Array.isArray(body.tabIds) ? body.tabIds.slice(0, 10) : [];
+          const action = tabIds.length > 1 ? "read_multiple_tabs"
+            : tabIds.length === 1 ? "read_tab" : "list_tabs";
+          const payload = action === "read_multiple_tabs"
+            ? { tabIds: tabIds.join(",") } : action === "read_tab" ? { tabId: Number(tabIds[0]) } : {};
+          const q = await queueDeviceJob(env, { action, payload, approved: true });
+          if (q.error) return json(request, { ok: false, error: q.error }, 400);
+          await brainNotify(env, { type: "browser", id: q.job.id, status: "queued", label: goal.slice(0, 80) });
+          return json(request, { ok: true, job: q.job, route: "extension",
+            note: "queued to paired Chrome; progress via NEXUS_BRAIN" }, 201);
+        }
+      }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
       if (seg[1] === "auth") {
@@ -4361,6 +4382,81 @@ export default {
         }
         return json(request, { ok: false,
           error: "unknown optimization route" }, 404);
+      }
+      if (seg[1] === "browser") {
+        const devices = await listDevices(env);
+        const extOnline = devices.some(d => d.online && !d.revoked &&
+          /chrome|extension/i.test((d.kind || "") + " " + (d.name || "")));
+        if (seg[2] === "status" && request.method === "GET")
+          return json(request, { ok: true, extensionOnline: extOnline,
+            primitives: BROWSER_PRIMITIVES, visionModels: VISION_MODELS,
+            note: "vision models pending_live_test until Engine Room Test passes" });
+        if (seg[2] === "tasks" && request.method === "POST") {
+          const goal = String(body.goal || "").replace(/^browser task:\s*/i, "").slice(0, 1000);
+          if (!goal) return json(request, { ok: false, error: "goal required" }, 400);
+          const decision = relayDecision({ extensionOnline: extOnline, goal, url: body.url });
+          if (decision.route === "http_read") {
+            const read = await toolHttpRead({ url: decision.url }).catch(e => ({ error: e.message }));
+            return json(request, { ok: !read.error, route: "http_read",
+              note: decision.note, url: decision.url,
+              content: read.error ? null : wrapUntrustedWebpage(decision.url,
+                String(read.text || read.content || "").slice(0, 6000)),
+              error: read.error || null });
+          }
+          const url = (goal.match(/https?:\/\/[^\s)]+/) || [])[0];
+          const tabIds = Array.isArray(body.tabIds) ? body.tabIds.slice(0, 10) : [];
+          const action = url ? "navigate" : tabIds.length > 1 ? "read_multiple_tabs"
+            : tabIds.length === 1 ? "read_tab" : "list_tabs";
+          const payload = action === "navigate" ? { url }
+            : action === "read_multiple_tabs" ? { tabIds: tabIds.join(",") }
+            : action === "read_tab" ? { tabId: Number(tabIds[0]) } : {};
+          const gate = classifyBrowserAction({ action, url: url || "" });
+          if (gate.decision === "takeover" || gate.decision === "block")
+            return json(request, { ok: false, decision: gate.decision, error: gate.reason }, 403);
+          const q = await queueDeviceJob(env, { action, payload, approved: true });
+          if (q.error) return json(request, { ok: false, error: q.error }, 400);
+          await brainNotify(env, { type: "browser", id: q.job.id, status: "queued", label: goal.slice(0, 80) });
+          return json(request, { ok: true, job: q.job, route: decision.route,
+            extensionOnline: extOnline, note: decision.note,
+            controls: ["approve", "pause", "takeover", "resume", "stop"] }, 201);
+        }
+        if (seg[2] === "approve" && request.method === "POST") {
+          const binding = approvalBinding(body);
+          const granted = browserApprovals.grant(binding);
+          await brainNotify(env, { type: "browser", status: "approved", label: binding });
+          return json(request, { ok: true, ...granted, singleUse: true });
+        }
+        if (seg[2] === "action" && request.method === "POST") {
+          const gate = classifyBrowserAction(body);
+          if (gate.decision === "takeover" || gate.decision === "block")
+            return json(request, { ok: false, decision: gate.decision, error: gate.reason }, 403);
+          if (gate.decision === "approval") {
+            const binding = approvalBinding(body);
+            if (!browserApprovals.consume(binding))
+              return json(request, { ok: false, decision: "approval",
+                error: "single-use approval required", binding }, 409);
+          }
+          const epoch = checkEpoch(body.expected || {}, body.actual || {});
+          if (!epoch.ok) return json(request, { ok: false, ...epoch }, 409);
+          const q = await queueDeviceJob(env, { action: body.action,
+            payload: body.payload || {}, approved: true });
+          if (q.error) return json(request, { ok: false, error: q.error }, 400);
+          if (body.action === "screenshot_tab")
+            await dbRun(env, "INSERT INTO usage_logs(id,conversation_id,message_id,provider,model,task_type,input_tokens,output_tokens,total_tokens,estimated_neurons,latency_ms,source_accuracy,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              [uid("usage"), null, q.job.id, "cloudflare", "@cf/moondream/moondream3.1-9B-A2B", "vision", 0, 0, 0, 0, 0, "estimated", "queued", nowIso()]);
+          return json(request, { ok: true, job: q.job }, 201);
+        }
+        if (seg[2] === "control" && request.method === "POST") {
+          const control = ["pause", "takeover", "resume", "stop"].includes(body.control)
+            ? body.control : null;
+          if (!control) return json(request, { ok: false, error: "control must be pause|takeover|resume|stop" }, 400);
+          await brainNotify(env, { type: "browser", status: control, label: String(body.jobId || "") });
+          return json(request, { ok: true, control, relayed: "NEXUS_BRAIN" });
+        }
+        if (seg[2] === "snapshot" && request.method === "POST")
+          return json(request, { ok: true, snapshot: capSnapshot(body.snapshot || {}),
+            wrapped: wrapUntrustedWebpage(body.snapshot?.url || "", body.snapshot?.text || "") });
+        return json(request, { ok: false, error: "unknown browser route" }, 404);
       }
       if (seg[1] === "skills") {
         try {
@@ -5303,7 +5399,7 @@ export default {
           const it=memStore.demoItems.find(x=>x.id===seg[3]); if(it) it.done=!it.done;
           await dbRun(env,"UPDATE demo_items SET done=1-done WHERE id=?",[seg[3]]);
           return json(request,{ok:true,item:it||{id:seg[3],toggled:true}}); }
-        if (seg[2] === "health") return json(request,{ok:true,app:"nexus-demo",persistence:persistence(env),frontend:"https://sonu-mj.github.io/nexus/demo-app/",backend:"https://nexus-api.crazzyjadu.workers.dev/api/demo/items"});
+        if (seg[2] === "health") return json(request,{ok:true,app:"nexus-demo",persistence:persistence(env),frontend:"https://nexus-api.crazzyjadu.workers.dev/",backend:"https://nexus-api.crazzyjadu.workers.dev/api/demo/items"});
       }
       if (seg[1] === "dev") {
         if (seg[2] === "status" && request.method === "GET")
@@ -5362,7 +5458,7 @@ export default {
           if(action==="deploy-request" && request.method==="POST") {
             const gate=await approvalGate(env,null,"dev_deploy",proj.name+" -> Pages/Workers free ("+(body.target||"preview")+")",body.approvalId);
             if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"deployment needs user approval"},403);
-            return json(request,{ok:true,approved:true,deploy:{frontend:"push to main -> GitHub Pages",backend:"push to main -> Workers Builds npx wrangler deploy",cost:"Rs 0 free plans only",preview:"https://sonu-mj.github.io/nexus/demo-app/"}}); }
+            return json(request,{ok:true,approved:true,deploy:{frontend:"push to main -> GitHub Pages",backend:"push to main -> Workers Builds npx wrangler deploy",cost:"Rs 0 free plans only",preview:"https://nexus-api.crazzyjadu.workers.dev/"}}); }
           if(action==="github-commit" && request.method==="POST") {
             const gate=await approvalGate(env,null,"dev_github_commit",proj.repo+" "+(body.path||""),body.approvalId);
             if(!gate.approved) return json(request,{ok:false,needsApproval:true,approval:gate.approval,error:"GitHub commit needs user approval"},403);

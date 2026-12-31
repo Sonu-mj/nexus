@@ -1,5 +1,16 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Chrome Auto-Browse v2.1.0 (mocked; owner laptop reload unverified)
+Extension sidePanel + multi-tab selector + task controls, compact
+ref snapshot, epoch fencing BROWSER_PAGE_STALE, read/write firewall
+(password/OTP/CAPTCHA/payment/banking human takeover, single-use
+approval bound tabId/ref/domEpoch), untrusted_webpage wrapping,
+phone-laptop relay via NEXUS_BRAIN with honest offline http_read
+fallback, /api/browser/* fail-closed. Transient state
+chrome.storage.session only, zero localStorage. Evidence: mocked
+tests/auto-browse.test.js; live side panel/phone-laptop unverified
+until owner reloads unpacked extension.
+
 ## 1 Jan 2027 regenerate + anti-filler + passive style (mocked + local Chromium)
 Live mobile failures fixed: (1) Regenerate duplicated the user bubble
 and returned near-identical same-model replies. Now POST /chat
