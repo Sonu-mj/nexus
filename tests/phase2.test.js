@@ -78,7 +78,7 @@ test('phase2: hybrid retrieval FTS candidates + cosine (mocked D1+AI)', async ()
   const out = await retrieveMemory(
     { DB: db, AI: { run: async () => ({ data: [[1, 0, 0, 0]] }) } },
     'RetailIQ inventory plan');
-  assert.equal(out.mode, 'fts5+cosine');
+  assert.equal(out.mode, 'fts5+cosine+hybrid(too few candidates to rerank)');
   assert.equal(out.retrieved[0].id, 'm1');
 });
 

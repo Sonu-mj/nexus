@@ -1,5 +1,5 @@
 import { EXPERIENCE_KINDS, BENCH_DIMENSIONS, benchmarkAggregate, routingAdjustment, recurringFailures, learnWorkflows, inspectSource, proposalBranch, regressionCheck, deploymentGate, dailyReport } from "./src/improvement.js";
-import { capabilityFor, classifyComplexity, complexityAdjustment, routingReason, sanitizeDriveQueuePayload, driveQueueDedupeKey, driveQueueRetry } from "./src/capabilities.js";
+import { capabilityFor, classifyComplexity, complexityAdjustment, specialistAdjustment, routingReason, sanitizeDriveQueuePayload, driveQueueDedupeKey, driveQueueRetry } from "./src/capabilities.js";
 import { cooldownFor, driveConfig, driveUpload, driveDownload, driveVerify, mimeFor, encryptBackup, restoreTest, quotaGovernor, BACKUP_TABLES, unb64, b64, LOCATIONS, AUDIT, SEED_ENTRIES, decideStorage, normalizeRegistryEntry, findDuplicates, monitor, sha256Hex, isCredentialArtifact, STORAGE_POLICY, classifyFile, storagePolicyReport, admissionCheck, compressionPlan, compressLossless, selectiveBackupPlan, tempExpiryPlan, screenshotDecision, incrementalVersion, summarizeLogs, growthForecast, savingsReport, classifyArtifact, suggestName, logicalPath, searchFiles, buildTree, versionPlan, archiveSuggestions, projectOverview, previewOf, organizePlan, fileAnalytics, isSecretName, slugify } from "./src/storage/index.js";
 import { adminAuth, sha256Hex as sessionHash, checkAdminToken, adminConfigured, newSessionToken, isSessionToken, clampTtlDays, loginRateCheck, loginRateFail, loginRateClear, bearerOf, cookieOf, sessionCookie, clearSessionCookie, publicSession } from "./src/auth/index.js";
 import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, decomposeGoal, selectDevice, resourceReport, BENCHMARKS } from "./src/brain.js";
@@ -13,7 +13,14 @@ import { centralHealth, taskOutcome, retryBudget, dailySummary, evaluation7Day, 
 import { REMOVED_PROVIDERS, providerRemoved, backupKeyReport, classifyExecution, EXECUTION_AVAILABILITY, storageIntegrity, RELEASE_GATE } from "./src/stabilization.js";
 import { validateRouterSettings, emptyRouterSettings, laneFor, orderBoost, providerDisabledByOwner } from "./src/router-settings.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
-import { PROVIDERS, FREE_EVIDENCE, DISABLED_UNVERIFIED, CATALOG, TASK_WEIGHTS as WEIGHTS, PENDING_LIVE_TESTS } from "./src/router/index.js";
+import { PROVIDERS, FREE_EVIDENCE, DISABLED_UNVERIFIED, CATALOG, SPECIALIST_MODELS, PAID_BLOCKLIST, TASK_WEIGHTS as WEIGHTS, PENDING_LIVE_TESTS } from "./src/router/index.js";
+import { RERANK_MODEL, RERANK_CANDIDATE_LIMIT, rerankBudgetDecision, parseRerankOutput, applyRerank, thresholdHybrid, wrapRetrieved } from "./src/memory/retrieval.js";
+import { validateGolden, failureLessonFrom, goldenPrompt, goldenTokenScore } from "./src/memory/golden.js";
+import { modelFamily, pickCritic, rubricPrompt, parseRubric, deepPlan, deepSynthesisPrompt, deterministicPrechecks } from "./src/accuracy.js";
+import { optimizePrompt, OPTIMIZER_MIN_GOLDEN_CRON } from "./src/improvement/prompt-optimizer.js";
+import { classifyTier, tierAdjustment, bayesianAdjustment } from "./src/router/tiers.js";
+import { freshnessTrigger, groundingPrompt, parseSearchResults } from "./src/grounding.js";
+import { bridgeVerificationPlan } from "./src/verification/deterministic.js";
 import { TOOLS, BLOCKED_HOST, injectionFlags } from "./src/tools/index.js";
 import { memoryRow, validateMemoryPatch } from "./src/memory/index.js";
 import { EMBED_MODEL, EMBED_MAX_INPUT_CHARS, FTS_CANDIDATE_LIMIT, validateOwnerProfile, isNonTrivial, ftsQuery, quantizeVector, dequantizeVector, hybridRank, embeddingBudgetDecision, estimateNeurons, validateEntity, mentionedEntities, memoryContextPrompt, extractProposals, proposalHash, validateProposalDecision } from "./src/personal-memory.js";
@@ -42,7 +49,7 @@ try { const cf = await import("cloudflare:workers");
   if (cf.DurableObject) DurableObjectBase = cf.DurableObject;
 } catch { /* Node tests: plain base classes, workflow/DO logic still exercised */ }
 export { EMBED_MODEL };
-export { FREE_EVIDENCE, DISABLED_UNVERIFIED, CATALOG, PENDING_LIVE_TESTS, TOOLS, injectionFlags };
+export { FREE_EVIDENCE, DISABLED_UNVERIFIED, CATALOG, SPECIALIST_MODELS, PAID_BLOCKLIST, PENDING_LIVE_TESTS, TOOLS, injectionFlags };
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
 // OPENROUTER_API_KEY, COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, FREEMODEL_API_KEY, NABH_API_KEY, MELDPORT_API_KEY, DREAMPROMPTING_API_KEY, JAMAI_API_KEY, ACLIDE_API_KEY, WATERFALL_API_KEY (+ JAMAI_PROJECT_ID var). Keys are never returned to clients or logged.
@@ -87,6 +94,7 @@ export function detectCapabilities(provider, model, meta = {}) {
 export function isVerifiedFree(provider, model, meta = {}) {
   const id = String(model || "");
   if (!id) return false;
+  if (PAID_BLOCKLIST.includes(id)) return false; // paid hard-block
   switch (provider) {
     case "openrouter": {
       if (!(id === "openrouter/free" || id.endsWith(":free"))) return false;
@@ -94,9 +102,15 @@ export function isVerifiedFree(provider, model, meta = {}) {
       return Number(meta.pricing.prompt) === 0 && Number(meta.pricing.completion) === 0
         && (meta.pricing.request === undefined || Number(meta.pricing.request) === 0);
     }
-    case "cloudflare": return /^@(cf|hf)\//.test(id) && !/guard|embedding|whisper|stable-diffusion|flux|rerank|bge|m2m|resnet|detr|deepseek-v4|glm-5|apertus|eurollm|clef|clairic/.test(id);
-    case "gemini": return !/tts|image|embedding|aqa/.test(id) && /^(gemini-(3\.1-flash-lite|3\.5-flash-lite|3\.6-flash|3\.8-flash|3-flash-preview|4-hydrogen)|gemma-4)/.test(id); // 2.5 retired live 404
-    case "groq": return /^(openai\/gpt-oss-(120b|20b)|qwen\/qwen3\.8-27b)$/.test(id); // official free-plan table only; llama/kimi now enterprise
+    case "cloudflare": {
+      // Specialist exact ids only (reranker/vision); never chat-routed
+      // via CATALOG, called only by retrieval/explicit test paths.
+      if (id === "@cf/baai/bge-reranker-base" ||
+          id === "@cf/moondream/moondream3.1-9B-A2B") return true;
+      return /^@(cf|hf)\//.test(id) && !/guard|embedding|whisper|stable-diffusion|flux|rerank|bge|m2m|resnet|detr|deepseek-v4|glm-5|apertus|eurollm|clef|clairic/.test(id);
+    }
+    case "gemini": return !/tts|image|embedding|aqa|carbon|neon|argon|3\.1-pro/.test(id) && /^(gemini-(helium|3\.1-flash-lite|3\.5-flash-lite|3\.6-flash|3\.8-flash|3-flash-preview|4-hydrogen)|gemma-4)/.test(id); // paid carbon/neon/argon/3.1-pro hard-blocked
+    case "groq": return /^(openai\/gpt-oss-(120b|20b)|qwen\/qwen3\.8-27b|whisper-large-v3-turbo)$/.test(id); // free-plan only; whisper is voice specialist, not chat catalog
     case "cohere": return /^(command|north-mini-code)/.test(id); // trial key scope
     case "zai": return /^glm-[\d.]+v?-flash$/.test(id); // $0-listed Flash only
     case "pollinations": return id === "openai-fast"; // only Classic anonymous model
@@ -231,6 +245,7 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
   const complexity = ["simple","standard","complex"].includes(opts.complexity) ? opts.complexity : "standard";
   return registry.models
     .filter((m) => m.free && !PROVIDERS[m.provider]?.disabled && !providerRemoved(m.provider) && !providerDisabledByOwner(routerSettings, m.provider) && isVerifiedFree(m.provider, m.model))
+    .filter((m) => opts.includePending || !m.pendingLiveTest) // pending_live_test: explicit Test only
     .filter((m) => taskType !== "vision" || m.scores.vision > 0)
     .map((m) => {
       const u = usageFor(m.provider, m.model);
@@ -243,6 +258,21 @@ export function rankModels(taskType, env, now = Date.now(), opts = {}) {
       score += quality.adjustment; // dynamic quality from actual benchmarks, not advertised
       const capabilities = capabilityFor(m, PROVIDERS[m.provider]);
       score += complexityAdjustment(capabilities, complexity); // cheap-fast simple, strongest complex
+      score += specialistAdjustment(capabilities, taskType, complexity);
+      const tier = opts.tier || classifyTier(opts.promptText || "",
+        { taskType, complexity, hasFiles: opts.hasFiles }).tier;
+      score += tierAdjustment(capabilities, tier);
+      const fb = memStore.benchmarks.filter(b => b.provider === m.provider &&
+        b.model === m.model);
+      score += bayesianAdjustment({ success: u.success, errors: u.errors,
+        avgLatencyMs: u.success ? u.totalLatencyMs / u.success : null,
+        criticAvg: fb.filter(b => b.dimension === "critic").length
+          ? fb.filter(b => b.dimension === "critic")
+              .reduce((x, b) => x + (b.score || 0), 0) /
+            fb.filter(b => b.dimension === "critic").length : null,
+        regenerate: fb.filter(b => b.dimension === "quality" && !b.ok).length,
+        ideal: memStore.goldenExamples.filter(g =>
+          g.source === "teach").length ? 0 : 0 });
       score += orderBoost(routerSettings, laneFor(complexity), m.provider); // owner fallback order
       if (opts.role) { const rr = roleRouting(opts.role);
         if (rr.tier === "strongest") score += capabilities.quality * 3 + (capabilities.tier === "strongest" ? 5 : 0);
@@ -384,6 +414,9 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
         body: JSON.stringify({ model: entry.model,
           messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
           ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+          ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
+            ? { reasoning_effort: entry.reasoningEffort ||
+                (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
           ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
@@ -441,7 +474,11 @@ async function callModelStream(entry, key0, messages, env, onDelta) {
     const res = await fetch(providerEndpoint(entry, env), { method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...gatewayHeaders(entry, env),
         ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.temperature != null ? { temperature: entry.temperature } : {}), ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
+      body: JSON.stringify({ model: entry.model, messages, stream: true, ...(entry.temperature != null ? { temperature: entry.temperature } : {}),
+        ...(entry.provider === "groq" && /gpt-oss/.test(entry.model)
+          ? { reasoning_effort: entry.reasoningEffort ||
+              (entry.model.endsWith("20b") ? "low" : "medium") } : {}),
+        ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }) });
     if (res.status === 429) throw Object.assign(new Error("rate limited"),
       { status: 429, retryAfter: Number(res.headers.get("Retry-After")) || 60, latencyMs: Date.now() - started });
     if (!res.ok || !res.body) throw Object.assign(new Error("provider HTTP " + res.status),
@@ -564,7 +601,7 @@ export const FREELLMAPI_REGISTRY = [
 // ---- NEXUS autonomous execution engine: persistent memory, tools, tasks ----
 // Storage: D1 (env.DB, schema.sql) when bound; otherwise per-isolate memory,
 // reported honestly as persistence:"memory" (lost on isolate restart).
-const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [] };
+const memStore = { storageAccounts: [], conversations: new Map(), messages: [], tasks: new Map(), memory: [], workflows: [], approvals: [], logs: [], stopped: false, devProjects: new Map(), devFiles: [], devVersions: [], devRuns: [], demoItems: [], experience: [], benchmarks: [], proposals: [], reports: [], discoveries: [], versions: [], learnings: [], storage: [], fileIndex: [], fileProjects: [], fileVersions: [], sessions: new Map(), driveQueue: [], schedules: [], cache: [], devices: [], snapshots: [], deviceJobs: [], deviceMaintenancePaused: false, ownerProfile: null, styleProfile: null, messageVersions: [], entities: [], entityLinks: [], memoryProposals: [], aiUsage: {}, playbooks: [], googleDocs: [], pushSubs: [], pairCodes: [], chatManifest: null, fileChunks: [], goldenExamples: [], promptCandidates: [], goldenRevision: 0, goldenDriveStatus: "pending" };
 let schemaReady = false;
 let schemaPromise = null;
 const uid = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -673,6 +710,14 @@ async function ensureSchemaOnce(env) {
     "CREATE TABLE IF NOT EXISTS owner_style_profile(id INTEGER PRIMARY KEY,profile TEXT,drive_status TEXT,revision INTEGER,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS message_versions(id TEXT PRIMARY KEY,message_id TEXT,conversation_id TEXT,version INTEGER,content TEXT,provider TEXT,model TEXT,created_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_message_versions_msg ON message_versions(message_id,version)",
+    // Accuracy Engine: golden few-shot + prompt optimizer candidates.
+    "CREATE TABLE IF NOT EXISTS golden_examples(id TEXT PRIMARY KEY,prompt TEXT,ideal_reply TEXT,rejected_reply TEXT,failure_lesson TEXT,task_type TEXT,embedding TEXT,tags TEXT,use_count INTEGER,source TEXT,drive_status TEXT,created_at TEXT,updated_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_golden_task ON golden_examples(task_type,created_at)",
+    "CREATE TABLE IF NOT EXISTS prompt_candidates(id TEXT PRIMARY KEY,prompt_text TEXT,baseline_score REAL,candidate_score REAL,eval_count INTEGER,critiques_json TEXT,status TEXT,mutation TEXT,judge TEXT,created_at TEXT,decided_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_prompt_candidates_status ON prompt_candidates(status,created_at)",
+    "ALTER TABLE ai_usage ADD COLUMN rerank_calls INTEGER",
+    "ALTER TABLE memory ADD COLUMN superseded_by TEXT",
+    "ALTER TABLE learning_entries ADD COLUMN superseded_by TEXT",
   ];
   // Startup fast path (measured live 2027-01-01: /api/auth/session took
   // ~19s on a cold isolate). Root cause: the DDL batch contains ALTERs
@@ -1396,7 +1441,8 @@ export async function modelChat(env, messages, opts = {}) {
     if (!hit) return { ok: false, status: 400, explicit: Boolean(opts.noFallback), fallback: false,
       provider: opts.provider || null, model: opts.model,
       error: "zero-cost guard blocked non-allowlisted model " + (opts.provider ? opts.provider + "/" : "") + opts.model, attempts: [] };
-    const entry = ranked.find((m) => m.model === opts.model && m.provider === hit.provider) || hit;
+    const entry = ranked.find((m) => m.model === opts.model && m.provider === hit.provider)
+      || { ...hit, capabilities: capabilityFor(hit, PROVIDERS[hit.provider]) };
     // Explicit provider test: exactly one entry, failure reported as-is.
     // No other provider is tried, so a pass/fail can never be disguised.
     ranked = opts.noFallback ? [entry]
@@ -1458,6 +1504,86 @@ export async function modelChat(env, messages, opts = {}) {
       latencyMs: a.latencyMs ?? null, totalLatencyMs: Date.now() - startedAll,
       error: a.error || "explicit provider test failed", attempts }; }
   return { ok: false, status: 503, taskType, error: "all free providers unavailable - checkpoint and retry after quota reset", attempts };
+}
+// Cross-model critic: different provider+family than worker when
+// available, 4-dimension rubric, up to 2 targeted repairs, honest
+// partial below threshold. Deterministic pre-checks always run.
+export async function crossModelCritic(env, { goal, answer, worker,
+  ranked, schema = null, repair = null } = {}) {
+  const pre = deterministicPrechecks(goal, answer, schema);
+  const criticEntry = pickCritic(ranked || rankModels("reasoning", env,
+    Date.now(), { complexity: "complex" }), worker || {});
+  if (!criticEntry)
+    return { ok: pre.ok, rubric: null, prechecks: pre, repairs: 0,
+      critic: null, verdict: pre.ok ? "completed" : "partial",
+      unmet: pre.unmet,
+      note: "no distinct free critic provider available; deterministic checks only" };
+  let current = answer, rubric = null, repairs = 0;
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    const judged = await modelChat(env,
+      [{ role: "user", content: rubricPrompt(goal, current) }],
+      { provider: criticEntry.provider, model: criticEntry.model,
+        noFallback: true, skipCache: true, complexity: "complex",
+        taskType: "reasoning", role: "critic" });
+    rubric = judged.ok ? parseRubric(judged.text) : null;
+    if (!rubric) break;
+    if (rubric.ok && pre.ok) break;
+    if (attempt === 2 || !repair) break;
+    repairs++;
+    const fixed = await repair(current, rubric, pre);
+    if (!fixed?.ok || !fixed.text) break;
+    current = fixed.text;
+  }
+  const ok = Boolean(rubric?.ok) && pre.ok;
+  return { ok, text: current, rubric, prechecks: pre, repairs,
+    critic: { provider: criticEntry.provider, model: criticEntry.model,
+      family: modelFamily(criticEntry.provider, criticEntry.model) },
+    workerFamily: modelFamily(worker?.provider, worker?.model),
+    verdict: ok ? "completed" : "partial",
+    unmet: [...(rubric?.unmet || []), ...pre.unmet] };
+}
+// Deep consensus: 2 distinct top free providers in parallel + third
+// distinct verifier/synthesizer. Honest fallback when plan is tight.
+export async function deepConsensus(env, messages, opts = {}) {
+  const ranked = opts.ranked || rankModels(opts.taskType || "reasoning",
+    env, Date.now(), { complexity: "complex" });
+  const plan = deepPlan(ranked, { taskType: opts.taskType });
+  if (!plan.ok) {
+    const single = await modelChat(env, messages,
+      { ...opts, complexity: "complex", skipCache: true });
+    return { ...single, deep: false, deepFallback: plan.reason };
+  }
+  const goal = messages.filter(m => m.role === "user").slice(-1)[0]?.content || "";
+  const answers = await Promise.all(plan.workers.map(w =>
+    modelChat(env, messages, { provider: w.provider, model: w.model,
+      noFallback: true, skipCache: true, complexity: "complex",
+      taskType: opts.taskType || "reasoning", hasFiles: opts.hasFiles,
+      sensitive: opts.sensitive })));
+  const good = answers.filter(a => a.ok && a.text);
+  if (good.length < 2) {
+    const single = good[0] || await modelChat(env, messages,
+      { ...opts, complexity: "complex", skipCache: true });
+    return { ...single, deep: false,
+      deepFallback: "deep workers unavailable (free quota); single-model + critic fallback",
+      deepAttempts: answers.map(a => ({ provider: a.provider,
+        model: a.model, ok: Boolean(a.ok), error: a.error || null })) };
+  }
+  const synth = await modelChat(env,
+    [{ role: "user", content: deepSynthesisPrompt(goal, good) }],
+    { provider: plan.verifier.provider, model: plan.verifier.model,
+      noFallback: true, skipCache: true, complexity: "complex",
+      taskType: "reasoning", role: "critic" });
+  if (!synth.ok || !synth.text)
+    return { ...good[0], deep: false,
+      deepFallback: "verifier unavailable; best single answer returned honestly",
+      deepWorkers: good.map(a => a.provider + "/" + a.model) };
+  const pre = deterministicPrechecks(goal, synth.text, opts.schema);
+  return { ok: true, text: synth.text, provider: plan.verifier.provider,
+    model: plan.verifier.model, deep: true,
+    deepWorkers: good.map(a => a.provider + "/" + a.model),
+    deepVerifier: plan.verifier.provider + "/" + plan.verifier.model,
+    prechecks: pre, verdict: pre.ok ? "completed" : "partial",
+    attempts: good.flatMap(a => a.attempts || []) };
 }
 async function toolHttpRead(args) {
   let u; try { u = new URL(args.url); } catch { return { ok: false, error: "invalid url" }; }
@@ -1603,8 +1729,8 @@ async function ftsSync(env, sourceType, sourceId, text, tags = "") {
 async function aiUsageToday(env) {
   const day = nowIso().slice(0, 10);
   const rows = await dbAll(env, "SELECT * FROM ai_usage WHERE day=?", [day]);
-  if (rows?.[0]) return { day, neuronsEst: rows[0].neurons_est || 0, calls: rows[0].embedding_calls || 0 };
-  return { day, neuronsEst: memStore.aiUsage[day]?.neuronsEst || 0, calls: memStore.aiUsage[day]?.calls || 0 };
+  if (rows?.[0]) return { day, neuronsEst: rows[0].neurons_est || 0, calls: rows[0].embedding_calls || 0, rerankCalls: rows[0].rerank_calls || 0 };
+  return { day, neuronsEst: memStore.aiUsage[day]?.neuronsEst || 0, calls: memStore.aiUsage[day]?.calls || 0, rerankCalls: memStore.aiUsage[day]?.rerankCalls || 0 };
 }
 async function reserveEmbedding(env, text) {
   const usage = await aiUsageToday(env);
@@ -1670,18 +1796,34 @@ export async function retrieveMemory(env, query, opts = {}) {
       const rankOf = new Map(hits.map(h => [h.source_type + ":" + h.source_id, h.rank]));
       if (memIds.length) {
         const rows = await dbAll(env,
-          `SELECT id,text,tags,enabled,embedding FROM memory WHERE id IN (${memIds.map(() => "?").join(",")})`, memIds);
-        for (const r of rows || []) if (r.enabled == null || r.enabled)
+          `SELECT id,text,tags,enabled,embedding,superseded_by FROM memory WHERE id IN (${memIds.map(() => "?").join(",")})`, memIds);
+        for (const r of rows || []) if ((r.enabled == null || r.enabled) && !r.superseded_by)
           candidates.push({ id: r.id, sourceType: "memory", text: r.text, tags: r.tags,
             embedding: r.embedding, ftsRank: rankOf.get("memory:" + r.id) });
       }
       if (learnIds.length) {
         const rows = await dbAll(env,
-          `SELECT id,learned,system,status,embedding FROM learning_entries WHERE id IN (${learnIds.map(() => "?").join(",")})`, learnIds);
-        for (const r of rows || []) if (r.status === "active" && r.system !== "approval")
+          `SELECT id,learned,system,status,embedding,superseded_by FROM learning_entries WHERE id IN (${learnIds.map(() => "?").join(",")})`, learnIds);
+        for (const r of rows || []) if (r.status === "active" && r.system !== "approval" && !r.superseded_by)
           candidates.push({ id: r.id, sourceType: "learning", text: r.learned, tags: r.system,
             embedding: r.embedding, ftsRank: rankOf.get("learning:" + r.id) });
       }
+    }
+  }
+  // Uploaded-file chunks join stage-1 candidates (bounded LIKE on the
+  // strongest token; D1 rows capped, never a JS table scan).
+  if (env.DB && q) {
+    const tok = q.replace(/"/g, "").split(" OR ")[0];
+    if (tok && tok.length > 2) {
+      const chunks = await dbAll(env,
+        "SELECT fc.id,fc.file_id,fc.text FROM file_chunks fc " +
+        "JOIN file_index fi ON fi.id=fc.file_id " +
+        "WHERE fi.status!='deleted' AND fc.text LIKE ? LIMIT 10",
+        ["%" + tok + "%"]);
+      for (const c of chunks || [])
+        candidates.push({ id: c.id, sourceType: "file", fileId: c.file_id,
+          text: String(c.text || "").slice(0, 1200), embedding: null,
+          ftsRank: 0 });
     }
   }
   if (!candidates.length) {
@@ -1689,13 +1831,136 @@ export async function retrieveMemory(env, query, opts = {}) {
     return { retrieved: kw.map(m => ({ id: m.id, sourceType: "memory", text: m.text, score: null })),
       mode: "keyword-fallback" };
   }
+  candidates = candidates.slice(0, RERANK_CANDIDATE_LIMIT);
   let queryVec = null, mode = "fts5";
   if (candidates.some(c => c.embedding)) {
     const qEmb = await embedText(env, query);
     if (qEmb) { queryVec = dequantizeVector(qEmb); mode = "fts5+cosine"; }
     else mode = "fts5-only (embedding budget/binding)";
   }
-  return { retrieved: hybridRank(candidates, queryVec, opts.topK), mode };
+  const hybrid = hybridRank(candidates, queryVec, RERANK_CANDIDATE_LIMIT);
+  // Stage 2: cross-encoder rerank when budget allows; hybrid fallback
+  // is automatic and honest in the mode string. Top 3-5 above threshold.
+  const usage = await aiUsageToday(env);
+  const gate = rerankBudgetDecision({ usedNeurons: usage.neuronsEst,
+    calls: usage.rerankCalls || 0, candidates: hybrid.length, query });
+  if (env.AI && gate.allowed && !containsSecret(query)) {
+    try {
+      const out = await env.AI.run(RERANK_MODEL, { query: String(query).slice(0, 1000),
+        contexts: hybrid.map(c => ({ text: String(c.text || "").slice(0, 1000) })) });
+      const scores = parseRerankOutput(out, hybrid.length);
+      if (scores.length) {
+        await recordRerankUsage(env, gate.estNeurons || 0);
+        return { retrieved: applyRerank(hybrid, scores,
+          { topK: opts.topK || 5 }), mode: mode + "+rerank(bge-reranker-base)" };
+      }
+    } catch { /* quota/binding failure -> hybrid fallback, never paid */ }
+    return { retrieved: thresholdHybrid(hybrid, { topK: opts.topK || 5 }),
+      mode: mode + "+hybrid-fallback(reranker unavailable)" };
+  }
+  if (hybrid.length >= 3 && env.COHERE_API_KEY && !containsSecret(query)) {
+    try {
+      const cr = await fetch("https://api.cohere.com/v2/rerank", {
+        method: "POST",
+        headers: { authorization: "Bearer " + env.COHERE_API_KEY,
+          "content-type": "application/json" },
+        body: JSON.stringify({ model: env.COHERE_RERANK_MODEL ||
+            "rerank-v3.5", query: String(query).slice(0, 500),
+          documents: hybrid.map(c => String(c.text).slice(0, 1000)),
+          top_n: opts.topK || 5 }) });
+      if (cr.ok) {
+        const cj = await cr.json();
+        const rows = (cj.results || []).filter(r =>
+          r.relevance_score >= RERANK_MIN_SCORE && hybrid[r.index])
+          .map(r => ({ ...hybrid[r.index], score: r.relevance_score }));
+        if (rows.length) return { mode: mode + "+rerank(cohere)",
+          retrieved: rows.slice(0, opts.topK || 5) };
+      }
+    } catch {}
+  }
+  return { retrieved: thresholdHybrid(hybrid, { topK: opts.topK || 5 }),
+    mode: mode + "+hybrid(" + gate.reason + ")" };
+}
+async function recordRerankUsage(env, estNeurons) {
+  const day = nowIso().slice(0, 10);
+  const cur = memStore.aiUsage[day] || { neuronsEst: 0, calls: 0, rerankCalls: 0 };
+  memStore.aiUsage[day] = { ...cur,
+    neuronsEst: (cur.neuronsEst || 0) + estNeurons,
+    rerankCalls: (cur.rerankCalls || 0) + 1 };
+  await dbRun(env, "INSERT INTO ai_usage(day,neurons_est,embedding_calls,rerank_calls,input_tokens_est,updated_at) VALUES(?,?,0,1,0,?) " +
+    "ON CONFLICT(day) DO UPDATE SET neurons_est=neurons_est+excluded.neurons_est,rerank_calls=COALESCE(rerank_calls,0)+1,updated_at=excluded.updated_at",
+    [day, estNeurons, nowIso()]);
+}
+// ---- Golden few-shot examples (D1 hot copy, encrypted Drive sync) ----
+const goldenRow = (r) => ({ id: r.id, prompt: r.prompt,
+  idealReply: r.ideal_reply || "", rejectedReply: r.rejected_reply || "",
+  failureLesson: r.failure_lesson || "", taskType: r.task_type || "general",
+  embedding: r.embedding || null, tags: r.tags || "",
+  useCount: r.use_count || 0, source: r.source || "manual",
+  driveStatus: r.drive_status || "pending",
+  createdAt: r.created_at, updatedAt: r.updated_at });
+async function listGolden(env, limit = 100) {
+  const rows = await dbAll(env,
+    "SELECT * FROM golden_examples ORDER BY created_at DESC LIMIT ?",
+    [Math.min(200, limit)]);
+  return rows ? rows.map(goldenRow) : [...memStore.goldenExamples];
+}
+async function saveGolden(env, g, id) {
+  const row = { id: id || uid("gold"), ...g, useCount: g.useCount || 0,
+    driveStatus: "queued", createdAt: g.createdAt || nowIso(),
+    updatedAt: nowIso() };
+  const i = memStore.goldenExamples.findIndex(x => x.id === row.id);
+  if (i >= 0) memStore.goldenExamples[i] = { ...memStore.goldenExamples[i], ...row };
+  else memStore.goldenExamples.unshift(row);
+  await dbRun(env, "INSERT INTO golden_examples(id,prompt,ideal_reply,rejected_reply,failure_lesson,task_type,embedding,tags,use_count,source,drive_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) " +
+    "ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,ideal_reply=excluded.ideal_reply,rejected_reply=excluded.rejected_reply,failure_lesson=excluded.failure_lesson,task_type=excluded.task_type,tags=excluded.tags,source=excluded.source,drive_status=excluded.drive_status,updated_at=excluded.updated_at",
+    [row.id, row.prompt, row.idealReply, row.rejectedReply,
+     row.failureLesson, row.taskType, row.embedding || null, row.tags,
+     row.useCount, row.source, row.driveStatus, row.createdAt, row.updatedAt]);
+  if (!row.embedding) embedAndStore(env, "golden_examples", row.id,
+    row.prompt).catch(() => {});
+  memStore.goldenRevision = (memStore.goldenRevision || 0) + 1;
+  memStore.goldenDriveStatus = "queued";
+  await enqueueDrive(env, "golden_examples",
+    { revision: memStore.goldenRevision },
+    "golden examples updated; encrypted sync queued").catch(() => null);
+  return row;
+}
+async function retrieveGolden(env, query, taskType) {
+  const all = await listGolden(env, 100);
+  if (!all.length) return [];
+  let queryVec = null;
+  if (all.some(g => g.embedding)) {
+    const qEmb = await embedText(env, query);
+    if (qEmb) queryVec = dequantizeVector(qEmb);
+  }
+  const scored = all.map(g => {
+    const vec = dequantizeVector(g.embedding);
+    const cos = queryVec && vec
+      ? Math.max(0, hybridRank([{ id: g.id, text: g.prompt,
+          embedding: g.embedding, ftsRank: 0 }], queryVec, 1)[0]?.cosine || 0)
+      : null;
+    const score = cos != null ? cos : goldenTokenScore(query, g);
+    return { ...g, embedding: undefined, score,
+      taskBoost: taskType && g.taskType === taskType ? 0.1 : 0 };
+  }).map(g => ({ ...g, score: g.score + g.taskBoost }))
+    .filter(g => g.score >= 0.15)
+    .sort((a, b) => b.score - a.score).slice(0, 3);
+  for (const g of scored) {
+    g.useCount = (g.useCount || 0) + 1;
+    await dbRun(env, "UPDATE golden_examples SET use_count=use_count+1 WHERE id=?", [g.id]);
+  }
+  return scored;
+}
+async function logFailureLesson(env, { prompt, rejectedReply, kind, provider, model, detail }) {
+  if (!prompt || containsSecret(prompt) || containsSecret(rejectedReply || ""))
+    return null;
+  const v = validateGolden({ prompt: String(prompt).slice(0, 1000),
+    rejectedReply: String(rejectedReply || "").slice(0, 2000),
+    failureLesson: failureLessonFrom({ kind, detail, provider, model }),
+    source: kind === "critic" ? "critic" : "regenerate" });
+  if (v.error) return null;
+  return saveGolden(env, v.golden);
 }
 // Personal context for one prompt. Simple prompts skip retrieval entirely
 // (CPU + quota grill). Latest explicit user text stays outside/above this.
@@ -1703,9 +1968,11 @@ export async function personalContext(env, prompt) {
   // Wiring fix: Tier-1/entities/retrieval load on EVERY authenticated
   // chat/task, including trivial prompts. Empty profile is stated as
   // accessible-but-empty so models never claim it is inaccessible.
-  const [profile, entitiesAll, retrieval, styleRec] = await Promise.all([
+  const [profile, entitiesAll, retrieval, styleRec, golden] =
+    await Promise.all([
     getOwnerProfile(env), listEntities(env), retrieveMemory(env, prompt),
-    getStyleProfile(env)]);
+    getStyleProfile(env),
+    retrieveGolden(env, prompt).catch(() => [])]);
   const entities = mentionedEntities(prompt, entitiesAll);
   const populated = Boolean(profile && Object.values(profile).some(v =>
     typeof v === "string" && v.trim()));
@@ -1717,8 +1984,11 @@ export async function personalContext(env, prompt) {
   // Inferred style goes AFTER explicit Tier-1 and says so: explicit
   // rules/corrections always win over passive adaptation.
   const style = styleBlock(styleRec.profile, profile);
-  return { prompt: [base, status, style].filter(Boolean).join("\n").slice(0, 3900),
+  const retrievedBlock = wrapRetrieved(retrieval.retrieved);
+  return { prompt: [base, retrievedBlock, goldenPrompt(golden), status, style]
+      .filter(Boolean).join("\n").slice(0, 6500),
     mode: retrieval.mode, retrieved: retrieval.retrieved, entities,
+    golden: golden.map(g => g.id),
     profile, profileInjected: true, profilePopulated: populated,
     styleProfile: styleRec.profile, styleInjected: Boolean(style) };
 }
@@ -2659,7 +2929,7 @@ async function enqueueDrive(env, op, body = {}, reason = "deferred") {
   const dedupeKey = driveQueueDedupeKey(op, payload);
   const all = await listDriveQueue(env);
   const existing = all.find(q=>q.dedupeKey===dedupeKey && ["queued","needs_payload"].includes(q.status));
-  if (existing && (op === "chat_thread" || op === "chat_manifest" || op === "style_profile")) {
+  if (existing && (op === "chat_thread" || op === "chat_manifest" || op === "style_profile" || op === "golden_examples")) {
     // Coalesce: rapid turns update the queued payload to the latest
     // revision; one upload carries the newest state.
     existing.payload = { ...existing.payload, ...payload,
@@ -2669,7 +2939,7 @@ async function enqueueDrive(env, op, body = {}, reason = "deferred") {
     return { queued:true, deduped:true, coalesced:true, item:existing };
   }
   if (existing) return { queued:true, deduped:true, item:existing };
-  const stale = (op === "chat_thread" || op === "chat_manifest" || op === "style_profile")
+  const stale = (op === "chat_thread" || op === "chat_manifest" || op === "style_profile" || op === "golden_examples")
     ? all.find(q=>q.dedupeKey===dedupeKey) : null;
   if (stale) { // revive done/dead-letter chat item (dedupe_key UNIQUE)
     stale.payload = payload; stale.status = "queued"; stale.attempts = 0;
@@ -2990,6 +3260,23 @@ async function processStyleProfileSync(env, item) {
   return { synced: stillCurrent ? 1 : 0, driveFileId: up.file.id,
     revision: rec.revision };
 }
+async function processGoldenSync(env, item) {
+  const examples = (await listGolden(env, 200))
+    .map(({ embedding, ...rest }) => rest);
+  const bundle = await encryptBackup({ createdAt: nowIso(),
+    kind: "golden-examples", revision: item.payload?.revision || 0,
+    examples }, env.NEXUS_BACKUP_KEY);
+  const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+  const up = await driveUpload(env, {
+    name: "nexus-golden-examples-" + (item.payload?.revision || 0) +
+      "-" + bundle.checksum.slice(0, 8) + ".json.enc",
+    bytes, mimeType: "application/json", project: "nexus-golden" });
+  // Honest: synced only after Drive confirms.
+  memStore.goldenDriveStatus = "synced";
+  for (const g of memStore.goldenExamples) g.driveStatus = "synced";
+  await dbRun(env, "UPDATE golden_examples SET drive_status='synced'");
+  return { synced: 1, driveFileId: up.file.id, count: examples.length };
+}
 async function persistChatTurn(env, ctx, conversationId, messages,
     assistantText, provider, model, opts = {}) {
   let row = await getConvRow(env, conversationId);
@@ -3076,6 +3363,71 @@ async function saveMessageVersion(env, target, conversationId, version,
      model, row.at]);
   return row;
 }
+// ---- Prompt optimizer (staged candidates, owner approves) ----
+const candidateRow = (r) => ({ id: r.id, promptText: r.prompt_text,
+  baselineScore: r.baseline_score, candidateScore: r.candidate_score,
+  evalCount: r.eval_count, critiques: JSON.parse(r.critiques_json || "[]"),
+  status: r.status, mutation: r.mutation, judge: r.judge,
+  createdAt: r.created_at, decidedAt: r.decided_at });
+async function listPromptCandidates(env) {
+  const rows = await dbAll(env,
+    "SELECT * FROM prompt_candidates ORDER BY created_at DESC LIMIT 50");
+  const base = new Set(PERSONA_PROMPT.split("\n"));
+  const withDiff = (r) => ({ ...r, diff: String(r.promptText || "")
+    .split("\n").filter(l => l.trim() && !base.has(l)).slice(0, 12) });
+  return rows ? rows.map(r => withDiff(candidateRow(r)))
+    : memStore.promptCandidates.map(withDiff);
+}
+async function approvedPromptAddon(env) {
+  const approved = (await listPromptCandidates(env))
+    .find(c => c.status === "approved");
+  if (!approved) return "";
+  // Only the mutation lines beyond baseline persona are injected, so
+  // Tier-1/persona order stays intact.
+  const extra = approved.promptText.startsWith(PERSONA_PROMPT)
+    ? approved.promptText.slice(PERSONA_PROMPT.length).trim()
+    : approved.promptText.slice(0, 600);
+  return extra ? "Owner-approved prompt improvement: " + extra.slice(0, 600) : "";
+}
+async function runPromptOptimizer(env) {
+  const examples = await listGolden(env, 100);
+  const failures = examples.filter(g => g.failureLesson || g.rejectedReply);
+  const baseline = PERSONA_PROMPT;
+  const result = await optimizePrompt({ baseline,
+    examples: examples.filter(g => g.idealReply), failures });
+  const saved = [];
+  for (const c of result.candidates) {
+    const row = { id: uid("pcand"), promptText: c.promptText,
+      baselineScore: c.baselineScore, candidateScore: c.candidateScore,
+      evalCount: c.evalCount, critiques: c.critiques, status: c.status,
+      mutation: c.mutation, judge: result.judge, createdAt: nowIso(),
+      decidedAt: null };
+    memStore.promptCandidates.unshift(row);
+    await dbRun(env, "INSERT INTO prompt_candidates(id,prompt_text,baseline_score,candidate_score,eval_count,critiques_json,status,mutation,judge,created_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
+      [row.id, row.promptText, row.baselineScore, row.candidateScore,
+       row.evalCount, JSON.stringify(row.critiques), row.status,
+       row.mutation, row.judge, row.createdAt]);
+    saved.push(row);
+  }
+  await logEvent(env, "prompt_optimizer",
+    `eval=${result.evalCount} staged=${result.staged.length} judge=${result.judge}`);
+  return { baselineScore: result.baselineScore, critiques: result.critiques,
+    evalCount: result.evalCount, judge: result.judge,
+    autoPromoted: false, candidates: saved };
+}
+async function decidePromptCandidate(env, id, decision) {
+  const all = await listPromptCandidates(env);
+  const cand = all.find(c => c.id === id);
+  if (!cand) return null;
+  cand.status = decision; cand.decidedAt = nowIso();
+  const local = memStore.promptCandidates.find(c => c.id === id);
+  if (local) Object.assign(local, cand);
+  await dbRun(env,
+    "UPDATE prompt_candidates SET status=?,decided_at=? WHERE id=?",
+    [decision, cand.decidedAt, id]);
+  await logEvent(env, "prompt_candidate_" + decision, id);
+  return cand;
+}
 async function processDriveQueue(env, opts = {}) {
   const force = opts.force === true; // auth-only manual override: bypass backoff, never bypass OAuth/config gates
   const cfg = driveConfig(env);
@@ -3086,7 +3438,7 @@ async function processDriveQueue(env, opts = {}) {
   const ops = Array.isArray(opts.ops) ? opts.ops : null;
   const limit = Math.max(1, Math.min(20, Number(opts.limit) || 5));
   for (const item of (await listDriveQueue(env)).filter(q=>q.status==="queued" && (!ops || ops.includes(q.op)) && (force || !q.nextRetryAt || Date.parse(q.nextRetryAt)<=now)).slice(0,limit)) {
-    if ((item.op === "chat_thread" || item.op === "chat_manifest" || item.op === "style_profile") &&
+    if ((item.op === "chat_thread" || item.op === "chat_manifest" || item.op === "style_profile" || item.op === "golden_examples") &&
         !backupKeyOk(env.NEXUS_BACKUP_KEY)) {
       blocked++; // no attempt burned, never plaintext
       results.push({id:item.id,op:item.op,status:"blocked",
@@ -3100,6 +3452,7 @@ async function processDriveQueue(env, opts = {}) {
       else if (item.op==="chat_thread") out = await processChatThread(env, item);
       else if (item.op==="chat_manifest") out = await processChatManifest(env, item);
       else if (item.op==="style_profile") out = await processStyleProfileSync(env, item);
+      else if (item.op==="golden_examples") out = await processGoldenSync(env, item);
       else if (item.op==="upload") out = await driveUpload(env,{name:item.payload.name,bytes:unb64(item.payload.contentBase64),mimeType:item.payload.mimeType||mimeFor(item.payload.name),folderId:item.payload.folderId,project:item.payload.project});
       else out = await driveVerify(env,item.payload.fileId,item.payload.sha256);
       item.status="done"; item.lastError=null; item.nextRetryAt=null;
@@ -3878,6 +4231,37 @@ export default {
         return json(request,{ok:true, signals: next.signals,
           note:"implicit style signal recorded; no content stored beyond aggregates"});
       }
+      if (seg[1] === "golden") {
+        if (request.method === "GET" && !seg[2])
+          return json(request, { ok:true,
+            examples: (await listGolden(env)).map(({embedding, ...r}) => r),
+            driveStatus: memStore.goldenDriveStatus || "pending",
+            persistence: persistence(env),
+            note: "Golden examples guide replies below Tier-1. Drive synced only after Drive confirms." });
+        if (request.method === "POST" && !seg[2]) {
+          const v = validateGolden(body);
+          if (v.error) return json(request,{ok:false,error:v.error},400);
+          const saved = await saveGolden(env, v.golden);
+          await logEvent(env, "golden_saved", saved.id + " " + saved.source);
+          return json(request,{ok:true,saved:{...saved,embedding:undefined},
+            persistence:persistence(env)},201); }
+        if ((request.method === "PATCH" || request.method === "PUT") && seg[2]) {
+          const cur = (await listGolden(env)).find(g => g.id === seg[2]);
+          if (!cur) return json(request,{ok:false,error:"golden example not found"},404);
+          const v = validateGolden({ ...cur, ...body });
+          if (v.error) return json(request,{ok:false,error:v.error},400);
+          const saved = await saveGolden(env,
+            { ...v.golden, useCount: cur.useCount, createdAt: cur.createdAt },
+            seg[2]);
+          return json(request,{ok:true,saved:{...saved,embedding:undefined}}); }
+        if (request.method === "DELETE" && seg[2]) {
+          memStore.goldenExamples = memStore.goldenExamples.filter(g => g.id !== seg[2]);
+          await dbRun(env,"DELETE FROM golden_examples WHERE id=?",[seg[2]]);
+          await logEvent(env,"golden_deleted",seg[2]);
+          return json(request,{ok:true,deleted:seg[2]}); }
+        return json(request,{ok:false,error:"unknown golden route",
+          routes:["GET|POST /api/golden","PATCH|DELETE /api/golden/:id"]},404);
+      }
       if (seg[1] === "entities") {
         if (request.method === "GET" && !seg[2]) {
           const links = await dbAll(env,"SELECT * FROM entity_links ORDER BY created_at DESC LIMIT 100");
@@ -4454,7 +4838,28 @@ export default {
           if (!gate.allowed) return json(request,{ok:false,gate,error:"safe deployment gate blocked"},403);
           prop.status="approved-for-deploy"; await saveProposal(env,prop);
           return json(request,{ok:true,gate,proposal:prop,note:"Merge branch "+prop.branch+" via GitHub; Workers Builds deploys main. Version recorded for rollback."}); }
-        return json(request,{ok:false,error:"unknown improve route",routes:["GET /api/improve/status","GET|POST /api/improve/experience","GET|POST /api/improve/benchmarks","POST /api/improve/learn","POST /api/improve/inspect","GET|POST /api/improve/proposals","POST /api/improve/regression","POST /api/improve/discover","GET|POST /api/improve/report","GET|POST /api/improve/versions","POST /api/improve/deploy-request|rollback-request"]},404);
+        if (seg[2] === "optimize-prompt" && request.method === "POST") {
+          const result = await runPromptOptimizer(env);
+          return json(request,{ok:true,...result,
+            note:"Staged only. Never auto-promoted; approve in Engine Room."}); }
+        if (seg[2] === "prompt-candidates" && request.method === "GET")
+          return json(request,{ok:true,
+            candidates: await listPromptCandidates(env),
+            note:"Approve/Promote or Reject; nothing auto-promotes."});
+        if (seg[2] === "prompt-candidates" && seg[3] && seg[4] &&
+            request.method === "POST") {
+          const decision = seg[4] === "approve" ? "approved"
+            : seg[4] === "reject" ? "rejected" : null;
+          if (!decision) return json(request,{ok:false,
+            error:"action must be approve|reject"},400);
+          const cand = await decidePromptCandidate(env, seg[3], decision);
+          if (!cand) return json(request,{ok:false,
+            error:"prompt candidate not found"},404);
+          return json(request,{ok:true,candidate:cand,
+            note: decision === "approved"
+              ? "Approved by owner; promoted prompt applies to future chats."
+              : "Rejected; baseline prompt unchanged."}); }
+        return json(request,{ok:false,error:"unknown improve route",routes:["POST /api/improve/optimize-prompt","GET /api/improve/prompt-candidates","POST /api/improve/prompt-candidates/:id/approve|reject","GET /api/improve/status","GET|POST /api/improve/experience","GET|POST /api/improve/benchmarks","POST /api/improve/learn","POST /api/improve/inspect","GET|POST /api/improve/proposals","POST /api/improve/regression","POST /api/improve/discover","GET|POST /api/improve/report","GET|POST /api/improve/versions","POST /api/improve/deploy-request|rollback-request"]},404);
       }
       if (seg[1] === "demo") { // demo-app full-stack backend (Pages frontend + Worker API + D1/memory)
         if (seg[2] === "items" && request.method === "GET") {
@@ -5068,6 +5473,11 @@ export default {
           await recordBenchmark(env, { provider: rotatedFrom.provider,
             model: rotatedFrom.model, taskType: "quality", dimension: "quality",
             score: 1, ok: false, verified: true });
+        await logFailureLesson(env, {
+          prompt: messages.filter(m => m.role === "user").slice(-1)[0]?.content || "",
+          rejectedReply: previousReply, kind: "regenerate",
+          provider: rotatedFrom?.provider, model: rotatedFrom?.model })
+          .catch(() => null);
         await recordExperience(env, { kind: "feedback",
           task: messages.filter(m => m.role === "user").slice(-1)[0]?.content || "",
           detail: "regenerate: previous reply rejected" +
@@ -5189,7 +5599,35 @@ export default {
         ? "The user regenerated your previous reply because it was not satisfactory. Produce a noticeably better, different response without repeating the same phrasing." +
           (previousReply ? "\nRejected previous reply (do not repeat it): " + previousReply.slice(0, 1500) : "")
         : "";
-      const sysParts = [PERSONA_PROMPT, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
+      const approvedAddon = await approvedPromptAddon(env).catch(() => "");
+      let groundingNote = "", bridgeNote = "";
+      if (classifyTask(lastUser, body?.taskType || "auto") === "coding") {
+        const devs = await listDevices(env).catch(() => []);
+        bridgeNote = "Local verification: " + bridgeVerificationPlan({
+          taskType: "coding", bridgeOnline: devs.some(d => d.online &&
+            !d.revoked && /bridge|local/i.test((d.kind || "") + " " +
+            (d.name || ""))) }).reason +
+          ". Never claim local tests passed without a device result.";
+      }
+      const fresh = freshnessTrigger(lastUser);
+      if (fresh.needed && !hasFiles) {
+        const results = [];
+        try {
+          let urls = fresh.urls;
+          if (!urls.length) {
+            const sr = await fetch("https://html.duckduckgo.com/html/?q=" +
+              encodeURIComponent(lastUser.slice(0, 200)));
+            if (sr.ok) urls = parseSearchResults(await sr.text());
+          }
+          for (const u of urls.slice(0, 3)) {
+            const read = await toolHttpRead({ url: u });
+            if (read && !read.error && read.text)
+              results.push({ url: u, text: read.text });
+          }
+        } catch {}
+        groundingNote = groundingPrompt(results);
+      }
+      const sysParts = [PERSONA_PROMPT, approvedAddon, groundingNote, bridgeNote, lp.prompt, personal.prompt, factLine, statusPrompt, regenNote,
         attachedCtx.systemNote,
         pdfUnreadable ? "A PDF was attached but its bytes are unavailable this turn (Drive copy pending). Say so honestly; do not invent its contents." : ""
       ].filter(Boolean).join("\n");
@@ -5201,14 +5639,18 @@ export default {
       await refreshRegistry(env); await loadRouterSettings(env);
       const chatText = messages.map((m) => m.content).join(" ");
       const cx = classifyComplexity(chatText, body?.complexity);
-      let taskType = classifyTask(chatText, body?.taskType || "auto");
+      let taskType = classifyTask(lastUser, body?.taskType || "auto");
       if (cx.complexity === "simple" && taskType === "general") taskType = "fast";
       let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity,
         role: body?.role || (cx.complexity === "complex" ? "plan" : undefined) });
       if (body?.model) { // explicit model: allowlist or refuse, never silently pay
         const hit = registry.models.find((m) => m.model === body.model);
         if (!hit) return json(request, { ok: false, error: "zero-cost guard blocked non-allowlisted model " + body.model }, 400);
-        ranked = [ranked.find((m) => m.model === body.model), ...ranked.filter((m) => m.model !== body.model)];
+        // Explicit owner choice may use a pending_live_test model
+        // (that is how it gets verified); auto routing never does.
+        ranked = [{ ...(ranked.find((m) => m.model === body.model) || hit),
+            capabilities: capabilityFor(hit, PROVIDERS[hit.provider]) },
+          ...ranked.filter((m) => m.model !== body.model)];
       }
       if (body?.provider && !body?.model) { // manual provider preference: free allowlist only, fallback kept
         if (!PROVIDERS[body.provider] || providerRemoved(body.provider) || PROVIDERS[body.provider].disabled)
@@ -5232,6 +5674,38 @@ export default {
         if (rotated.length) ranked = [...rotated, ...ranked.filter(isRejected)];
       }
       const regenTemperature = regenerate ? 0.9 : undefined;
+      if ((body?.deep === true || body?.mode === "apex") && !pdfFile) {
+        const deep = await deepConsensus(env, sendMessages,
+          { ranked, taskType, hasFiles, sensitive: body?.sensitive,
+            schema: body?.schema });
+        if (!deep.ok)
+          return json(request, { ok:false, deep:true,
+            error: deep.error || "deep consensus unavailable",
+            deepFallback: deep.deepFallback || null,
+            attempts: deep.attempts || [] }, 503);
+        const text = stripFiller(denumberCasual(deep.text, lastUser));
+        let sync = null;
+        if (body?.conversationId)
+          sync = await persistChatTurn(env, ctx, body.conversationId,
+            messages, text, deep.provider, deep.model,
+            regenerate ? { regenerateTargetId: regenTarget?.id || body?.targetMessageId || "last" } : {});
+        const payload = { ok:true, text, provider: deep.provider,
+          model: deep.model, deep: Boolean(deep.deep),
+          deepWorkers: deep.deepWorkers || null,
+          deepVerifier: deep.deepVerifier || null,
+          deepFallback: deep.deepFallback || null,
+          verdict: deep.verdict || null, prechecks: deep.prechecks || null,
+          conversationId: body?.conversationId || null, sync,
+          messageId: sync?.messageId || null, attempts: deep.attempts || [] };
+        if (body?.stream === true) {
+          const sse = "event: delta\ndata: " + JSON.stringify({ text }) +
+            "\n\nevent: done\ndata: " + JSON.stringify(payload) + "\n\n";
+          return new Response(sse, { headers: {
+            "content-type": "text/event-stream", "cache-control": "no-cache",
+            ...corsHeaders(request) } });
+        }
+        return json(request, payload);
+      }
       if (body?.stream === true) {
         // SSE: real deltas for OpenAI-compatible providers; honest
         // single-response fallback for others. 429 failover is surfaced
@@ -5432,6 +5906,18 @@ export default {
       await logEvent(env, "improvement_daily", "verifiedFreeModels=" + discovery.verifiedFreeModels + " report=" + report.date);
       await logEvent(env,"schedules_cron",JSON.stringify(await processDueSchedules(env)).slice(0,300));
       await logEvent(env,"recovery_cron",JSON.stringify(await recoverStaleTasks(env)));
+      // Weekly prompt optimizer (Mondays, deterministic judge, zero
+      // model quota): only when >=10 golden examples; staged, never
+      // auto-promoted.
+      if (new Date().getUTCDay() === 1) {
+        const golden = await listGolden(env, 100).catch(() => []);
+        if (golden.length >= OPTIMIZER_MIN_GOLDEN_CRON) {
+          const opt = await runPromptOptimizer(env).catch(e =>
+            ({ error: e.message }));
+          await logEvent(env, "prompt_optimizer_cron",
+            JSON.stringify(opt).slice(0, 300));
+        }
+      }
       if (oauthBlocked(env)) { const q=await enqueueDrive(env,"backup",{note:"daily cron backup"},OAUTH_BLOCKED_NOTE).catch(()=>null);
         await logEvent(env,"backup_cron","oauth blocked, queued no retry: "+(q?.item?.id||"")); }
       else try { const b = await runBackup(env); await logEvent(env,"backup_cron","ok "+b.backup.driveFileId); }

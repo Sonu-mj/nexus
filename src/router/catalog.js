@@ -55,7 +55,8 @@ export const CATALOG = [
   { provider: "gemini", model: "gemini-3.5-flash-lite", free: true, context: 1048576, scores: { reasoning: 3, coding: 3, vision: 4, tool: 4, speed: 5 } },
   { provider: "gemini", model: "gemini-3.6-flash", free: true, context: 1048576, scores: { reasoning: 5, coding: 4, vision: 5, tool: 5, speed: 3 } },
   { provider: "groq", model: "openai/gpt-oss-120b", free: true, context: 131072, scores: { reasoning: 5, coding: 5, vision: 0, tool: 4, speed: 4 } },
-  { provider: "groq", model: "openai/gpt-oss-20b", free: true, context: 131072, scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
+  { provider: "groq", model: "openai/gpt-oss-20b", free: true, context: 131072, reasoningEffort: "low", scores: { reasoning: 3, coding: 3, vision: 0, tool: 4, speed: 5 } },
+  { provider: "groq", model: "qwen/qwen3.8-27b", free: true, pendingLiveTest: true, family: "Qwen", context: 131072, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 4 } },
   { provider: "openrouter", model: "openrouter/free", free: true, context: 200000, scores: { reasoning: 3, coding: 3, vision: 3, tool: 4, speed: 2 } },
   { provider: "openrouter", model: "nvidia/nemotron-3-ultra-550b-a55b:free", free: true, context: 1000000, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 2 } },
   { provider: "openrouter", model: "google/gemma-4-31b-it:free", free: true, context: 262144, scores: { reasoning: 3, coding: 3, vision: 4, tool: 3, speed: 2 } },
@@ -107,5 +108,32 @@ export const CATALOG = [
   // Waterfall: only free-smart route; context unpublished, 128k seed estimate, tool/vision unverified.
   { provider: "waterfall", model: "waterfall/free-smart", free: true, family: "Waterfall", context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 2, speed: 3 } },
   { provider: "aclide", model: "aclide", free: true, family: "ACLIDE", context: 128000, scores: { reasoning: 4, coding: 4, vision: 3, tool: 4, speed: 3 } },
+  // Accuracy Engine specialist refresh (owner-authorized, connected
+  // providers only). pendingLiveTest: explicit Engine Room Test only,
+  // excluded from auto routing until a live test passes. Exact owner IDs
+  // kept even where a sibling seed id exists (zai-org vs zhipuai etc).
+  { provider: "cloudflare", model: "@cf/zhipuai/glm-4.7-flash", free: true, pendingLiveTest: true, family: "GLM", context: 131072, scores: { reasoning: 4, coding: 4, vision: 0, tool: 4, speed: 5 } },
+  { provider: "openrouter", model: "nvidia/nemotron-3-ultra:free", free: true, pendingLiveTest: true, family: "Nemotron", context: 1000000, scores: { reasoning: 5, coding: 4, vision: 0, tool: 4, speed: 2 } },
+  { provider: "openrouter", model: "nvidia/nemotron-3.5-super-vl:free", free: true, pendingLiveTest: true, family: "Nemotron", context: 262144, scores: { reasoning: 4, coding: 3, vision: 5, tool: 3, speed: 2 } },
+  { provider: "openrouter", model: "google/gemma-4-26b-a4b:free", free: true, pendingLiveTest: true, family: "Gemma", openWeight: true, context: 262144, scores: { reasoning: 4, coding: 3, vision: 4, tool: 4, speed: 3 } },
+  // APEX refresh: connected providers only, pending_live_test.
+  { provider: "gemini", model: "gemini-helium", free: true, pendingLiveTest: true, family: "Gemini", context: 1048576, scores: { reasoning: 4, coding: 4, vision: 4, tool: 4, speed: 4 } },
+  { provider: "gemini", model: "gemini-4-hydrogen", free: true, pendingLiveTest: true, family: "Gemini", context: 1048576, scores: { reasoning: 5, coding: 5, vision: 5, tool: 5, speed: 3 } },
+  { provider: "openrouter", model: "scaledown/toolcall:free", free: true, pendingLiveTest: true, family: "Scaledown", context: 128000, scores: { reasoning: 3, coding: 3, vision: 0, tool: 5, speed: 4 } },
 ];
 
+// Non-chat specialists: never in CATALOG/rankModels. Reranker is called
+// only by two-stage retrieval; Moondream only by explicit vision test
+// until live-verified. Both pending_live_test, Rs 0 Workers AI pool.
+export const SPECIALIST_MODELS = [
+  { provider: "cloudflare", model: "@cf/baai/bge-reranker-base", free: true, pendingLiveTest: true, kind: "reranker", family: "BGE" },
+  { provider: "cloudflare", model: "@cf/moondream/moondream3.1-9B-A2B", free: true, pendingLiveTest: true, kind: "vision", family: "Moondream", scores: { reasoning: 2, coding: 1, vision: 5, tool: 1, speed: 3 } },
+  { provider: "groq", model: "whisper-large-v3-turbo", free: true, pendingLiveTest: true, kind: "voice", family: "Whisper" },
+  { provider: "cohere", model: "rerank-v3.5", free: true, pendingLiveTest: true, kind: "reranker", family: "Cohere" },
+];
+
+// HARD-BLOCKED paid models: never callable, even if discovered.
+export const PAID_BLOCKLIST = [
+  "gemini-4-carbon", "gemini-4-neon", "gemini-4-argon",
+  "gemini-3.1-pro", "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+];

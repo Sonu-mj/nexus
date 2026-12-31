@@ -95,6 +95,7 @@ const state = {
   conversationVisible: true,
   engineTab: params.get("tab") || "overview",
   composerMode: null,
+  deepMode: false,
   running: 0,
   model: { provider: "", model: "", label: "Auto", tier: "Best Free" }
 };
@@ -157,7 +158,17 @@ function renderMessages(stick = false) {
       : escapeHtml(m.text).replace(/\n/g, "<br>");
     const actions = m.status === "working" ? "" : `<div class="msg-actions">
       <button type="button" data-msg-action="copy" data-i="${i}" aria-label="Copy message">${icon("copy", 15)} Copy</button>
-      ${m.role === "assistant" ? `<button type="button" data-msg-action="regenerate" data-i="${i}">${icon("refresh", 15)} Regenerate</button>` : ""}
+      ${m.role === "assistant" ? `<button type="button" data-msg-action="regenerate" data-i="${i}">${icon("refresh", 15)} Regenerate</button>
+      <button type="button" data-msg-action="teach" data-i="${i}">Teach</button>
+      <button type="button" data-msg-action="fix" data-i="${i}">Fix</button>` : ""}
+      ${m.teachOpen ? `<form class="memory-edit" data-teach-form="${i}">
+        <label class="fine">Ideal reply
+          <textarea name="ideal" rows="3">${escapeHtml(m.teachDraft ?? m.text)}</textarea></label>
+        <label class="fine">Lesson (optional, 1 line)
+          <input name="lesson" maxlength="300" placeholder="What should NEXUS learn?"></label>
+        <button class="primary-btn" type="submit">Save golden example</button>
+        <button class="quiet-btn" type="button" data-teach-cancel="${i}">Cancel</button>
+      </form>` : ""}
       ${m.versions?.length > 1 ? `<span class="version-toggle">
         <button type="button" data-version="-1" data-i="${i}" aria-label="Previous version">&lt;</button>
         <span>${(m.versionIndex ?? m.versions.length - 1) + 1}/${m.versions.length}</span>
@@ -186,6 +197,20 @@ function renderMessages(stick = false) {
       pendingEditOriginal = m.text; prefillComposer(m.text);
     }
     if (b.dataset.msgAction === "regenerate") regenerateMessage(i);
+    if (b.dataset.msgAction === "teach" || b.dataset.msgAction === "fix") {
+      const prevUser = [...msgs.slice(0, i)].reverse()
+        .find(x => x.role === "user");
+      if (!hasSession()) { toast("Sign in first to teach NEXUS."); return; }
+      if (b.dataset.msgAction === "teach") {
+        try {
+          await live.saveGolden({ prompt: prevUser?.text || "",
+            idealReply: m.text, source: "teach" });
+          toast("Saved as ideal golden example.");
+        } catch (e) { toast("Teach failed: " + e.message); }
+      } else {
+        m.teachOpen = true; m.teachDraft = m.text; renderMessages();
+      }
+    }
   });
   messagesEl.querySelectorAll("[data-version]").forEach(b => b.onclick = () => {
     const m = msgs[Number(b.dataset.i)];
@@ -199,6 +224,23 @@ function renderMessages(stick = false) {
         model: m.versions[next].model };
     renderMessages();
   });
+  messagesEl.querySelectorAll("[data-teach-cancel]").forEach(b =>
+    b.onclick = () => { msgs[Number(b.dataset.teachCancel)].teachOpen = false;
+      renderMessages(); });
+  messagesEl.querySelectorAll("[data-teach-form]").forEach(form =>
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const i = Number(form.dataset.teachForm), m = msgs[i];
+      const prevUser = [...msgs.slice(0, i)].reverse()
+        .find(x => x.role === "user");
+      try {
+        await live.saveGolden({ prompt: prevUser?.text || "",
+          idealReply: form.ideal.value, rejectedReply: m.text,
+          failureLesson: form.lesson.value, source: "fix" });
+        m.teachOpen = false; toast("Golden example saved. Drive sync queued.");
+      } catch (err) { toast("Save failed: " + err.message); }
+      renderMessages();
+    });
   if (stick || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
   updateScrollBottom();
   updateActionButton();
@@ -276,6 +318,8 @@ async function send(text, attachment = null) {
       ? { original: pendingEditOriginal, edited: clean } : undefined;
     pendingEditOriginal = null;
     return await sender(text, attachments, {
+      deep: state.deepMode || undefined,
+      mode: state.deepMode ? "apex" : undefined,
       editSignal,
       fileIds: attachments.map(a => a.fileId).filter(Boolean),
       attachments: attachments.filter(a => !a.imageDataUrl).map(a => ({
@@ -366,7 +410,8 @@ function setComposerMode(mode) {
   pill.innerHTML = mode ? `${escapeHtml(mode)} <button type="button" aria-label="Clear mode">${icon("x", 13)}</button>` : "";
   syncComposerTop();
   const clear = pill.querySelector("button");
-  if (clear) clear.onclick = () => setComposerMode(null);
+  if (clear) clear.onclick = () => { state.deepMode = false;
+    setComposerMode(null); };
 }
 function syncComposerTop() {
   const top = composer.querySelector(".composer-top");
@@ -487,6 +532,14 @@ plusBtn.onclick = () => {
 };
 composer.querySelectorAll("[data-attach]").forEach(b =>
   b.onclick = () => { plusMenu.hidden = true; fileInputs[b.dataset.attach]?.click(); });
+composer.querySelector("[data-deep-toggle]")?.addEventListener("click", () => {
+  plusMenu.hidden = true;
+  state.deepMode = !state.deepMode;
+  setComposerMode(state.deepMode ? "APEX" : null);
+  noteEl.textContent = state.deepMode
+    ? "APEX on: 2 model families + verifier. Uses more free quota."
+    : "";
+});
 composer.querySelectorAll("[data-chip-mode]").forEach(b =>
   b.addEventListener("click", () => {
     plusMenu.hidden = true;

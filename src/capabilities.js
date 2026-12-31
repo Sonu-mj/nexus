@@ -47,6 +47,8 @@ export function capabilityFor(entry, providerMeta = {}) {
       sharedAcrossProviderModels: true,
     },
     family: entry.family || null, openWeight: Boolean(entry.openWeight),
+    pendingLiveTest: Boolean(entry.pendingLiveTest),
+    reasoningEffort: entry.reasoningEffort || null,
     source: entry.source || "seed",
   };
 }
@@ -92,6 +94,21 @@ export function complexityAdjustment(cap, complexity) {
   return r2(cap.quality * 1.2 + cap.speed * 0.6);
 }
 
+// Specialist routing: coding/reasoning/complex/tool go to top-tier
+// quality, never a fast Flash-Lite default; simple stays cheap-fast.
+export function specialistAdjustment(cap, taskType, complexity) {
+  const hard = complexity === "complex" ||
+    ["coding", "reasoning", "tool"].includes(taskType);
+  if (!hard) return 0;
+  let a = cap.quality * 3;
+  if (cap.tier === "strongest") a += 6;
+  if (cap.quality < 3.8) a -= 10; // Flash-Lite-class last for hard work
+  if (taskType === "coding") a += cap.coding * 2;
+  if (taskType === "reasoning") a += cap.reasoning * 2;
+  if (taskType === "tool") a += cap.toolCalling * 2;
+  return r2(a);
+}
+
 export function routingReason(taskType, complexity, cap) {
   return `${complexity} ${taskType} task -> ${cap.tier} tier ` +
     `(quality ${cap.quality}/5, speed ${cap.speed}/5, quota-cost ${cap.quotaCostClass}, Rs 0 free quota)`;
@@ -100,7 +117,7 @@ export function routingReason(taskType, complexity, cap) {
 // ---- Deferred Drive queue (pure logic; Worker persists in D1/memory) ----
 // Drive OAuth is temporarily deferred by user order; integrations stay, and
 // Drive-dependent work queues safely instead of failing or being dropped.
-export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify", "chat_thread", "chat_manifest", "style_profile"];
+export const DRIVE_QUEUE_OPS = ["backup", "upload", "verify", "chat_thread", "chat_manifest", "style_profile", "golden_examples"];
 const SECRET_NAME_RE = /(\.env$|\.pem$|\.key$|api[-_]?key|secret|password|credential|token)/i;
 export const DRIVE_QUEUE_MAX_CONTENT_B64 = 262144; // 256KB; larger = metadata only
 
@@ -122,6 +139,9 @@ export function sanitizeDriveQueuePayload(op, body = {}) {
     else payload.needsPayload = true; // metadata kept; content re-supplied after OAuth
   }
   if (op === "verify" && !payload.fileId) throw new Error("verify queue item needs fileId");
+  if (op === "golden_examples") {
+    payload.revision = Math.max(0, Number(body.revision) || 0);
+  }
   if (op === "style_profile") {
     // Revision only: the profile body is read from D1 at process time
     // and uploaded AES-GCM encrypted, never plaintext in the queue.
@@ -146,6 +166,7 @@ export function driveQueueDedupeKey(op, payload, day = new Date().toISOString().
   if (op === "chat_thread") return `chat_thread:${payload.conversationId}`;
   if (op === "chat_manifest") return "chat_manifest";
   if (op === "style_profile") return "style_profile";
+  if (op === "golden_examples") return "golden_examples";
   return `verify:${payload.fileId}`;
 }
 

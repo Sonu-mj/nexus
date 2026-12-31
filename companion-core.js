@@ -98,7 +98,7 @@ export function createSender({ messages, chat, vision, hasSession, render = () =
       if (onlyImage) {
         finish(await vision({ imageDataUrl: attachments[0].imageDataUrl,
           prompt: clean || DEFAULT_IMAGE_PROMPT, forceVision: true }));
-      } else if (opts.stream !== false && chatStream) {
+      } else if (opts.stream !== false && !opts.deep && chatStream) {
         // Real SSE deltas from the Worker; status events surface 429
         // failover ("Switching to groq...") instead of hiding it.
         const r = await chatStream(clean, { ...opts,

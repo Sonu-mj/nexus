@@ -693,3 +693,21 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Evidence: STARTUP_PERFORMANCE.md; tests/startup-performance.test.js
   (mocked). Deploy/push held for owner approval; authenticated phone
   timing unverified until then.
+
+## 2027-01-01 Accuracy & APEX Intelligence Engine (mocked)
+- Specialist catalog refresh connected providers only, pending_live_test
+  excluded from auto routing; paid blocklist gemini-4-carbon/neon/argon,
+  gemini-3.1-pro, @cf/deepseek-ai/deepseek-v4.1-flash-1017; OpenRouter
+  non-:free refused. 5-tier intent routing + Bayesian feedback ranking.
+- Two-stage retrieval FTS5+cosine -> bge-reranker-base budget-gated,
+  Cohere rerank only if key exists, hybrid fallback, superseded_by
+  facts never co-injected, untrusted delimiters.
+- Golden few-shot D1 + encrypted Drive queue honest status, Teach/Fix
+  UI, secret refusal, subordinate to Tier-1. Cross-family critic rubric
+  grounding/constraints/completeness/style, APEX mode 2 families +
+  verifier, deterministic math/date/JSON, auto-grounding freshness.
+- Weekly prompt optimizer stages strictly higher, diff+scores in
+  Engine Room, never auto-promotes.
+- Evidence: mocked tests/accuracy-engine.test.js 12; full suite 354/354;
+  release-check exit 0. Unverified: live model Tests, live reranker
+  quota, live Drive sync, owner phone click-through.

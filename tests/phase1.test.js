@@ -128,20 +128,21 @@ test('phase1: router test readiness lists post-rotation retests, no call, no sec
     NABH_API_KEY: 'test-nabh-key', MELDPORT_API_KEY: 'test-meldport-key',
     DREAMPROMPTING_API_KEY: 'test-dream-key' };
   const readiness = routerTestReadiness(env);
-  assert.deepEqual(readiness.map(x => x.provider),
+  assert.deepEqual(readiness.slice(0, 4).map(x => x.provider),
     ['freemodel', 'nabh', 'meldport', 'dreamprompting']);
+  assert.ok(readiness.length > 4); // Accuracy/APEX pending tests
   assert.ok(readiness.slice(0, 3).every(x => x.ready && x.status === 'ready-for-explicit-live-test'));
   const dream = readiness.find(x => x.provider === 'dreamprompting');
   assert.equal(dream.ready, false); assert.equal(dream.status, 'disabled');
   assert.ok(readiness.every(x => x.evidence === 'unverified-live'));
-  assert.equal(PENDING_LIVE_TESTS.length, 4);
+  assert.equal(PENDING_LIVE_TESTS.length, readiness.length);
 
   let calls = 0; const realFetch = globalThis.fetch;
   globalThis.fetch = async () => { calls++; throw new Error('must not call provider'); };
   try {
     const r = await worker.fetch(req('/api/router/test'), env);
     const out = await r.json();
-    assert.equal(r.status, 200); assert.equal(out.pendingLiveTests.length, 4);
+    assert.equal(r.status, 200); assert.equal(out.pendingLiveTests.length, readiness.length);
     assert.equal(calls, 0);
     assert.ok(!JSON.stringify(out).includes('test-freemodel-key'));
   } finally { globalThis.fetch = realFetch; }

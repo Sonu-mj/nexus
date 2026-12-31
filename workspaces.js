@@ -557,6 +557,7 @@ registerWorkspace({
     ];
     const note = { text: "" };
     let profile = null, proposals = [], entities = [], styleProfile = null;
+    let golden = [], goldenDrive = "pending";
     let pushState = null, pairState = null, sessionRows = [];
     let chatStorage = null, flushResult = null;
     const rows = [
@@ -567,6 +568,7 @@ registerWorkspace({
       ["files", "Files", "Drive backup verified, restore tested"],
       ["memory", "Memory", "What NEXUS remembers, inspectable and correctable"],
       ["style", "Memory / Style", "Learned passively from how you write, tweak or reset"],
+      ["teach", "Memory / Teach", "Golden examples you taught, inspect edit delete"],
       ["preferences", "Preferences", "How NEXUS replies and asks"],
       ["devices", "Devices", "Chrome laptop paired"],
       ["storage", "Storage", "Zero-local chat, encrypted Drive sync"],
@@ -737,6 +739,25 @@ registerWorkspace({
           </form>
           <p class="fine">Learned passively, no extra model quota per message. Explicit Core Profile rules and corrections always override inferred style. Drive shows synced only after Drive confirms.</p>`;
       }
+      if (id === "teach") {
+        if (!ctx.hasSession()) return `<p class="fine">Sign in to inspect golden examples. Nothing sample is saved.</p>`;
+        return `<div class="list">${golden.map(g => `
+          <div class="list-item"><strong>${escapeHtml(g.prompt)}</strong>
+          <small>Ideal: ${escapeHtml(g.idealReply || "-")}</small>
+          ${g.failureLesson ? `<small>Lesson: ${escapeHtml(g.failureLesson)}</small>` : ""}
+          <small>${escapeHtml(g.source || "manual")} - used ${g.useCount || 0}x - Drive ${escapeHtml(g.driveStatus || goldenDrive)}</small>
+          <div class="task-actions">
+            <button class="quiet-btn" data-golden-del="${escapeHtml(g.id)}">Delete</button>
+          </div></div>`).join("")
+          || `<p class="fine">No golden examples yet. Use Teach or Fix on any reply.</p>`}</div>
+          <form id="goldenForm" class="memory-edit">
+            <label class="fine">Prompt <input name="prompt" maxlength="500" required></label>
+            <label class="fine">Ideal reply <input name="idealReply" maxlength="1000" required></label>
+            <label class="fine">Lesson <input name="failureLesson" maxlength="300"></label>
+            <button class="primary-btn" type="submit">Add golden example</button>
+          </form>
+          <p class="fine">Golden examples guide replies below explicit Tier-1 rules. Drive shows synced only after Drive confirms.</p>`;
+      }
       if (id === "preferences") return plain(ctx.hasSession()
         ? [["Learned preferences", "See Memory + Engine Room learning"],
            ["Approval first", "Before sending or submitting"],
@@ -808,8 +829,27 @@ registerWorkspace({
       });
     };
     renderRows();
+    el.addEventListener("click", async e => {
+      const del = e.target.closest?.("[data-golden-del]");
+      if (!del) return;
+      try { await ctx.live.deleteGolden(del.dataset.goldenDel);
+        golden = golden.filter(g => g.id !== del.dataset.goldenDel);
+        note.text = "Golden example deleted.";
+      } catch (err) { note.text = `Delete failed: ${err.message}`; }
+      renderRows();
+    });
     // Delegated so the login form works whenever the Security row opens.
     el.addEventListener("submit", async e => {
+      if (e.target.id === "goldenForm") {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        try {
+          const r = await ctx.live.saveGolden({ ...data, source: "manual" });
+          golden = [r.saved, ...golden];
+          note.text = "Golden example saved. Drive sync queued.";
+        } catch (err) { note.text = `Save failed: ${err.message}`; }
+        renderRows(); return;
+      }
       if (e.target.id === "styleForm") {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(e.target).entries());
@@ -946,12 +986,14 @@ registerWorkspace({
       ctx.live.chatStorageStatus().then(st => { chatStorage = st; renderRows(); })
         .catch(() => {});
       Promise.allSettled([ctx.live.profile(), ctx.live.proposals(), ctx.live.entities(),
-        ctx.live.styleProfile()])
-        .then(([pr, pp, en, st]) => {
+        ctx.live.styleProfile(), ctx.live.golden()])
+        .then(([pr, pp, en, st, gd]) => {
           if (st.status === "fulfilled") styleProfile = st.value.style;
           if (pr.status === "fulfilled") profile = pr.value.profile;
           if (pp.status === "fulfilled") proposals = pp.value.proposals || [];
           if (en.status === "fulfilled") entities = en.value.entities || [];
+          if (gd?.status === "fulfilled") { golden = gd.value.examples || [];
+            goldenDrive = gd.value.driveStatus || "pending"; }
           renderRows();
         });
       ctx.live.memory("").then(rows => {
@@ -1262,6 +1304,51 @@ registerWorkspace({
             <small class="fine">Resets: ${escapeHtml(p.quotaReset)}${countdown ? ` - in about ${countdown}` : ""}</small>
           </article>`; }).join("")}</div>`;
     };
+    let promptCandidates = null;
+    const renderImprovement = () => {
+      pane.innerHTML = `<h2>Continuous improvement</h2>
+        <p class="lede">Prompt optimizer replays golden examples and stages only strictly higher-scoring candidates. Nothing auto-promotes; you approve.</p>
+        ${rowsHtml(ENGINE_ROWS.improvement || [])}
+        <div class="action-row">
+          <button class="primary-btn" id="optimizePrompt">Run prompt optimizer</button>
+          <span class="fine" id="optimizeNote" aria-live="polite"></span>
+        </div>
+        <div class="list">${(promptCandidates || []).map(c => `
+          <div class="list-item"><strong>${escapeHtml(c.mutation || "candidate")}</strong>
+          <small>Status ${escapeHtml(c.status)} - score ${c.candidateScore} vs baseline ${c.baselineScore} - eval ${c.evalCount} - judge ${escapeHtml(c.judge || "deterministic")}</small>
+          <small>${escapeHtml((c.critiques || []).join(" "))}</small>
+          ${(c.diff || []).length ? `<small class="fine">Diff vs baseline:<br>${c.diff.map(l => "+ " + escapeHtml(l)).join("<br>")}</small>` : ""}
+          ${c.status === "staged" ? `<div class="task-actions">
+            <button class="primary-btn" data-cand-approve="${escapeHtml(c.id)}">Approve / Promote</button>
+            <button class="quiet-btn" data-cand-reject="${escapeHtml(c.id)}">Reject</button>
+          </div>` : ""}
+          </div>`).join("") || `<p class="fine">No prompt candidates yet.</p>`}</div>`;
+      pane.querySelector("#optimizePrompt").onclick = async () => {
+        const note = pane.querySelector("#optimizeNote");
+        note.textContent = "Replaying golden examples...";
+        try {
+          const r = await ctx.live.optimizePrompt();
+          promptCandidates = r.candidates;
+          note.textContent = `Done. ${r.candidates.filter(c => c.status === "staged").length} staged, none auto-promoted.`;
+          renderImprovement();
+        } catch (e) { note.textContent = "Failed: " + e.message; }
+      };
+      pane.querySelectorAll("[data-cand-approve],[data-cand-reject]")
+        .forEach(b => b.onclick = async () => {
+          const id = b.dataset.candApprove || b.dataset.candReject;
+          const action = b.dataset.candApprove ? "approve" : "reject";
+          try {
+            await ctx.live.decidePromptCandidate(id, action);
+            promptCandidates = (await ctx.live.promptCandidates()).candidates;
+            ctx.toast(action === "approve" ? "Prompt promoted." : "Candidate rejected.");
+          } catch (e) { ctx.toast("Failed: " + e.message); }
+          renderImprovement();
+        });
+      if (promptCandidates === null)
+        ctx.live.promptCandidates()
+          .then(r => { promptCandidates = r.candidates; renderImprovement(); })
+          .catch(() => { promptCandidates = []; });
+    };
     const show = id => {
       if (!engineModule(id)) id = "overview";
       ctx.setEngineTab(id); // tab state survives conversation drawer
@@ -1276,6 +1363,7 @@ registerWorkspace({
       if (id === "routing") return renderRouting();
       if (id === "history") return renderHistory();
       if (id === "quotas") return renderQuotas();
+      if (id === "improvement") return renderImprovement();
       const emergency = id === "emergency" ? `
         <div class="result-card emergency-card">
           <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>
