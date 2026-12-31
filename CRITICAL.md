@@ -34,3 +34,19 @@ one file) though tests pass; authenticated Groq app is stronger evidence.
 ## Resources
 LLM requests: 2 AI Horde local + 1 authenticated Groq app. Human
 interventions: pairing still required. Cost Rs 0.
+
+## Update 2026-12-31 evening: device online + vision upload wired
+Browser execution REAL: user loaded extension, paired device token, backend
+returned online:true (chrome-extension, dom/accessibility/screenshot/click/
+type/scroll/navigate/extract). Snapshot from laptop tab stored successfully
+(headings extracted incl. Devices & Resources). Pairing blocker closed.
+Visual intelligence: dashboard Visual Intelligence card (file upload
+png/jpeg/webp max 1.5MB, preview, prompt, optional DOM observation JSON,
+Analyze + Run Vision Benchmark) wired to authenticated POST /api/vision.
+DOM/accessibility first (zero quota); explicit benchmark/upload routes image
+only to authenticated vision-capable free models (gemini/openai-compat/
+cohere/responses adapters), never crowdsourced, never stored, sensitive
+screens pause. Benchmark grades 5 cases (text/button/layout/error/action)
+on vision-benchmark.png in one call. Tests 156/156.
+PENDING REAL: live authenticated vision benchmark score after deploy
+(dashboard session run); not claimed until provider answer graded.

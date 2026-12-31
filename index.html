@@ -51,6 +51,13 @@ small{color:#9fb0d8}.row{display:flex;justify-content:space-between;border-botto
 <textarea id="filecontent" placeholder="File content (small text stored in D1 index; secrets refused)"></textarea>
 <button onclick="organizeUI()">Organize File</button><button class="ghost" onclick="filesDemo()">Run Demo</button><button class="ghost" onclick="loadFiles()">Refresh Tree</button>
 <pre id="filesout">Project-first workspaces + shared/resources. Naming project__purpose_YYYY-MM-DD_vN. Unified virtual filesystem over authorized locations only; personal Drive files never exposed. Delete/transfer need approval.</pre></section>
+<section class="card"><h2>Visual Intelligence</h2>
+<input type="file" id="visionfile" accept="image/png,image/jpeg,image/webp">
+<img id="visionpreview" alt="" style="max-width:100%;border-radius:8px;display:none">
+<input id="visionprompt" placeholder="Question about the screenshot, e.g. What error is shown and which button retries?">
+<textarea id="visionobs" rows="2" placeholder="Optional DOM/accessibility observation JSON (answered first, zero vision quota)"></textarea>
+<button onclick="visionUI(false)">Analyze Screenshot</button><button class="ghost" onclick="visionUI(true)">Run Vision Benchmark (5 cases)</button>
+<pre id="visionout">DOM/accessibility first; vision model only as fallback or explicit benchmark. Image max 1.5MB png/jpeg/webp, sent only to an authenticated free vision provider, never stored, never crowdsourced. Sensitive screens pause. Login required.</pre></section>
 <section class="card"><h2>Devices &amp; Resources</h2><div id="devices">-</div>
 <button onclick="pairDeviceUI()">Pair Chrome Device</button><button class="ghost" onclick="resourcesUI()">Resource Optimizer Report</button><button class="ghost" onclick="benchmarksUI()">Benchmarks</button><button class="ghost" onclick="jobsUI()">Browser Jobs</button><button class="ghost" onclick="snapshotJobUI()">Queue Snapshot Job</button><button class="ghost" onclick="proactiveUI()">Proactive</button><button class="ghost" onclick="skillsUI()">Skills</button>
 <pre id="devout">Laptop Chrome extension = browser execution worker: load chrome-extension/ unpacked, pair token, it polls queued jobs every minute and reports results. Android PWA = interface only (chat/approve/view), it cannot execute browser actions. Offline laptop = jobs queue in D1, resume on poll. Rs 0, never paid.</pre></section>
@@ -79,6 +86,23 @@ function headers(){const t=localStorage.getItem('nexus_session');return{'content
 async function api(path,opt={}){const r=await fetch(apiBase()+path,{...opt,credentials:'include',headers:{...headers(),...(opt.headers||{})}});if(r.status===401){localStorage.removeItem('nexus_session');authState()}if(!r.ok)throw new Error(await r.text());return r.json()}
 function saveSettings(){localStorage.setItem('nexus_api',$('api').value.trim());loadAll()}
 function authState(msg){const el=$('authstate');if(el)el.textContent=msg||(localStorage.getItem('nexus_session')?'Logged in (revocable session stored in this browser).':'Not logged in. Private APIs fail closed.')}
+
+
+let visionDataUrl='';
+$('visionfile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
+ if(f.size>1500000){$('visionout').textContent='Image too large: max 1.5MB.';return}
+ const r=new FileReader();r.onload=()=>{visionDataUrl=r.result;const im=$('visionpreview');im.src=visionDataUrl;im.style.display='block';
+  $('visionout').textContent='Image ready: '+f.name+' '+f.size+' bytes. Analyze or run benchmark.'};r.readAsDataURL(f)});
+async function visionUI(bench){try{$('visionout').textContent='Vision running (DOM first)...';
+  let img=visionDataUrl;
+  if(bench&&!img){const b=await (await fetch('vision-benchmark.png')).blob();
+   img=await new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result);r.readAsDataURL(b)})}
+  if(!img&&!$('visionobs').value.trim())throw new Error('choose a screenshot first');
+  let observation=null;try{observation=$('visionobs').value.trim()?JSON.parse($('visionobs').value):null}catch{throw new Error('observation is not valid JSON')}
+  const r=await api('/api/vision',{method:'POST',body:JSON.stringify({imageDataUrl:img||undefined,
+   prompt:$('visionprompt').value.trim()||undefined,observation,benchmark:bench,goal:$('visionprompt').value.trim()})});
+  $('visionout').textContent=JSON.stringify(r,null,2);
+ }catch(e){$('visionout').textContent='Vision failed (login?): '+e.message}}
 
 async function pairDeviceUI(){try{const r=await api('/api/devices',{method:'POST',body:JSON.stringify({name:'Chrome laptop',kind:'chrome-extension',capabilities:['dom','accessibility','screenshot','click','type','scroll','navigate','extract']})});
 $('devout').textContent='Device token (shown once, paste in extension popup): '+r.deviceToken;loadDevices()}catch(e){$('devout').textContent='Pair failed (login?): '+e.message}}

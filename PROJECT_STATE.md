@@ -244,3 +244,9 @@ See UNIFIED.md. Authenticated tool task groq gpt-oss-120b 665ms pass. Devices no
 
 ## Critical capabilities 2026-12-31
 CRITICAL.md: extension zip packaged least-privilege, install/pair docs; real screenshot DOM-first vision harness, live vision pending no image upload; AI app groq Pomodoro 2.5s bench-pomodoro + AI Horde unseen late-fee debug loop exit0. Devices none paired.
+
+## 2026-12-31 evening vision + device online
+Chrome device paired online:true, laptop snapshot stored (headings pass).
+Dashboard image upload UI + POST /api/vision authenticated, DOM-first,
+benchmark 5-case grading, sensitive pause, no crowdsourced/storage.
+Tests 156/156. Pending: live vision benchmark score post-deploy.

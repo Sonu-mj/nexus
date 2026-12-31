@@ -9,6 +9,7 @@ import { cacheable, cacheLookup, Dedupe, validateStructured, verifyResponse, dec
 import { rankMemory, classifyTaskV2, modelUsageAdjustment, refinePlan, recoveryPlan, skillFromTask, matchSkills, proactiveSuggestions, normalizeDevice, validateDeviceJob, nextJobForDevice, reconcileExpiredJobs, jobResultTransition, jobResultGate, parseQuotaHeaders, aggregateBenchmarks, assembleContext, composeSkills } from "./src/optimize.js";
 import { BENCH_CATEGORIES, qualityRankings, qualityAdjustment, weakProviderGate, selectiveVerify, UNSEEN_CASES, gradeAnswer, summariseGrades, providerAllowed, detectSensitive, validateToolCall, visionDecision, runUnifiedLoop } from "./src/intelligence.js";
 import { advancedPlan } from "./src/planning.js";
+import { parseImageDataUrl, visionMessages, VISION_KINDS, BENCHMARK_PROMPT, gradeBenchmark, visionPlan } from "./src/vision.js";
 import { LEARNING_SYSTEMS, containsSecret, extractLearnings, resolveConflicts, applicableLearnings, learningPrompt, enforceLearnings, approvalCovers, performanceOf, normalizeEntry } from "./src/learning.js";
 // NEXUS API - single-file Cloudflare Worker, intelligent multi-model router.
 // Secrets (Worker Settings > Variables and secrets, type Secret): GEMINI_API_KEY, GROQ_API_KEY,
@@ -377,6 +378,8 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       if (!String(text).trim()) throw Object.assign(new Error("empty provider response"), { latencyMs: Date.now() - started });
       return { text, latencyMs: Date.now() - started, tokensEst: Math.ceil(text.length / 4), servedModel: entry.model, neuronsEst: Math.ceil(text.length / 40) };
     }
+    if (entry.image && !VISION_KINDS.includes(p.kind))
+      throw Object.assign(new Error("provider kind "+p.kind+" has no image support in router"), { status: 400, latencyMs: 0 });
     if (p.kind === "pollinations") {
       if (key) { // gen.pollinations.ai: auth required, spends Quest/paid balance - only with user-configured key
         const r = await fetch("https://gen.pollinations.ai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
@@ -416,11 +419,12 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + entry.model + ":generateContent", {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ contents: [{ parts: [{ text }] }] }),
+        body: JSON.stringify(entry.image ? visionMessages("gemini", text, entry.image) : { contents: [{ parts: [{ text }] }] }),
       });
     } else if (p.kind === "responses") {
       // OpenAI Responses format (aclide): no Chat Completions endpoint.
-      const input = messages.map((m) => ({ role: m.role === "system" ? "developer" : m.role, content: String(m.content || "") }));
+      const input = entry.image ? visionMessages("responses", messages.map(m=>String(m.content||"")).join("\n\n"), entry.image)
+        : messages.map((m) => ({ role: m.role === "system" ? "developer" : m.role, content: String(m.content || "") }));
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
@@ -430,7 +434,9 @@ async function callModel(entry, key0, messages, env) { const key = cleanKey(key0
       res = await fetch(p.endpoint, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...(p.kind === "cohere" ? { "X-Client-Name": "nexus" } : {}), ...(entry.provider === "jamai" ? { "X-PROJECT-ID": env.JAMAI_PROJECT_ID || "" } : {}) },
-        body: JSON.stringify({ model: entry.model, messages, ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
+        body: JSON.stringify({ model: entry.model,
+          messages: entry.image ? visionMessages(p.kind, messages.map(m=>String(m.content||"")).join("\n\n"), entry.image) : messages,
+          ...(entry.tools ? { tools: entry.tools, tool_choice: "auto" } : {}) }),
       });
     }
     const latencyMs = Date.now() - started;
@@ -903,7 +909,7 @@ async function deviceByToken(env,token){ if(!token||token.length<20)return null;
 // --- model call through the same free router (fallback + cooldown + usage) ---
 export async function modelChat(env, messages, opts = {}) {
   const promptOnly = messages.filter(m=>m.role==="user").slice(-1)[0]?.content || "";
-  const cacheCheck = cacheable(messages, opts);
+  const cacheCheck = opts.image ? { ok:false } : cacheable(messages, opts);
   if (cacheCheck.ok && !containsSecret(promptOnly)) {
     const hit = cacheLookup(await cacheEntries(env), promptOnly);
     if (hit) { cacheHits++; await dbRun(env,"UPDATE semantic_cache SET hits=hits+1 WHERE id=?",[hit.entry.id]);
@@ -915,7 +921,7 @@ export async function modelChat(env, messages, opts = {}) {
   await refreshRegistry(env);
   const promptText = messages.map((m) => m.content).join(" ");
   const cx = classifyComplexity(promptText, opts.complexity);
-  let taskType = classifyTask(promptText, opts.taskType || "auto");
+  let taskType = opts.image ? "vision" : classifyTask(promptText, opts.taskType || "auto");
   if (cx.complexity === "simple" && taskType === "general") taskType = "fast"; // cheap-fast for trivia
   let ranked = rankModels(taskType, env, Date.now(), { complexity: cx.complexity });
   if (opts.model) {
@@ -935,7 +941,7 @@ export async function modelChat(env, messages, opts = {}) {
     u.requests++; u.lastUsedAt = nowIso();
     try {
       if (simulate429.has(entry.provider)) throw Object.assign(new Error("rate limited (simulated)"), { status: 429, retryAfter: 30, latencyMs: 0, simulated: true });
-      const out = await callModel({ ...entry, tools: opts.tools }, key, compressed.messages, env);
+      const out = await callModel({ ...entry, tools: opts.tools, image: opts.image }, key, compressed.messages, env);
       recordHealth(entry.provider, true, out.latencyMs);
       u.success++; u.consecutiveFailures = 0; u.tokensEst += out.tokensEst; u.totalLatencyMs += out.latencyMs; u.lastLatencyMs = out.latencyMs; u.lastError = null;
       attempts.push({ provider: entry.provider, model: entry.model, status: "ok", latencyMs: out.latencyMs });
@@ -944,7 +950,7 @@ export async function modelChat(env, messages, opts = {}) {
       await recordExperience(env,{kind:"success",task:messages[messages.length-1]?.content||"",detail:"served by "+entry.provider+"/"+entry.model,provider:entry.provider,model:entry.model,taskType,latencyMs:out.latencyMs,tokensEst:out.tokensEst,verified:true});
       const structured = validateStructured(out.text, opts.schema);
       if (!structured.ok) { attempts.push({provider:entry.provider,model:entry.model,status:"structured_invalid",errors:structured.errors}); continue; }
-      await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
+      if (!opts.image) await cacheStore(env, promptOnly, {text:out.text,provider:entry.provider,model:entry.model});
       return { ok: true, taskType, complexity: cx.complexity, routing: routingReason(taskType, cx.complexity, entry.capabilities),
         verification: verifyResponse(promptOnly, out.text, opts), selectiveVerification: await selectiveVerify(promptOnly, out.text, { complexity: cx.complexity, taskType }), structured: opts.schema?structured:{skipped:true},
         provider: entry.provider, model: entry.model, servedModel: out.servedModel, text: out.text,
@@ -1642,6 +1648,26 @@ export default {
         return json(request,{ok:result.ok,...result}); }
       if (seg[1]==="unified" && seg[2]==="vision" && request.method==="POST")
         return json(request,{ok:true,decision:visionDecision(body.observation||{},body.goal||"")});
+      if (seg[1]==="vision" && request.method==="POST") {
+        // Authenticated (all /api/* fail closed). DOM first; image only to
+        // authenticated vision-capable free models, never crowdsourced,
+        // never stored. benchmark:true grades the 5 screenshot cases.
+        const img = body.imageDataUrl ? parseImageDataUrl(body.imageDataUrl) : null;
+        if (body.imageDataUrl && !img.ok) return json(request,{ok:false,error:img.error},400);
+        const plan = visionPlan({ observation: body.observation, goal: body.goal||body.prompt||"",
+          image: img, forceVision: Boolean(body.benchmark || body.forceVision), sensitive: Boolean(body.sensitive) });
+        if (plan.action !== "vision-model")
+          return json(request,{ok:plan.action!=="pause-user",plan,quotaSpent:0,source:plan.source||plan.action});
+        const prompt = body.benchmark ? BENCHMARK_PROMPT
+          : String(body.prompt || "Describe this screenshot: visible text, buttons, layout, any error, and the next action.");
+        const out = await modelChat(env,[{role:"user",content:prompt}],
+          { taskType:"vision", image: img, sensitive:true, allowCrowdsourced:false, allowWeakCrowdsourced:false });
+        if (!out.ok) return json(request,{ok:false,plan,error:out.error,attempts:out.attempts,
+          note:"no authenticated vision provider answered; DOM-first decision still available, nothing faked"},503);
+        return json(request,{ok:true,plan,provider:out.provider,model:out.model,servedModel:out.servedModel,
+          text:out.text,latencyMs:out.latencyMs,attempts:out.attempts,imageBytes:img.bytes,
+          ...(body.benchmark ? {benchmark:gradeBenchmark(out.text)} : {}),
+          note:"image sent only to the answering authenticated provider, not stored"}); }
       if (seg[1]==="brain" && seg[2]==="plan" && request.method==="POST")
         return json(request,{ok:true,...refinePlan(body.goal||""),advanced:advancedPlan(body.goal||"",{oauthBlocked:Boolean(env.GOOGLE_DRIVE_OAUTH_BLOCKED)})});
       if (seg[1] === "learn") {

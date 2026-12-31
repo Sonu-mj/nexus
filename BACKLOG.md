@@ -445,3 +445,5 @@ provider, independent verifier provider wiring.
 - Unified loop live endpoint; pending Chrome pair, vision live, AI app explicit.
 
 - Critical: package/vision-harness/AI-app done; BLOCKED-USER Chrome pair, vision image upload route.
+- Vision upload/API done; live benchmark score pending dashboard run.
+- Chrome pairing DONE-VERIFIED online + snapshot; LLM browser workflow next.
