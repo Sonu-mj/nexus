@@ -791,7 +791,6 @@ async function sendBrowserTask(goal) {
     slot.text = "Sign in to run a browser task. Nothing was executed.";
     renderMessages(true); return;
   }
-  await refreshActiveTab().catch(() => null);
   // Phone origin: unified router prefers the Android companion (works with
   // the laptop off), then Chrome, then direct-fetch + Open Link. Desktop
   // and side panel keep the native Chrome loop below.
@@ -816,6 +815,7 @@ async function sendBrowserTask(goal) {
       }
     } catch { /* router unavailable: fall through to Chrome loop */ }
   }
+  await refreshActiveTab().catch(() => null);
   await runBrowserSlot(goal, slot);
 }
 
@@ -915,6 +915,18 @@ composer.addEventListener("submit", async e => {
     browserView: state.view === "browser",
     driverConnected: sidepanel || Boolean(state.activeTab),
     explicitMode: state.explicitChat ? "chat" : state.composerMode });
+  if (route.route === "open_link" && !ready.length) {
+    // Instant deterministic button: no session, network or model call.
+    const thread = activeThread();
+    if (thread.messages.every(m => m.role !== "user"))
+      thread.title = titleFromPrompt(route.goal);
+    thread.messages.push({ role: "user", text: route.goal });
+    thread.messages.push({ role: "assistant", status: "done",
+      text: "Ye raha, button par tap karo, phone par khul jayega.",
+      openLink: route.openLink, statusText: "Instant open link" });
+    renderMessages(true); renderRailHistory();
+    return;
+  }
   if (route.route === "browser" && !ready.length) {
     ctx.open("browser");
     sendBrowserTask(route.goal);

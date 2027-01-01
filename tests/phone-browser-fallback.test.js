@@ -48,3 +48,25 @@ test("worker offline browser task returns fallback, workspace shows state", () =
   const api = readFileSync(new URL("../api.js", import.meta.url), "utf8");
   assert.match(api, /browserStatus: \(\) => api\("\/api\/browser\/status"\)/);
 });
+
+import { openLinkPlan, routeComposerPrompt } from "../companion-core.js";
+
+test("phone open goal instant deterministic, zero model/network", () => {
+  const t0 = performance.now();
+  const route = routeComposerPrompt({ text: "YouTube kholo" });
+  const ms = performance.now() - t0;
+  assert.equal(route.route, "open_link");
+  assert.equal(route.openLink.url, "https://www.youtube.com/");
+  assert.match(route.openLink.label, /Open Youtube on phone/);
+  assert.ok(ms < 50, "fast path took " + ms + "ms");
+  assert.equal(openLinkPlan("youtube par lofi search karo").url,
+    "https://www.youtube.com/results?search_query=lofi");
+  // chat prefix and sidepanel driver keep old routes
+  assert.equal(routeComposerPrompt({ text: "chat: youtube kholo" }).route, "chat");
+  assert.equal(routeComposerPrompt({ text: "YouTube kholo", sidepanel: true }).route, "browser");
+  const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const handler = app.slice(app.indexOf('route.route === "open_link"'),
+    app.indexOf('route.route === "browser"'));
+  assert.doesNotMatch(handler, /fetch|deviceRoute|ensureSession|modelChat|send\(/);
+  assert.match(app, /target="_blank" rel="noopener noreferrer"/);
+});

@@ -1084,3 +1084,12 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   laptop/Android/cloud-fallback device state via /api/browser/status.
 - Evidence: mocked tests/phone-browser-fallback.test.js (5) + full
   suite 515/515; release-check exit 0. Owner phone retry unverified.
+
+## Phone open-goal instant fast path (2027-01-01)
+- Owner live: YouTube kholo slow, not opening. Root: phone normal chat
+  routed open goal to model loop (no driver, no browser view).
+- Fix: companion-core openLinkPlan + route open_link when no
+  sidepanel/driver; app renders real anchor target=_blank rel=noopener
+  instantly, zero session/network/model. Browser-task phone path no
+  longer awaits refreshActiveTab before device route.
+- Evidence: mocked timing test <50ms, handler no fetch/model asserted.

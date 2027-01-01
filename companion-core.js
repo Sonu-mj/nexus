@@ -326,6 +326,52 @@ export function browserChatContext({ sidepanel = false, browserView = false,
           title: String(activeTab.title || "").slice(0, 160),
           url: String(activeTab.url || "").slice(0, 400) }) : null };
 }
+// Deterministic open-goal fast path (phone, no driver): known site or
+// https URL + open intent -> tappable anchor instantly, zero model or
+// network call. Mirrors src/device/android.js goalOpenUrl sites.
+const OPEN_SITES = { wikipedia: "https://en.wikipedia.org/",
+  youtube: "https://www.youtube.com/", google: "https://www.google.com/",
+  github: "https://github.com/", chatgpt: "https://chatgpt.com/",
+  linkedin: "https://www.linkedin.com/",
+  instagram: "https://www.instagram.com/", x: "https://x.com/",
+  twitter: "https://x.com/", reddit: "https://www.reddit.com/" };
+export function openLinkPlan(text) {
+  const g = String(text || "").trim();
+  if (!/\b(open|kholo|khol|visit|go to|launch|chalu|search|dhundho|dhoondo)\b/i.test(g))
+    return null;
+  const names = Object.keys(OPEN_SITES).join("|");
+  let m = g.match(new RegExp(`\\b(${names})\\b[^.]*\\b(?:par|pe|mein|me)\\s+(.+?)\\s+(?:search|dhundho|dhoondo)(?:\\s+karo)?\\b`, "i"))
+    || g.match(/(?:open\s+)?(youtube|google|github|wikipedia)(?:\s+and)?\s+(?:search|find)\s+(.+)/i)
+    || g.match(/search\s+(.+?)\s+on\s+(youtube|google|github|wikipedia)/i);
+  let url = null;
+  if (m) {
+    const site = (OPEN_SITES[(m[1]||"").toLowerCase()] ? m[1] : m[2]).toLowerCase();
+    const q = encodeURIComponent((OPEN_SITES[(m[1]||"").toLowerCase()] ? m[2] : m[1]).trim());
+    url = site === "youtube" ? "https://www.youtube.com/results?search_query=" + q
+      : site === "github" ? "https://github.com/search?q=" + q
+      : site === "wikipedia" ? "https://en.wikipedia.org/wiki/Special:Search?search=" + q
+      : "https://www.google.com/search?q=" + q;
+  } else {
+    const direct = (g.match(/https:\/\/[^\s)]+/) || [])[0];
+    if (direct) { try { url = new URL(direct).href; } catch {} }
+    if (!url) {
+      m = g.match(new RegExp(`^(?:kholo|khol|open karo|chalu karo|open|go to|visit|launch)\\s+(${names})\\b`, "i"))
+        || g.match(new RegExp(`\\b(${names})\\b\\s+(?:kholo|khol|open karo|chalu karo|khol do|kholo na)\\b`, "i"));
+      if (m) url = OPEN_SITES[m[1].toLowerCase()];
+    }
+    if (!url) {
+      m = g.match(/\b([a-z0-9-]+\.[a-z]{2,})\b\s*(?:kholo|khol|open karo)?\b/i);
+      if (m && /\b(open|kholo|khol|visit|go to|launch)\b/i.test(g))
+        url = "https://" + m[1].toLowerCase() + "/";
+    }
+  }
+  if (!url) return null;
+  let host = url;
+  try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
+  const name = host.split(".")[0];
+  return { url, label: "Open " + name.charAt(0).toUpperCase() +
+    name.slice(1) + " on phone" };
+}
 export function routeComposerPrompt({ text, sidepanel = false,
   browserView = false, driverConnected = false,
   explicitMode = null } = {}) {
@@ -342,6 +388,12 @@ export function routeComposerPrompt({ text, sidepanel = false,
   if ((sidepanel || browserView || driverConnected) && hasBrowserIntent(raw))
     return { route: "browser", goal: raw,
       reason: sidepanel ? "sidepanel-browser-intent" : "browser-view-intent" };
+  // Phone/no-driver open goal: instant anchor, never the model loop.
+  if (!sidepanel && !driverConnected) {
+    const plan = openLinkPlan(raw);
+    if (plan) return { route: "open_link", goal: raw, openLink: plan,
+      reason: "deterministic-open-fast-path" };
+  }
   if (explicitMode === "chat") return { route: "chat", goal: raw,
     reason: "explicit-chat" };
   if (explicitMode === "browser") return { route: "browser", goal: raw,
