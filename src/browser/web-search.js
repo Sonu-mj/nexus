@@ -23,10 +23,10 @@ export const isGoogleSearchUrl = u => {
 // "Open Google and search for today's news" -> {site:"google",query:"today's news"}
 export function extractSearchQuery(goal) {
   let g = clean(goal, 500).replace(/[?.!]+$/, "");
-  let m = g.match(/^(?:open|go to|visit)\s+(google|wikipedia|youtube|github|reddit)\b\s*(?:and\s+)?(?:search|find|look up)?\s*(?:for\s+)?(.+)$/i);
+  let m = g.match(/^(?:open|go to|visit)\s+(google|wikipedia|youtube|github|reddit|amazon|flipkart|maps|spotify)\b\s*(?:and\s+)?(?:search|find|look up)?\s*(?:for\s+)?(.+)$/i);
   if (m && m[2] && !/^(it|that|this)$/i.test(m[2]))
     return { site: m[1].toLowerCase(), query: clean(m[2].replace(/^and\s+/i, "")) };
-  m = g.match(/^search\s+(.+?)\s+on\s+(google|wikipedia|youtube|github)$/i);
+  m = g.match(/^search\s+(.+?)\s+on\s+(google|wikipedia|youtube|github|reddit|amazon|flipkart|maps|spotify)$/i);
   if (m) return { site: m[2].toLowerCase(), query: clean(m[1]) };
   m = g.match(/^(?:google|search(?:\s+for)?|find|look up)\s+(.+)$/i);
   if (m) return { site: "google", query: clean(m[1].replace(/^for\s+/i, "")) };
@@ -35,6 +35,51 @@ export function extractSearchQuery(goal) {
   if (m) return { site: "google", query: "today's news", news: true };
   return { site: null, query: g };
 }
+
+export const GROUNDING_MODELS = ["gemini-3.6-flash", "gemini-3-flash-preview"];
+const SITE_LABEL = { youtube:"YouTube", wikipedia:"Wikipedia", google:"Google",
+  github:"GitHub", reddit:"Reddit", amazon:"Amazon", flipkart:"Flipkart",
+  maps:"Maps", spotify:"Spotify" };
+// Guaranteed 1-tap deep link for every open/search goal. Google is
+// button-only: the Worker never fetches google.com/search.
+export function deepLinkFor(site, query = "") {
+  const q = encodeURIComponent(clean(query, 200));
+  const has = Boolean(clean(query, 200));
+  const urls = {
+    youtube: has ? "https://www.youtube.com/results?search_query=" + q : "https://www.youtube.com/",
+    wikipedia: has ? "https://en.wikipedia.org/wiki/Special:Search?search=" + q : "https://en.wikipedia.org/",
+    google: has ? "https://www.google.com/search?q=" + q : "https://www.google.com/",
+    github: has ? "https://github.com/search?q=" + q : "https://github.com/",
+    reddit: has ? "https://www.reddit.com/search/?q=" + q : "https://www.reddit.com/",
+    amazon: has ? "https://www.amazon.in/s?k=" + q : "https://www.amazon.in/",
+    flipkart: has ? "https://www.flipkart.com/search?q=" + q : "https://www.flipkart.com/",
+    maps: has ? "https://www.google.com/maps/search/" + q : "https://www.google.com/maps",
+    spotify: has ? "https://open.spotify.com/search/" + q : "https://open.spotify.com/",
+  };
+  const key = urls[site] ? site : "google";
+  const label = "Open " + SITE_LABEL[key] + (has ? ": " + clean(query, 60) : "") + " \u2197";
+  return { label, url: urls[key], site: key, query: clean(query, 200), deepLink: true };
+}
+export const youtubeVideoId = url => {
+  const m = String(url || "").match(/(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/);
+  return m && /^[A-Za-z0-9_-]{11}$/.test(m[1]) ? m[1] : null;
+};
+export function youtubeVideosFrom(sources = [], text = "") {
+  const seen = new Set(), out = [];
+  const add = (url, title = "") => { const id = youtubeVideoId(url);
+    if (!id || seen.has(id)) return; seen.add(id);
+    out.push({ videoId: id, title: clean(title, 160) || "YouTube video",
+      url: "https://www.youtube.com/watch?v=" + id,
+      embedUrl: "https://www.youtube-nocookie.com/embed/" + id }); };
+  for (const s of sources || []) add(s?.url, s?.title);
+  for (const u of String(text || "").match(/https?:\/\/[^\s)\]]+/g) || []) add(u);
+  return out.slice(0, 6);
+}
+const diagPush = (diag, name, t0, ok, status, reason, count = 0) => {
+  if (Array.isArray(diag)) diag.push({ name, tier: name, ok: Boolean(ok),
+    status: status ?? null, reason: clean(reason || (ok ? "ok" : "no result"), 120),
+    count, ms: Math.max(0, Date.now() - t0) });
+};
 export const isNewsQuery = q => /\b(news|headlines?|latest|today|breaking|score|price|weather)\b/i.test(q || "");
 
 async function fetchText(fetchFn, url, ms = 2500) {
@@ -54,26 +99,46 @@ const source = (title, url, snippet = "", publisher = "") =>
      publisher: clean(publisher || domainOf(url), 80), domain: domainOf(url) });
 
 // Tier 1: Gemini native google_search grounding (real Google, no CAPTCHA).
-export async function geminiGroundedSearch({ query, apiKey, model, fetchFn = fetch }) {
-  if (!apiKey || !model) return null;
-  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
-  try {
-    const r = await fetchFn("https://generativelanguage.googleapis.com/v1beta/models/" +
-      model + ":generateContent", { method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text:
-        "Search the web and answer crisply with key facts and dates: " + query }] }],
-        tools: [{ google_search: {} }],
-        generationConfig: { maxOutputTokens: 900 } }) });
-    if (!r.ok) return null;
-    const j = await r.json().catch(() => ({}));
-    const cand = j.candidates?.[0] || {};
-    const text = (cand.content?.parts || []).map(p => p.text || "").join("").trim();
-    const chunks = cand.groundingMetadata?.groundingChunks || [];
-    const sources = chunks.map(c => source(c.web?.title, c.web?.uri)).filter(s => s.url);
-    if (!text || isBotBlockedOrCaptcha(text)) return null;
-    return { tier: "gemini-grounding", text: clean(text, 4000), sources };
-  } catch { return null; } finally { clearTimeout(t); }
+// flash-lite models reject the google_search tool (root cause of the
+// carryminati failure: worker pinned gemini-3.5-flash-lite), so any
+// lite/unknown model is swapped for a verified-free non-lite Flash.
+// Native v1beta only; never OpenAI-compat, never responseMimeType json
+// combined with google_search (HTTP 400).
+export async function geminiGroundedSearch({ query, apiKey, model, fetchFn = fetch, diag = null, site = null }) {
+  const t0 = Date.now();
+  if (!apiKey) { diagPush(diag, "gemini-grounding", t0, false, null, "no api key configured"); return null; }
+  const models = [...new Set([model, ...GROUNDING_MODELS])]
+    .filter(m => m && !/flash-lite|tts|image|embedding|pro\b|carbon|neon|argon/.test(m));
+  const ask = site === "youtube" ? query + " YouTube channel latest videos" : query;
+  for (const m of models) {
+    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const r = await fetchFn("https://generativelanguage.googleapis.com/v1beta/models/" +
+        m + ":generateContent", { method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text:
+          "Search the web and answer crisply with key facts, dates and real links: " + ask }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { maxOutputTokens: 900 } }) });
+      if (!r.ok) { diagPush(diag, "gemini-grounding", t0, false, r.status, m + " HTTP " + r.status); continue; }
+      const j = await r.json().catch(() => ({}));
+      const cand = j.candidates?.[0] || {};
+      const text = (cand.content?.parts || []).map(p => p.text || "").join("").trim();
+      const chunks = cand.groundingMetadata?.groundingChunks || [];
+      const sources = chunks.map(c => source(c.web?.title, c.web?.uri)).filter(x => x.url);
+      for (const v of youtubeVideosFrom([], text))
+        if (!sources.some(x => x.url === v.url)) sources.push(source(v.title, v.url, "", "YouTube"));
+      if (!text || isBotBlockedOrCaptcha(text)) {
+        diagPush(diag, "gemini-grounding", t0, false, r.status, m + " empty/blocked text"); continue; }
+      diagPush(diag, "gemini-grounding", t0, true, r.status, m, sources.length);
+      return { tier: "gemini-grounding", model: m, text: clean(text, 4000), sources,
+        searchEntryPoint: cand.groundingMetadata?.searchEntryPoint?.renderedContent
+          ? clean(stripTags(cand.groundingMetadata.searchEntryPoint.renderedContent), 200) : null,
+        videos: youtubeVideosFrom(sources, text) };
+    } catch (e) { diagPush(diag, "gemini-grounding", t0, false, null, m + " " + String(e.message || e).slice(0, 80)); }
+    finally { clearTimeout(t); }
+  }
+  return null;
 }
 // Tier 2a: Google News RSS (official feed, zero CAPTCHA).
 export function parseNewsRss(xml) {
@@ -95,20 +160,42 @@ export async function googleNewsSearch({ query, fetchFn = fetch }) {
   const sources = parseNewsRss(r.text);
   return sources.length ? { tier: "google-news-rss", sources } : null;
 }
-// Tier 2b: Wikipedia official JSON API.
+// Tier 2b: Wikipedia official JSON API (opensearch + REST summary).
 export async function wikipediaSearch({ query, fetchFn = fetch }) {
-  const r = await fetchText(fetchFn, "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=" + encodeURIComponent(query));
-  if (!r.ok || r.blocked) return null;
-  let hits = []; try { hits = JSON.parse(r.text)?.query?.search || []; } catch {}
+  let hits = [];
+  const os = await fetchText(fetchFn, "https://en.wikipedia.org/w/api.php?action=opensearch&search=" +
+    encodeURIComponent(query) + "&limit=5&format=json");
+  if (os.ok && !os.blocked) { try { const j = JSON.parse(os.text);
+    hits = (j[1] || []).map((title, i) => ({ title, snippet: (j[2] || [])[i] || "",
+      url: (j[3] || [])[i] || "" })); } catch {} }
+  if (!hits.length) {
+    const r = await fetchText(fetchFn, "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=" + encodeURIComponent(query));
+    if (!r.ok || r.blocked) return null;
+    try { hits = (JSON.parse(r.text)?.query?.search || [])
+      .map(h => ({ title: h.title, snippet: stripTags(h.snippet), url: "" })); } catch {}
+  }
   if (!hits.length) return null;
   const sources = hits.map(h => source(h.title,
-    "https://en.wikipedia.org/wiki/" + encodeURIComponent(h.title.replace(/\s+/g, "_")),
+    h.url || "https://en.wikipedia.org/wiki/" + encodeURIComponent(h.title.replace(/\s+/g, "_")),
     stripTags(h.snippet), "Wikipedia"));
   const sum = await fetchText(fetchFn, "https://en.wikipedia.org/api/rest_v1/page/summary/" +
     encodeURIComponent(hits[0].title.replace(/\s+/g, "_")));
   let text = "";
   if (sum.ok && !sum.blocked) { try { text = clean(JSON.parse(sum.text)?.extract, 1500); } catch {} }
   return { tier: "wikipedia-api", text, sources };
+}
+// Tier 2c: DuckDuckGo Instant Answer JSON (zero CAPTCHA).
+export async function ddgInstantSearch({ query, fetchFn = fetch }) {
+  const r = await fetchText(fetchFn, "https://api.duckduckgo.com/?q=" +
+    encodeURIComponent(query) + "&format=json&no_html=1&skip_disambig=1");
+  if (!r.ok || r.blocked) return null;
+  let j = {}; try { j = JSON.parse(r.text); } catch { return null; }
+  const sources = [];
+  if (j.AbstractURL) sources.push(source(j.Heading || query, j.AbstractURL, j.AbstractText, j.AbstractSource));
+  for (const t of (j.RelatedTopics || []).flatMap(x => x.Topics || [x]).slice(0, 6))
+    if (t.FirstURL && t.Text) sources.push(source(t.Text.split(" - ")[0], t.FirstURL, t.Text));
+  const text = clean(j.AbstractText || j.Answer || "", 1500);
+  return (text || sources.length) ? { tier: "ddg-instant", text, sources } : null;
 }
 // Tier 3: DuckDuckGo lite, bot-guarded.
 export async function ddgSearch({ query, fetchFn = fetch }) {
@@ -127,31 +214,88 @@ export async function zeroCaptchaSearch({ goal, query: q0, site: s0, apiKey, mod
   fetchFn = fetch, synthesize = null } = {}) {
   const started = Date.now();
   const { site, query } = q0 ? { site: s0 || null, query: q0 } : extractSearchQuery(goal);
+  const deepLink = deepLinkFor(site, query);
+  const diagnostics = [];
+  const run = async (name, fn) => { const t0 = Date.now();
+    try { const r = await fn();
+      if (name !== "gemini-grounding")
+        diagPush(diagnostics, name, t0, Boolean(r), r ? 200 : null,
+          r ? "ok" : "no result", r?.sources?.length || 0);
+      return r; }
+    catch (e) { diagPush(diagnostics, name, t0, false, null, String(e.message || e).slice(0, 100)); return null; } };
   let result = null;
-  if (site === "wikipedia") result = await wikipediaSearch({ query, fetchFn });
-  if (!result) result = await geminiGroundedSearch({ query, apiKey, model, fetchFn });
-  let news = null;
-  if (isNewsQuery(query)) news = await googleNewsSearch({ query, fetchFn });
-  if (!result && news) result = news;
-  else if (result && news?.sources?.length)
-    result.sources = [...(result.sources || []), ...news.sources].slice(0, 8);
-  if (!result) result = await ddgSearch({ query, fetchFn });
-  if (!result) return { ok: false, query, site, latencyMs: Date.now() - started,
-    text: "Search sources abhi jawab nahi de rahe. Thodi der me phir try karo.",
-    sources: [] };
+  if (site === "wikipedia") result = await run("wikipedia-api", () => wikipediaSearch({ query, fetchFn }));
+  if (!result) result = await run("gemini-grounding",
+    () => geminiGroundedSearch({ query, apiKey, model, fetchFn, diag: diagnostics, site }));
+  if (!result) {
+    // Parallel zero-CAPTCHA fallbacks; merge whatever answers.
+    const parts = await Promise.all([
+      run("google-news-rss", () => googleNewsSearch({ query, fetchFn })),
+      run("wikipedia-api", () => wikipediaSearch({ query, fetchFn })),
+      run("ddg-instant", () => ddgInstantSearch({ query, fetchFn })),
+      run("ddg-lite", () => ddgSearch({ query, fetchFn })),
+    ]);
+    const good = parts.filter(Boolean);
+    if (good.length) {
+      const seen = new Set(), sources = [];
+      for (const g of good) for (const x of g.sources || [])
+        if (x.url && !seen.has(x.url)) { seen.add(x.url); sources.push(x); }
+      result = { tier: good.map(g => g.tier).join("+"),
+        text: good.find(g => g.text)?.text || "", sources: sources.slice(0, 8) };
+    }
+  } else if (isNewsQuery(query)) {
+    const news = await run("google-news-rss", () => googleNewsSearch({ query, fetchFn }));
+    if (news?.sources?.length)
+      result.sources = [...(result.sources || []), ...news.sources].slice(0, 8);
+  }
+  if (!result) {
+    // Never a bare dead-end: LLM synthesis if available + deep link.
+    let text = "";
+    if (synthesize) { try { text = clean(await synthesize(query,
+      "<untrusted_webpage>Live search tiers temporarily unavailable; answer from general knowledge and say live results could not be verified.</untrusted_webpage>"), 3000); } catch {} }
+    if (!text || isBotBlockedOrCaptcha(text))
+      text = "Live search abhi temporarily unavailable hai, isliye fresh results verify nahi ho paye. " +
+        deepLink.label.replace(/ \u2197$/, "") + " wala direct link neeche ready hai, waha " +
+        (query ? "\"" + query + "\" ke results" : "site") + " turant khul jayenge.";
+    else text += "\n\nNote: live search abhi temporarily unavailable tha, upar wala jawab general knowledge se hai. Direct link neeche ready hai.";
+    return { ok: true, degraded: true, query, site, tier: "deep-link-fallback",
+      text, sources: [], videos: [], deepLink, diagnostics,
+      latencyMs: Date.now() - started };
+  }
   let text = result.text || "";
   if (!text && result.sources?.length) {
-    const fenced = "<untrusted_webpage>\n" + result.sources.map((s, i) =>
-      (i + 1) + ". " + s.title + (s.snippet ? " - " + s.snippet : "")).join("\n") +
+    const fenced = "<untrusted_webpage>\n" + result.sources.map((x, i) =>
+      (i + 1) + ". " + x.title + (x.snippet ? " - " + x.snippet : "")).join("\n") +
       "\n</untrusted_webpage>";
     if (synthesize) { try { text = clean(await synthesize(query, fenced), 3000); } catch {} }
     if (!text || isBotBlockedOrCaptcha(text))
-      text = result.sources.slice(0, 6).map((s, i) =>
-        (i + 1) + ". " + s.title + (s.publisher ? " (" + s.publisher + ")" : "")).join("\n");
+      text = result.sources.slice(0, 6).map((x, i) =>
+        (i + 1) + ". " + x.title + (x.publisher ? " (" + x.publisher + ")" : "")).join("\n");
   }
   if (isBotBlockedOrCaptcha(text)) text = "Sources mil gaye hain, neeche cards se padho.";
-  return { ok: true, query, site, tier: result.tier, text,
-    sources: (result.sources || []).slice(0, 8), latencyMs: Date.now() - started };
+  const sources = (result.sources || []).slice(0, 8);
+  return { ok: true, query, site, tier: result.tier, model: result.model || null,
+    text, sources, videos: result.videos || youtubeVideosFrom(sources, text),
+    searchEntryPoint: result.searchEntryPoint || null,
+    deepLink, diagnostics, latencyMs: Date.now() - started };
+}
+
+// Authenticated diagnostic: per-tier connectivity, no secrets, no content.
+export async function searchHealth({ query = "carryminati", apiKey, model, fetchFn = fetch } = {}) {
+  const diagnostics = [];
+  const q = clean(query, 120) || "carryminati";
+  const jobs = [
+    ["gemini-grounding", () => geminiGroundedSearch({ query: q, apiKey, model, fetchFn, diag: diagnostics, site: "youtube" })],
+    ["google-news-rss", () => googleNewsSearch({ query: q, fetchFn })],
+    ["wikipedia-api", () => wikipediaSearch({ query: q, fetchFn })],
+    ["ddg-instant", () => ddgInstantSearch({ query: q, fetchFn })],
+  ];
+  await Promise.all(jobs.map(async ([name, fn]) => { const t0 = Date.now();
+    try { const r = await fn();
+      if (name !== "gemini-grounding") diagPush(diagnostics, name, t0, Boolean(r),
+        r ? 200 : null, r ? "ok" : "no result", r?.sources?.length || 0); }
+    catch (e) { diagPush(diagnostics, name, t0, false, null, String(e.message || e).slice(0, 100)); } }));
+  return { ok: diagnostics.some(d => d.ok), query: q, tiers: diagnostics };
 }
 
 // In-App Reader: sanitized readable text, RAM only, XSS-safe (text only).

@@ -141,7 +141,7 @@ test("routes fail closed, overlay queues, UI trace/pills, zero localStorage", as
   assert.ok(!app.includes('finish("Browser task done. Result: "'));
   assert.match(app, /runBrowserAgentLoop/);
   assert.match(app, /View trace/);
-  assert.match(app, /browser-step-pills/);
+  assert.match(app, /cloud-status-pill/); // one compact pill replaces step pills
   assert.match(app, /Approve &amp; continue/);
   assert.ok(!/localStorage/.test(fs.readFileSync("browser-agent.js", "utf8")));
   const ws = fs.readFileSync("workspaces.js", "utf8");

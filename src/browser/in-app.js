@@ -5,7 +5,7 @@
 // option, never the primary instruction and never "tap to continue".
 // Interactive click/type needs a live driver; offline it falls back
 // honestly to public-fetch results. Rs 0, untrusted fencing upstream.
-import { decodeEntities, stripTags, isBotBlockedOrCaptcha }
+import { decodeEntities, stripTags, isBotBlockedOrCaptcha, deepLinkFor }
   from "./web-search.js";
 
 const clean = (v, n = 400) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -22,6 +22,30 @@ export const siteNameOf = u => {
 // Secondary-only external link: small, optional, never primary.
 export const secondaryLink = url => url && /^https:\/\//.test(url)
   ? { label: "Bahir kholna hai to ↗", url, secondary: true } : null;
+
+// Prominent guaranteed deep-link button (card footer), always present
+// for open/search goals. Secondary link above stays for compatibility.
+export const deepLinkButton = (site, query = "", url = "") => {
+  if (site || query) return deepLinkFor(site, query);
+  if (!url) return null;
+  const host = domainOf(url);
+  const key = ({ "youtube.com": "youtube", "en.wikipedia.org": "wikipedia",
+    "google.com": "google", "github.com": "github", "reddit.com": "reddit",
+    "amazon.in": "amazon", "flipkart.com": "flipkart",
+    "open.spotify.com": "spotify" })[host];
+  return key ? deepLinkFor(key, "") : { label: "Open " + siteNameOf(url) + " \u2197",
+    url, site: null, query: "", deepLink: true };
+};
+// ONE compact collapsible status pill; diagnostics only on tap/expand.
+export const compactStatus = (timeline = [], diagnostics = [], tier = "") => ({
+  label: "Cloud search \u00b7 " + Math.max(1, timeline.length || 1) + " steps",
+  tier: tier || null,
+  steps: timeline,
+  diagnostics: (diagnostics || []).map(d => ({ name: d.name || d.tier,
+    ok: Boolean(d.ok), status: d.status ?? null,
+    reason: String(d.reason || "").slice(0, 120), ms: d.ms ?? null,
+    count: d.count ?? 0 })),
+});
 
 const INTERACTIVE_RE = /\b(click|tap|press|fill|type into|type in|scroll|book|log ?in|sign in|submit the|select|control my|add to cart|checkout)\b/i;
 export const isInteractiveGoal = goal => INTERACTIVE_RE.test(String(goal || ""));
@@ -69,17 +93,14 @@ export function openResultText(preview, url) {
   const name = siteNameOf(url);
   if (!preview)
     return name + " NEXUS ke andar kholne ki koshish ki, lekin site ne " +
-      "cloud se page padhne nahi diya (bot block ya slow). Koi tap nahi " +
-      "chahiye tha, ye site ki taraf se roka gaya hai. Dusra kaam bolo, " +
-      "search karke jawab de dunga.";
-  const parts = [name + " NEXUS ke andar khul gaya. Page: " + preview.title];
-  if (preview.summary) parts.push(preview.summary);
-  if (preview.headings.length)
-    parts.push("Page par ye hai:\n" +
-      preview.headings.map((h, i) => (i + 1) + ". " + h).join("\n"));
-  parts.push("Bolo to isi page par search ya koi topic padhkar dunga, " +
-    "sab yahi NEXUS ke andar hoga.");
-  return parts.join("\n\n");
+      "cloud se page padhne nahi diya (bot block ya slow). Neeche " +
+      "Open " + name + " button ready hai, ya bolo to search karke " +
+      "jawab yahi de dunga.";
+  // Summary/headings live ONLY in the preview card below, never repeated
+  // in chat prose (duplicate meta-description clutter fix).
+  return name + " NEXUS ke andar khul gaya. Preview neeche hai, aur " +
+    "Open " + name + " button se seedha site/app bhi khul jayega. " +
+    "Bolo to isi par search ya koi topic padhkar dunga.";
 }
 
 export function interactiveOfflineText(foundText) {

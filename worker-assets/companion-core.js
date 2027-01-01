@@ -335,15 +335,17 @@ const OPEN_SITES = { wikipedia: "https://en.wikipedia.org/",
   github: "https://github.com/", chatgpt: "https://chatgpt.com/",
   linkedin: "https://www.linkedin.com/",
   instagram: "https://www.instagram.com/", x: "https://x.com/",
-  twitter: "https://x.com/", reddit: "https://www.reddit.com/" };
+  twitter: "https://x.com/", reddit: "https://www.reddit.com/",
+  amazon: "https://www.amazon.in/", flipkart: "https://www.flipkart.com/",
+  maps: "https://www.google.com/maps", spotify: "https://open.spotify.com/" };
 export function openLinkPlan(text) {
   const g = String(text || "").trim();
   if (!/\b(open|kholo|khol|visit|go to|launch|chalu|search|dhundho|dhoondo)\b/i.test(g))
     return null;
   const names = Object.keys(OPEN_SITES).join("|");
   let m = g.match(new RegExp(`\\b(${names})\\b[^.]*\\b(?:par|pe|mein|me)\\s+(.+?)\\s+(?:search|dhundho|dhoondo)(?:\\s+karo)?\\b`, "i"))
-    || g.match(/(?:open\s+)?(youtube|google|github|wikipedia)(?:\s+and)?\s+(?:search|find)\s+(.+)/i)
-    || g.match(/search\s+(.+?)\s+on\s+(youtube|google|github|wikipedia)/i);
+    || g.match(/(?:open\s+)?(youtube|google|github|wikipedia|reddit|amazon|flipkart|maps|spotify)(?:\s+and)?\s+(?:search|find)\s+(.+)/i)
+    || g.match(/search\s+(.+?)\s+on\s+(youtube|google|github|wikipedia|reddit|amazon|flipkart|maps|spotify)/i);
   let url = null;
   if (m) {
     const site = (OPEN_SITES[(m[1]||"").toLowerCase()] ? m[1] : m[2]).toLowerCase();
@@ -351,6 +353,11 @@ export function openLinkPlan(text) {
     url = site === "youtube" ? "https://www.youtube.com/results?search_query=" + q
       : site === "github" ? "https://github.com/search?q=" + q
       : site === "wikipedia" ? "https://en.wikipedia.org/wiki/Special:Search?search=" + q
+      : site === "reddit" ? "https://www.reddit.com/search/?q=" + q
+      : site === "amazon" ? "https://www.amazon.in/s?k=" + q
+      : site === "flipkart" ? "https://www.flipkart.com/search?q=" + q
+      : site === "maps" ? "https://www.google.com/maps/search/" + q
+      : site === "spotify" ? "https://open.spotify.com/search/" + q
       : "https://www.google.com/search?q=" + q;
   } else {
     const direct = (g.match(/https:\/\/[^\s)]+/) || [])[0];
@@ -454,4 +461,21 @@ export function browserLane(text) {
   if (/\b(click|tap|fill|type|scroll|book|log ?in|submit|select|press|control)\b/i.test(g))
     return { lane: "2", plan: null };
   return { lane: "1B", plan };
+}
+
+// YouTube inline player helpers: strict 11-char id, nocookie embed only.
+export const youtubeVideoId = url => {
+  const m = String(url || "").match(/(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/);
+  return m && /^[A-Za-z0-9_-]{11}$/.test(m[1]) ? m[1] : null;
+};
+export function youtubeVideosFrom(sources = [], text = "") {
+  const seen = new Set(), out = [];
+  const add = (url, title = "") => { const id = youtubeVideoId(url);
+    if (!id || seen.has(id)) return; seen.add(id);
+    out.push({ videoId: id, title: String(title || "YouTube video").slice(0, 160),
+      url: "https://www.youtube.com/watch?v=" + id,
+      embedUrl: "https://www.youtube-nocookie.com/embed/" + id }); };
+  for (const x of sources || []) add(x?.url, x?.title);
+  for (const u of String(text || "").match(/https?:\/\/[^\s)\]]+/g) || []) add(u);
+  return out.slice(0, 6);
 }

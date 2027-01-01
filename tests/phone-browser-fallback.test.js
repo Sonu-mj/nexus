@@ -41,7 +41,7 @@ test("worker offline browser task returns fallback, workspace shows state", () =
   const worker = readFileSync(new URL("../worker-single.js", import.meta.url), "utf8");
   assert.match(worker, /if \(!extOnline\) \{\s+const direct = await directDeviceFallback/);
   assert.match(worker, /laptopOnline, androidOnline/);
-  assert.match(worker, /Executed inside NEXUS \(cloud fetch \+ preview\), no tap required/);
+  assert.match(worker, /Executed inside NEXUS \(cloud fetch \+ preview\)/);
   const ws = readFileSync(new URL("../workspaces.js", import.meta.url), "utf8");
   assert.match(ws, /id="deviceState"/);
   assert.match(ws, /Browser task NEXUS ke andar cloud preview me chalega/);

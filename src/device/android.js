@@ -117,7 +117,9 @@ const SITES = { wikipedia: "https://en.wikipedia.org/", youtube: "https://www.yo
   google: "https://www.google.com/", github: "https://github.com/",
   chatgpt: "https://chatgpt.com/", linkedin: "https://www.linkedin.com/",
   instagram: "https://www.instagram.com/", x: "https://x.com/",
-  twitter: "https://x.com/", reddit: "https://www.reddit.com/" };
+  twitter: "https://x.com/", reddit: "https://www.reddit.com/",
+  amazon: "https://www.amazon.in/", flipkart: "https://www.flipkart.com/",
+  maps: "https://www.google.com/maps", spotify: "https://open.spotify.com/" };
 export function goalOpenUrl(goal) {
   const g = String(goal || "").trim();
   const direct = (g.match(/https:\/\/[^\s)]+/) || [])[0];
@@ -126,13 +128,18 @@ export function goalOpenUrl(goal) {
     g.match(/search\s+(.+?)\s+on\s+wikipedia/i);
   if (m) return "https://en.wikipedia.org/wiki/Special:Search?search=" +
     encodeURIComponent(m[1].trim());
-  m = g.match(/(?:open\s+)?(youtube|google|github)(?:\s+and)?\s+(?:search|find)\s+(.+)/i) ||
-    g.match(/search\s+(.+?)\s+on\s+(youtube|google|github)/i);
+  m = g.match(/(?:open\s+)?(youtube|google|github|reddit|amazon|flipkart|maps|spotify)(?:\s+and)?\s+(?:search|find)\s+(.+)/i) ||
+    g.match(/search\s+(.+?)\s+on\s+(youtube|google|github|reddit|amazon|flipkart|maps|spotify)/i);
   if (m) {
     const site = (m[2] && SITES[m[2].toLowerCase()] ? m[2] : m[1]).toLowerCase();
     const q = encodeURIComponent((SITES[m[1].toLowerCase()] ? m[2] : m[1]).trim());
     return site === "youtube" ? "https://www.youtube.com/results?search_query=" + q
       : site === "github" ? "https://github.com/search?q=" + q
+      : site === "reddit" ? "https://www.reddit.com/search/?q=" + q
+      : site === "amazon" ? "https://www.amazon.in/s?k=" + q
+      : site === "flipkart" ? "https://www.flipkart.com/search?q=" + q
+      : site === "maps" ? "https://www.google.com/maps/search/" + q
+      : site === "spotify" ? "https://open.spotify.com/search/" + q
       : "https://www.google.com/search?q=" + q;
   }
   m = g.match(/^(?:open|go to|visit)\s+([a-z0-9.-]+)(?:\s|$)/i);

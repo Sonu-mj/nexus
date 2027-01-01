@@ -1143,3 +1143,22 @@ URL bar, preview/result frame, step timeline, honest "Cloud preview"
 label offline, "Live driver" when driver online, never blank stage.
 Evidence: mocked tests/in-app-browser.test.js + updated fallback tests;
 full suite 561/561. Owner phone retry unverified.
+
+## YouTube search / grounding fix (2027-01-02, mocked; live pending deploy)
+Root cause: grounded search pinned gemini-3.5-flash-lite, which rejects
+the google_search tool, so Tier 1 always failed and fallbacks dead-ended
+with a bare unavailable message; open youtube duplicated meta description
+in prose + preview, 4 status pills, no deep-link button.
+Fix: native v1beta generateContent, tools google_search only, non-lite
+verified-free gemini-3.6-flash (3-flash-preview fallback), no
+responseMimeType json with search, groundingChunks + searchEntryPoint
+parsed, YouTube query "<q> YouTube channel latest videos". Parallel
+fallbacks Google News RSS + Wikipedia opensearch/summary + DDG Instant
+JSON + DDG lite; never bare dead-end (LLM synthesis note + deep link).
+Always deep-link button (youtube/wikipedia/google button-only/github/
+reddit/amazon/flipkart/maps/spotify), YouTube video cards with
+Play inside NEXUS nocookie embed (strict 11-char id), ONE compact
+collapsible Cloud search pill with per-tier diagnostics, no duplicate
+meta. GET /api/debug/search-health?q= behind 401 auth, tiers only.
+Evidence: mocked tests/youtube-search-fix.test.js (5). Owner phone
+retry unverified until deploy.

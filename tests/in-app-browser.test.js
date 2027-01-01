@@ -93,7 +93,7 @@ test("exact owner phrase: open youtube in browser -> in-app live, no tap", () =>
       "worker-assets/companion-core.js", "index.html"])
     assert.doesNotMatch(read(f), /tap karo|button par tap|Instant open link/i, f);
   // Cache bumped so installed PWA drops the stale shell; update reloads once.
-  assert.match(read("sw.js"), /nexus-shell-v25-live-browser/);
+  assert.match(read("sw.js"), /nexus-shell-v26-youtube-search/);
   assert.match(read("index.html"), /controllerchange/);
   assert.match(read("index.html"), /updateViaCache:"none"/);
 });

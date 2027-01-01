@@ -24,7 +24,7 @@ import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js"
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn, isSidepanelSearch, routeComposerPrompt, browserChatContext,
-  browserSnapshotAnswer, tabLeaseChip, openLinkPlan } from "./companion-core.js";
+  browserSnapshotAnswer, tabLeaseChip, openLinkPlan, youtubeVideosFrom } from "./companion-core.js";
 import { icon } from "./icons.js";
 // Perf: browser-agent.js (~26KB) and file-parser.js (~16KB) are only
 // needed on a browser task / file attach, never for first paint, so
@@ -299,8 +299,9 @@ function renderMessages(stick = false) {
       <button type="button" class="primary-btn" data-signin>Sign in</button></div></div>`;
     const body = m.role === "assistant"
       ? (m.text ? renderMarkdown(m.text) : `<span class="shimmer" aria-label="Working"></span>`) +
-        (m.statusText ? `<div class="msg-status"><span class="status-chip">${escapeHtml(m.statusText)}</span></div>` : "") +
-        (m.browserSteps?.length ? `<div class="browser-step-pills" aria-label="Browser steps">${m.browserSteps.map(x => `<span class="browser-step-pill is-${escapeHtml(x.status)}">${escapeHtml(x.label)}</span>`).join("")}</div>` : "") +
+        ((m.browserSteps?.length || m.diagnostics?.length) && m.status !== "working"
+          ? `<details class="cloud-status-pill"><summary>${escapeHtml(m.cloudStatus?.label || ("Cloud search \u00b7 " + Math.max(1, m.browserSteps?.length || 1) + " steps"))} \u25be</summary><div class="cloud-status-body">${(m.browserSteps || []).map(x => `<div>${escapeHtml(x.label)}</div>`).join("")}${(m.diagnostics || []).map(d => `<div class="fine">${escapeHtml(d.name || d.tier || "")}: ${d.ok ? "ok" : "fail"}${d.status ? " " + escapeHtml(String(d.status)) : ""} ${escapeHtml(d.reason || "")} ${d.ms != null ? escapeHtml(String(d.ms)) + "ms" : ""}</div>`).join("")}</div></details>`
+          : m.statusText ? `<div class="msg-status"><span class="status-chip">${escapeHtml(m.statusText)}</span></div>` : "") +
         (m.browserApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-browser-approve="${i}">Approve &amp; continue</button></div>` : "") +
         (m.browserTimeline?.length ? `<div class="browser-timeline">${m.browserTimeline.map(x => `<div>${escapeHtml(x)}</div>`).join("")}</div>` : "") +
         (m.androidApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-android-approve="${i}">Approve &amp; continue on phone</button></div>` : "") +
@@ -310,13 +311,16 @@ function renderMessages(stick = false) {
             <span class="live-browser-url">${escapeHtml(m.liveView.url || "NEXUS browser")}</span>
             <small>${escapeHtml(m.liveView.mode === "driver" ? "Live driver" : "Cloud preview")}</small></div>
           <div class="live-browser-frame">${m.preview
-            ? `<strong>${escapeHtml(m.preview.title || "")}</strong>${m.preview.summary ? `<p>${escapeHtml(m.preview.summary)}</p>` : ""}${m.preview.headings?.length ? `<ul>${m.preview.headings.map(h => `<li>${escapeHtml(h)}</li>`).join("")}</ul>` : ""}${m.preview.lines?.length ? m.preview.lines.map(l => `<p>${escapeHtml(l)}</p>`).join("") : ""}`
+            ? `<strong>${escapeHtml(m.preview.title || "")}</strong>${m.preview.summary ? `<p>${escapeHtml(m.preview.summary)}</p>` : ""}${m.preview.headings?.length ? `<ul>${m.preview.headings.map(h => `<li>${escapeHtml(h)}</li>`).join("")}</ul>` : ""}${m.preview.lines?.length ? m.preview.lines.filter(l => l !== m.preview.summary).map(l => `<p>${escapeHtml(l)}</p>`).join("") : ""}`
             : m.sources?.length
               ? m.sources.slice(0, 5).map(src => `<div class="live-browser-result"><strong>${escapeHtml(src.title || src.domain || "")}</strong><small>${escapeHtml(src.publisher || src.domain || "")}</small>${src.snippet ? `<p>${escapeHtml(src.snippet)}</p>` : ""}</div>`).join("")
               : `<div class="live-browser-loading"><span class="shimmer" aria-label="Loading page"></span><p>${escapeHtml(m.statusText || "Page load ho raha hai...")}</p></div>`}
           </div>
-          ${m.browserSteps?.length ? `<div class="live-browser-steps">${m.browserSteps.map(x => `<span class="browser-step-pill is-${escapeHtml(x.status)}">${escapeHtml(x.label)}</span>`).join("")}</div>` : ""}
+          ${m.deepLink?.url && /^https:\/\//.test(m.deepLink.url) ? `<div class="live-browser-footer"><a class="deep-link-btn" href="${escapeHtml(m.deepLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.deepLink.label || "Open \u2197")}</a></div>` : ""}
         </div>` : "") +
+        ((m.videos?.length || youtubeVideosFrom(m.sources, m.text).length)
+          ? `<div class="video-cards" aria-label="YouTube videos">${(m.videos?.length ? m.videos : youtubeVideosFrom(m.sources, m.text)).map(v => `<div class="video-card"><strong>${escapeHtml(v.title || "YouTube video")}</strong>${m.playingVideo === v.videoId && /^[A-Za-z0-9_-]{11}$/.test(v.videoId) ? `<iframe class="video-embed" src="https://www.youtube-nocookie.com/embed/${escapeHtml(v.videoId)}" title="${escapeHtml(v.title || "YouTube video")}" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>` : `<button type="button" class="quiet-btn" data-play-video="${i}:${escapeHtml(v.videoId)}">Play inside NEXUS</button>`}</div>`).join("")}</div>` : "") +
+        (!m.liveView && m.deepLink?.url && /^https:\/\//.test(m.deepLink.url) ? `<div class="msg-status"><a class="deep-link-btn" href="${escapeHtml(m.deepLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.deepLink.label || "Open \u2197")}</a></div>` : "") +
         (m.openLink?.url && /^https:\/\//.test(m.openLink.url) ? `<div class="msg-status"><a class="secondary-link" href="${escapeHtml(m.openLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.openLink.label || "Bahir kholna hai to \u2197")}</a></div>` : "") +
         (m.trace?.length ? `<details class="browser-trace"><summary>View trace</summary><pre>${escapeHtml(JSON.stringify(m.trace, null, 2).slice(0, 12000))}</pre></details>` : "") +
         ((m.meta?.usage || m.usage) ? `<div class="msg-usage fine">${escapeHtml(m.meta?.model || m.model || "")} ${m.meta?.latencyMs ? Math.round(m.meta.latencyMs) + "ms - " : ""}${(m.meta?.usage || m.usage).inputTokens} in - ${(m.meta?.usage || m.usage).outputTokens} out${(m.meta?.usage || m.usage).accuracy === "estimated" ? " ~est" : ""}</div>` : "")
@@ -348,6 +352,11 @@ function renderMessages(stick = false) {
     const [mi, si] = b.dataset.readSource.split(":").map(Number);
     const src = msgs[mi]?.sources?.[si]; if (!src?.url) return;
     openReader(src);
+  });
+  messagesEl.querySelectorAll("[data-play-video]").forEach(b => b.onclick = () => {
+    const [mi, vid] = b.dataset.playVideo.split(":");
+    if (msgs[Number(mi)] && /^[A-Za-z0-9_-]{11}$/.test(vid || "")) {
+      msgs[Number(mi)].playingVideo = vid; renderMessages(true); }
   });
   messagesEl.querySelectorAll("[data-browser-approve]").forEach(b => b.onclick = () => {
     const m = msgs[Number(b.dataset.browserApprove)];
@@ -816,7 +825,7 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
         slot.browserSteps = routed.timeline || slot.browserSteps;
         slot.openLink = routed.openLink || null;
         slot.sources = routed.sources || null;
-        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
+        slot.preview = routed.preview || null; slot.deepLink = routed.deepLink || null; slot.videos = routed.videos || null; slot.diagnostics = routed.diagnostics || routed.status?.diagnostics || null; slot.cloudStatus = routed.status || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
         slot.status = routed.ok === false ? "error" : "done";
         slot.statusText = "NEXUS ke andar complete";
       } catch {
@@ -887,7 +896,7 @@ async function sendBrowserTask(goal) {
         slot.text = routed.text || routed.note || "Done.";
         slot.browserSteps = routed.timeline || [];
         slot.openLink = routed.openLink || null; slot.sources = routed.sources || null;
-        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
+        slot.preview = routed.preview || null; slot.deepLink = routed.deepLink || null; slot.videos = routed.videos || null; slot.diagnostics = routed.diagnostics || routed.status?.diagnostics || null; slot.cloudStatus = routed.status || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
         slot.androidApproval = routed.pausedPlan
           ? { goal, pausedPlan: routed.pausedPlan } : null;
         slot.status = routed.ok === false && routed.outcome === "failed"
@@ -910,7 +919,7 @@ async function sendBrowserTask(goal) {
         slot.browserSteps = routed.timeline || [];
         slot.openLink = routed.openLink || null;
         slot.sources = routed.sources || null;
-        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
+        slot.preview = routed.preview || null; slot.deepLink = routed.deepLink || null; slot.videos = routed.videos || null; slot.diagnostics = routed.diagnostics || routed.status?.diagnostics || null; slot.cloudStatus = routed.status || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
         slot.status = routed.ok === false ? "error" : "done";
         slot.statusText = "NEXUS ke andar complete";
       } catch (e) {

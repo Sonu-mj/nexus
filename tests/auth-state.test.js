@@ -66,7 +66,7 @@ test('auth UI contract: checking gate, one transition rerenders all, badge hones
   assert.match(app, /liveHistoryInFlight/); // coalesced history loads
   assert.match(ws, /Checking your live NEXUS session/);
   assert.match(ws, /engineSessionRetry/);
-  assert.match(sw, /nexus-shell-v25-live-browser/);
+  assert.match(sw, /nexus-shell-v26-youtube-search/);
   // Worker assets must byte-match sources (same-origin deploy surface).
   for (const f of ['app.js', 'api.js', 'workspaces.js', 'index.html', 'sw.js', 'styles.css'])
     assert.deepEqual(readFileSync('worker-assets/' + f), readFileSync(f), f);

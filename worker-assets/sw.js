@@ -3,7 +3,7 @@
 // /models and every other path are network-only, so private authenticated
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
-const CACHE = "nexus-shell-v25-live-browser";
+const CACHE = "nexus-shell-v26-youtube-search";
 // Precache only the boot-critical shell. Lazy/heavy assets
 // (workspaces.js, browser-agent.js, file-parser.js, studio/*) are NOT
 // precached: they dynamic-import on first use and runtime-cache then

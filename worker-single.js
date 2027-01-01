@@ -33,8 +33,8 @@ import { compilePrompt } from "./src/agent/prompt-compiler.js";
 import { BROWSER_PRIMITIVES, classifyBrowserAction, isForbiddenSelfUrl, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
 import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
 import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
-import { zeroCaptchaSearch, readWebPage, isBotBlockedOrCaptcha, isGoogleSearchUrl, extractSearchQuery } from "./src/browser/web-search.js";
-import { fetchPagePreview, openResultText, inAppTimeline, secondaryLink, isInteractiveGoal, interactiveOfflineText, siteNameOf } from "./src/browser/in-app.js";
+import { zeroCaptchaSearch, readWebPage, isBotBlockedOrCaptcha, isGoogleSearchUrl, extractSearchQuery, searchHealth, deepLinkFor } from "./src/browser/web-search.js";
+import { fetchPagePreview, openResultText, inAppTimeline, secondaryLink, deepLinkButton, compactStatus, isInteractiveGoal, interactiveOfflineText, siteNameOf } from "./src/browser/in-app.js";
 import { executionProtocolDescriptor, planExecution, evaluateMcpServer, workerAdvertisementFromDevice } from "./src/execution/protocol.js";
 import { sanitizeValidationReport, validationSummary } from "./src/validation/device-validation.js";
 const browserApprovals = new ApprovalLedger();
@@ -1518,17 +1518,20 @@ async function directDeviceFallback(env, goal) {
   const interactive = isInteractiveGoal(goal);
   if (plan.kind === "in_app_open" && !interactive) {
     const preview = await fetchPagePreview({ url: plan.url });
-    return { route: "direct", ok: Boolean(preview), url: plan.url,
+    const timeline = inAppTimeline("open", siteNameOf(plan.url));
+    return { route: "direct", ok: true, url: plan.url,
       laptopOffline: true, inApp: true, preview,
       text: openResultText(preview, plan.url),
       openLink: secondaryLink(plan.url),
-      note: "Executed inside NEXUS (cloud fetch + preview), no tap required",
-      timeline: inAppTimeline("open", siteNameOf(plan.url)) };
+      deepLink: deepLinkButton(null, "", plan.url),
+      status: compactStatus(timeline, [], "cloud-preview"),
+      note: "Executed inside NEXUS (cloud fetch + preview)",
+      timeline };
   }
   // Wikipedia via official api/rest_v1/page/summary inside web-search;
   // sources fenced as <untrusted_webpage> before synthesis.
   const found = await zeroCaptchaSearch({ goal, apiKey: env.GEMINI_API_KEY,
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-3.6-flash",
     synthesize: async (query, fenced) => {
       const r = await modelChat(env, [{ role: "user", content:
         "Answer crisply in the user language using ONLY these sources. " +
@@ -1536,16 +1539,20 @@ async function directDeviceFallback(env, goal) {
         { taskType: "fast", skipCache: true });
       return r.ok ? r.text : "";
     } });
+  const timeline = inAppTimeline(interactive ? "interactive_offline" : "search",
+    found.query);
   return { route: "direct", ok: found.ok, url: plan.url, laptopOffline: true,
     inApp: true,
     text: interactive ? interactiveOfflineText(found.text) : found.text,
-    sources: found.sources, query: found.query, tier: found.tier,
-    latencyMs: found.latencyMs,
+    sources: found.sources, videos: found.videos || [], query: found.query,
+    site: found.site, tier: found.tier, degraded: Boolean(found.degraded),
+    latencyMs: found.latencyMs, diagnostics: found.diagnostics || [],
+    status: compactStatus(timeline, found.diagnostics || [], found.tier),
+    deepLink: found.deepLink || deepLinkFor(found.site, found.query),
     openLink: secondaryLink(found.sources?.[0]?.url || plan.url),
     note: "Executed inside NEXUS (zero-CAPTCHA cloud search " +
-      (found.tier || "none") + "), no tap required",
-    timeline: inAppTimeline(interactive ? "interactive_offline" : "search",
-      found.query) };
+      (found.tier || "none") + ")",
+    timeline };
 }
 async function unifiedRoute(env, { goal, origin, explicitTarget } = {}) {
   const devices = await listDevices(env);
@@ -5292,8 +5299,13 @@ export default {
       }
       if (seg[1] === "web" && seg[2] === "search" && request.method === "POST") {
         const found = await zeroCaptchaSearch({ goal: String(body.goal || body.query || ""),
-          apiKey: env.GEMINI_API_KEY, model: "gemini-3.5-flash-lite" });
+          apiKey: env.GEMINI_API_KEY, model: "gemini-3.6-flash" });
         return json(request, { ok: found.ok, ...found });
+      }
+      if (seg[1] === "debug" && seg[2] === "search-health" && request.method === "GET") {
+        const health = await searchHealth({ query: url.searchParams.get("q") || "carryminati",
+          apiKey: env.GEMINI_API_KEY, model: "gemini-3.6-flash" });
+        return json(request, { ok: health.ok, query: health.query, tiers: health.tiers });
       }
       // ---- Android companion + unified device router (owner, fail-closed)
       if (seg[1] === "android" || (seg[1] === "device" && seg[2] === "route")) {

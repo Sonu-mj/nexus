@@ -804,3 +804,12 @@ html,body{height:var(--app-height,100dvh)}
 .live-browser-loading p{opacity:.7}
 .live-browser-steps{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-top:1px solid var(--line)}
 .live-cloud-preview{padding:14px;border:1px solid var(--line);border-radius:14px;margin:10px 0;max-height:420px;overflow:auto}
+
+.cloud-status-pill{display:inline-block;margin-top:8px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;max-width:100%}
+.cloud-status-pill summary{cursor:pointer;list-style:none}
+.cloud-status-body{padding:6px 2px;display:grid;gap:3px}
+.live-browser-footer{padding:10px 12px;border-top:1px solid var(--line)}
+.deep-link-btn{display:inline-block;background:var(--text);color:var(--bg,#fff);border-radius:999px;padding:9px 16px;font-weight:600;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
+.video-cards{display:grid;gap:8px;margin:10px 0;max-width:100%}
+.video-card{border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:grid;gap:8px;max-width:100%}
+.video-embed{width:100%;aspect-ratio:16/9;border:0;border-radius:10px;max-width:100%}
