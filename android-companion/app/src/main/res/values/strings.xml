@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NEXUS Companion</string>
+    <string name="accessibility_label">NEXUS device driver</string>
+    <string name="accessibility_description">Lets your paired NEXUS cloud session see the current screen structure and tap, type and scroll for you, only while you keep the driver connected. Blocked apps (banking, authenticators, password managers) are never read or controlled. Press Volume Down at any time to stop the driver instantly.</string>
+    <string name="notification_channel_name">NEXUS driver</string>
+    <string name="notification_title">NEXUS driver connected</string>
+    <string name="notification_text">Your paired NEXUS session can control this device. Volume Down stops it instantly.</string>
+</resources>

@@ -761,3 +761,11 @@ html,body{height:var(--app-height,100dvh)}
 .browser-timeline{font-size:13px;line-height:1.7;opacity:.92;margin:6px 0;overflow-wrap:anywhere}
 .tab-lease-chip{flex-wrap:wrap;max-width:100%}
 @media(max-width:480px){.tab-lease-chip{font-size:12px}.lease-title{max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+/* Android Companion card: 390x844 safe, no horizontal overflow */
+.android-card{max-width:100%;overflow-wrap:anywhere;box-sizing:border-box}
+.android-card label{display:block;margin-top:10px}
+.android-card select,.android-card textarea{width:100%;max-width:100%;
+  box-sizing:border-box;margin-top:4px;font:inherit}
+.android-card textarea{font-family:ui-monospace,monospace;font-size:12px}
+.android-card .list{margin-top:8px}
+@media(max-width:430px){.android-card .row.between{flex-wrap:wrap;gap:6px}}

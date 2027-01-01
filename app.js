@@ -271,6 +271,8 @@ function renderMessages(stick = false) {
         (m.browserSteps?.length ? `<div class="browser-step-pills" aria-label="Browser steps">${m.browserSteps.map(x => `<span class="browser-step-pill is-${escapeHtml(x.status)}">${escapeHtml(x.label)}</span>`).join("")}</div>` : "") +
         (m.browserApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-browser-approve="${i}">Approve &amp; continue</button></div>` : "") +
         (m.browserTimeline?.length ? `<div class="browser-timeline">${m.browserTimeline.map(x => `<div>${escapeHtml(x)}</div>`).join("")}</div>` : "") +
+        (m.androidApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-android-approve="${i}">Approve &amp; continue on phone</button></div>` : "") +
+        (m.openLink?.url && /^https:\/\//.test(m.openLink.url) ? `<div class="msg-status"><a class="primary-btn" href="${escapeHtml(m.openLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.openLink.label || "Open Link")}</a></div>` : "") +
         (m.trace?.length ? `<details class="browser-trace"><summary>View trace</summary><pre>${escapeHtml(JSON.stringify(m.trace, null, 2).slice(0, 12000))}</pre></details>` : "") +
         ((m.meta?.usage || m.usage) ? `<div class="msg-usage fine">${escapeHtml(m.meta?.model || m.model || "")} ${m.meta?.latencyMs ? Math.round(m.meta.latencyMs) + "ms - " : ""}${(m.meta?.usage || m.usage).inputTokens} in - ${(m.meta?.usage || m.usage).outputTokens} out${(m.meta?.usage || m.usage).accuracy === "estimated" ? " ~est" : ""}</div>` : "")
       : escapeHtml(m.text).replace(/\n/g, "<br>");
@@ -300,6 +302,27 @@ function renderMessages(stick = false) {
   messagesEl.querySelectorAll("[data-browser-approve]").forEach(b => b.onclick = () => {
     const m = msgs[Number(b.dataset.browserApprove)];
     if (m?.browserApproval) resumeBrowserTask(m);
+  });
+  messagesEl.querySelectorAll("[data-android-approve]").forEach(b => b.onclick = async () => {
+    const m = msgs[Number(b.dataset.androidApprove)];
+    if (!m?.androidApproval) return;
+    const pending = m.androidApproval; m.androidApproval = null;
+    m.status = "working"; m.statusText = "Android companion working...";
+    renderMessages(true);
+    try {
+      const routed = await live.deviceRoute({ goal: pending.goal,
+        origin: "mobile", approvedPlan: pending.pausedPlan });
+      m.text = routed.text || "Done.";
+      m.browserSteps = [...(m.browserSteps || []), ...(routed.timeline || [])];
+      m.openLink = routed.openLink || m.openLink;
+      m.androidApproval = routed.pausedPlan
+        ? { goal: pending.goal, pausedPlan: routed.pausedPlan } : null;
+      m.status = "done"; m.statusText = "Android companion";
+    } catch (e) {
+      m.text = "Phone step failed: " + e.message;
+      m.status = "error"; m.statusText = "";
+    }
+    renderMessages(true);
   });
   messagesEl.querySelectorAll("[data-timing]").forEach(b => b.onclick = () => {
     const msg = b.closest(".msg");
@@ -769,6 +792,30 @@ async function sendBrowserTask(goal) {
     renderMessages(true); return;
   }
   await refreshActiveTab().catch(() => null);
+  // Phone origin: unified router prefers the Android companion (works with
+  // the laptop off), then Chrome, then direct-fetch + Open Link. Desktop
+  // and side panel keep the native Chrome loop below.
+  const phoneOrigin = !sidepanel &&
+    !(state.view === "browser" && state.mode === "split") &&
+    matchMedia("(max-width: 768px)").matches;
+  if (phoneOrigin) {
+    try {
+      const routed = await live.deviceRoute({ goal, origin: "mobile" });
+      if (routed.route !== "chrome") {
+        slot.text = routed.text || routed.note || "Done.";
+        slot.browserSteps = routed.timeline || [];
+        slot.openLink = routed.openLink || null;
+        slot.androidApproval = routed.pausedPlan
+          ? { goal, pausedPlan: routed.pausedPlan } : null;
+        slot.status = routed.ok === false && routed.outcome === "failed"
+          ? "error" : "done";
+        slot.statusText = routed.route === "android"
+          ? "Android companion" : "Direct web fallback";
+        renderMessages(true); renderRailHistory();
+        return;
+      }
+    } catch { /* router unavailable: fall through to Chrome loop */ }
+  }
   await runBrowserSlot(goal, slot);
 }
 

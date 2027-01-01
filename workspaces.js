@@ -39,6 +39,83 @@ const steps = items => `<ol class="steps">${items.map(([label, state, note]) => 
     <span class="step-state">${{ done: "Verified", active: "Working", pending: "Waiting", blocked: "Needs you" }[state]}</span>
   </li>`).join("")}</ol>`;
 
+
+// Android Companion card (Engine Room + My Space > Devices). RAM-only
+// pairing code, zero localStorage; server enforces auth on every call.
+const androidCardHtml = (state, hasSession) => {
+  const st = state.status;
+  const cfg = st?.config || {};
+  const devices = (st?.devices || []).filter(d => !d.revokedAt);
+  const online = Boolean(st?.online);
+  return `<div class="list-item android-card">
+    <div class="row between"><strong>Android Companion</strong>
+      <span class="status">${!hasSession ? "Sign in first"
+        : !st ? "Loading live status"
+        : online ? "Android · Driver v1 · Online" : "Android · Driver v1 · Offline"}</span></div>
+    <small>Phone control for Chrome and apps, even when the laptop is off.
+    Protected apps (banking, UPI, password managers) always pause for you.</small>
+    ${state.pair ? `<p class="fine"><strong>Pairing code: ${escapeHtml(state.pair.code)}</strong>
+      - single-use, expires in 5 minutes.</p>
+      <div class="task-actions"><a class="primary-btn"
+        href="${escapeHtml(state.pair.deepLink)}">Open pairing link on phone</a></div>
+      <small>Or type the code in the NEXUS Companion app.</small>`
+    : `<div class="task-actions"><button class="primary-btn" data-android-pair
+        ${!hasSession || state.busy ? "disabled" : ""}>
+        ${state.busy ? "Generating..." : "Pair Android Phone"}</button></div>`}
+    ${devices.length ? `<div class="list">${devices.map(d => `
+      <div class="list-item row between"><span><strong>${escapeHtml(d.name)}</strong>
+      <small>${d.online ? "Online" : "Offline"}${d.lastSeenAt ? " - last seen " + escapeHtml(d.lastSeenAt) : ""}</small></span>
+      <button class="quiet-btn" data-android-revoke="${escapeHtml(d.id)}">Revoke</button></div>`).join("")}</div>`
+    : `<small>No Android phone paired yet.</small>`}
+    <label class="fine">Execution mode
+      <select data-android-mode ${!hasSession || !st ? "disabled" : ""}>
+        <option value="guarded" ${cfg.approvalMode !== "full_auto" ? "selected" : ""}>Guarded - approve taps/types</option>
+        <option value="full_auto" ${cfg.approvalMode === "full_auto" ? "selected" : ""}>Full Auto</option>
+      </select></label>
+    <label class="fine">Protected apps (one package per line, never read or tapped)
+      <textarea data-android-blocked rows="4" ${!hasSession || !st ? "disabled" : ""}
+        >${escapeHtml((cfg.blockedPackages || []).join("\n"))}</textarea></label>
+    <div class="task-actions"><button class="quiet-btn" data-android-save
+      ${!hasSession || !st || state.busy ? "disabled" : ""}>Save Android policy</button></div>
+    ${state.error ? `<p class="fine">${escapeHtml(state.error)}</p>` : ""}
+  </div>`;
+};
+const bindAndroidCard = (root, live, state, rerender) => {
+  const load = async () => {
+    try { state.status = await live.androidStatus(); state.error = ""; }
+    catch (e) { state.error = "Android status failed: " + e.message; }
+    rerender();
+  };
+  root.querySelector("[data-android-pair]")?.addEventListener("click", async () => {
+    state.busy = true; state.error = ""; rerender();
+    try {
+      state.pair = await live.androidPairStart();
+      setTimeout(() => { state.pair = null; rerender(); }, 5 * 60_000);
+    } catch (e) { state.error = "Pairing failed: " + e.message; }
+    state.busy = false; rerender();
+  });
+  root.querySelectorAll("[data-android-revoke]").forEach(b =>
+    b.addEventListener("click", async () => {
+      state.busy = true; rerender();
+      try { await live.androidRevoke(b.dataset.androidRevoke); await load(); }
+      catch (e) { state.error = "Revoke failed: " + e.message; }
+      state.busy = false; rerender();
+    }));
+  root.querySelector("[data-android-save]")?.addEventListener("click", async () => {
+    const mode = root.querySelector("[data-android-mode]")?.value;
+    const blocked = (root.querySelector("[data-android-blocked]")?.value || "")
+      .split(/\s+/).map(x => x.trim()).filter(Boolean);
+    state.busy = true; state.error = ""; rerender();
+    try {
+      const r = await live.androidConfigSave(
+        { approvalMode: mode, blockedPackages: blocked });
+      if (state.status) state.status.config = r.config;
+    } catch (e) { state.error = "Policy save failed: " + e.message; }
+    state.busy = false; rerender();
+  });
+  return load;
+};
+
 // home/chat shell workspaces are registered by app.js so this module
 // (the heavy workspace renderers) can lazy-load after first paint.
 registerWorkspace({
@@ -631,6 +708,8 @@ registerWorkspace({
     let pushState = null, pairState = null, sessionRows = [];
     // Chrome-extension device token: RAM only, shown once, never stored.
     let extToken = "", extPairBusy = false, extPairError = "";
+    const androidState = { status: null, pair: null, busy: false, error: "" };
+    let androidLoaded = false;
     let chatStorage = null, flushResult = null;
     // Autopilot state is RAM-only, zero-local: null = not loaded yet.
     let autopilotJobs = null, autopilotRuns = null;
@@ -884,7 +963,12 @@ registerWorkspace({
       if (id === "devices") {
         const supported = ctx.pushSupported ? ctx.pushSupported() : false;
         const on = Boolean(pushState?.thisDevice);
-        return `<div class="list-item">
+        if (ctx.hasSession() && !androidLoaded) {
+          androidLoaded = true;
+          queueMicrotask(() => bindAndroidCard(list, ctx.live, androidState,
+            renderRows)());
+        }
+        return androidCardHtml(androidState, ctx.hasSession()) + `<div class="list-item">
             <strong>Update Chrome extension (one click)</strong>
             <small>No more wrong-folder extracts or re-pairing. The updater
             always installs into the fixed folder
@@ -1364,6 +1448,7 @@ registerWorkspace({
         studio.openStudio(b.dataset.openStudio);
       });
       bindFlows();
+      bindAndroidCard(list, ctx.live, androidState, renderRows);
       list.querySelectorAll("[data-row]").forEach(b => b.onclick = () => {
         openRow = openRow === b.dataset.row ? "" : b.dataset.row; renderRows();
       });
@@ -1929,6 +2014,7 @@ const ENGINE_GROUPS = [
   ]],
   ["Infrastructure", [
     ["infra", "Infrastructure", "Worker, D1, Drive backup and devices"],
+    ["android", "Android Companion", "Phone driver, pairing, protected apps, execution mode"],
     ["security", "Security", "Sessions, permissions and step-up rules", true],
     ["audit", "Audit log", "Who did what, with evidence", true],
     ["emergency", "Emergency controls", "Stop execution without losing state", true]
@@ -1936,7 +2022,7 @@ const ENGINE_GROUPS = [
 ];
 const ENGINE_ROWS = {
   overview: [["Companion", "Loading live telemetry"], ["Operating cost", "Rs 0"], ["Needs attention", "Unknown until loaded"]],
-  future: [["Voice companion", "Future - not built"], ["Android companion app", "Future - PWA is interface only"],
+  future: [["Voice companion", "Future - not built"], ["Android companion app", "Built - pair in Android Companion"],
     ["More free providers", "Deferred by user"], ["Cloud browser capacity", "Optional, never a dependency"],
     ["Production companion UI", "After prototype approval"]],
   providers: [["Gemini", "Connected - free"], ["Groq", "Connected - free"],
@@ -1956,6 +2042,7 @@ const ENGINE_ROWS = {
     ["Time saved", "Measured vs estimated, labelled"], ["Safe optimisation", "Low risk auto, rest approval"]],
   learning: [["Corrections", "Latest explicit wins"], ["Approvals", "One-time, scoped"],
     ["Rejections", "Remembered"], ["Secrets", "Never learned or stored"]],
+  android: [["Android Companion", "Loading live status"]],
   infra: [["Cloudflare Worker", "Free plan, Rs 0"], ["D1 database", "Bound, persistent"],
     ["Drive backup", "Encrypted, restore tested"], ["Chrome extension", "v1.4.1 paired"]],
   security: [["Admin session", "Revocable, hash-only storage"], ["Step-up", "Required for security actions"],
@@ -2029,6 +2116,7 @@ registerWorkspace({
     let theme = "light"; // RAM only, zero-local
     let stopped = false;
     let routerData = null; // live /api/router/settings payload
+    const androidState = { status: null, pair: null, busy: false, error: "" };
     let telemetry = null; // live /api/engine/telemetry payload
     el.innerHTML = `<div class="workspace engine" data-theme="${theme}">
       ${head("Engine Room", "Operations", "Live provider, routing and infrastructure controls. Rs 0 guard always on.", "Authenticated session", "is-done", ctx.hasSession())}
@@ -2306,6 +2394,15 @@ registerWorkspace({
       if (id === "improvement") return renderImprovement();
       if (id === "usage") { renderUsage(); loadUsage(); return; }
       if (id === "optimization") return renderOptimization();
+      if (id === "android") {
+        pane.innerHTML = `<h2>Android Companion</h2>
+          <p class="lede">Phone control for Chrome and apps, even when the laptop is off. Rs 0, protected apps pause for you.</p>
+          ${androidCardHtml(androidState, true)}`;
+        const load = bindAndroidCard(pane, ctx.live, androidState,
+          () => show("android"));
+        if (!androidState.status && !androidState.busy) load();
+        return;
+      }
       const emergency = id === "emergency" ? `
         <div class="result-card emergency-card">
           <strong>${stopped ? "Execution stop requested" : "Execution running"}</strong>

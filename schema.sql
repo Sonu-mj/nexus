@@ -92,3 +92,8 @@ CREATE TABLE IF NOT EXISTS google_docs(id TEXT PRIMARY KEY,title TEXT,created_at
 -- ALTER TABLE conversations ADD COLUMN deleted_at TEXT;
 CREATE TABLE IF NOT EXISTS chat_drive_manifest(id INTEGER PRIMARY KEY,file_id TEXT,checksum TEXT,revision INTEGER,updated_at TEXT);
 CREATE TABLE IF NOT EXISTS drive_queue(id TEXT PRIMARY KEY,op TEXT,payload TEXT,status TEXT,attempts INTEGER,last_error TEXT,next_retry_at TEXT,dedupe_key TEXT UNIQUE,created_at TEXT,updated_at TEXT);
+
+-- Android companion: hash-only single-use pairing codes + live policy.
+-- Device tokens live hashed in devices (kind='android-companion').
+CREATE TABLE IF NOT EXISTS android_pair_codes(id TEXT PRIMARY KEY,code_hash TEXT,attempts INTEGER,expires_at TEXT,consumed_at TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS android_policy(id INTEGER PRIMARY KEY,config TEXT,updated_at TEXT);

@@ -248,11 +248,18 @@ export function proactiveSuggestions(input = {}, now = Date.now()) {
   return out.slice(0, 20);
 }
 
-// ---- Devices: Android PWA is an interface, Chrome extension executes.
+// ---- Devices: Android PWA is an interface; Chrome extension and the
+// Android companion APK (accessibility driver over WebSocket) execute.
 export const BROWSER_CAPS = ["dom", "accessibility", "screenshot", "click", "type", "scroll", "navigate", "extract"];
+export const ANDROID_CAPS = ["android", "accessibility", "overlay", "launch", "navigate", "click", "type", "scroll"];
 export function normalizeDevice(kind, capabilities) {
   const k = String(kind || "chrome-extension").toLowerCase();
   const caps = Array.isArray(capabilities) ? capabilities.map(String) : [];
+  if (k.includes("android-companion") || k === "android")
+    return { kind: "android-companion", deviceType: "android",
+      capabilities: [...new Set(caps.filter((c) => ANDROID_CAPS.includes(c)).concat(ANDROID_CAPS))],
+      interfaceOnly: false, browserExecution: false, androidExecution: true,
+      note: "Android companion APK executes allowlisted accessibility primitives over WebSocket; works when the laptop is off. Protected apps pause for human takeover." };
   if (k.includes("android") || k.includes("pwa"))
     return { kind: "android-pwa", capabilities: [...new Set(caps.filter((c) => ["chat", "approve", "view", "notify"].includes(c)).concat(["chat", "approve", "view"]))],
       interfaceOnly: true, browserExecution: false,

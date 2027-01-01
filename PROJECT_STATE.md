@@ -23,6 +23,27 @@ extension, pin side panel, live Wikipedia search unverified.
 
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Android companion APK + unified device router (mocked; owner install pending)
+Frozen thin-shell Kotlin APK (android-companion/, minSdk 26 targetSdk 35)
+built only by GitHub Actions (.github/workflows/build-android-apk.yml,
+artifact nexus-companion-v1.apk, optional signed release from secrets).
+Worker: 5-minute single-use 6-char pairing (HMAC hash-only, attempt cap,
+rate limit), hashed revocable device token, live JSON policy
+(GET/PATCH /api/android/config, guarded|full_auto, blocked packages,
+maxTreeNodes 80), DELETE /api/android/devices/:id + phone self-revoke,
+unified GET /api/device/ws?device=chrome|android over NEXUS_BRAIN with
+per-device command RPC, 3-tier router (Android phone-first -> Chrome ->
+direct-fetch + Open Link chip, never hangs), bounded 12-step Android
+agent loop with <untrusted_screen_tree> fencing, password redaction,
+blocked-package HUMAN_TAKEOVER_REQUIRED, guarded approval pause/resume,
+step timeline + clean prose (zero raw JSON). Engine Room -> Android
+Companion and My Space -> Devices card (pair, protected apps, mode,
+revoke). Phone stores only the device token in EncryptedSharedPreferences;
+NEXUS opens via Custom Tab, never WebView OAuth. Evidence: mocked
+tests/android-companion.test.js 6/6, Kotlin unit tests 14/14 local
+kotlinc (full Gradle/lint/APK proof is the first CI run), owner phone
+install + live control unverified. See ANDROID.md.
+
 ## 1 Jan 2027 Self-snapshot + raw JSON dump fix (mocked; owner reload pending)
 Root causes: fallbackBrowserSynthesis in browser-agent.js printed page
 text verbatim, and a truncated/double-encoded snapshot JSON landed in
