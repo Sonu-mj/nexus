@@ -109,13 +109,23 @@ chrome.storage.local.get(["updateInfo"]).then(({ updateInfo }) => {
     }; }
 })();
 
-// v2.1.0: side panel is the Auto-Browse control surface.
-$("opensidepanel").onclick = async () => {
-  try {
-    const win = await chrome.windows.getCurrent();
-    await chrome.sidePanel.open({ windowId: win.id });
-    window.close();
-  } catch (e) { out("Side panel unavailable in this Chrome: " + String(e.message || e)); }
+// Side panel is the Auto-Browse control surface. Chrome requires the
+// user gesture for sidePanel.open(), and any await before the call can
+// expire it, so cache the window id at popup load and open synchronously
+// inside the click handler.
+let cachedWindowId = null;
+chrome.windows.getCurrent().then(win => { cachedWindowId = win?.id ?? null; })
+  .catch(() => { cachedWindowId = null; });
+$("opensidepanel").onclick = () => {
+  if (cachedWindowId == null) {
+    out("Side panel window not ready yet. Click Open Side Panel again.");
+    chrome.windows.getCurrent().then(win => { cachedWindowId = win?.id ?? null; })
+      .catch(() => {});
+    return;
+  }
+  chrome.sidePanel.open({ windowId: cachedWindowId })
+    .then(() => window.close())
+    .catch(e => out("Side panel unavailable in this Chrome: " + String(e.message || e)));
 };
 
 $("opennexus").onclick = () =>

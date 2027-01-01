@@ -1,3 +1,14 @@
+## Browser-open fix (2027-01-01, mocked; owner reload pending)
+Root causes: popup awaited chrome.windows.getCurrent() before
+sidePanel.open(), expiring the user gesture; + Browser task only armed
+composer mode/prefix without opening the browser workspace; Clear mode
+left the "Browser task: " prefix. Fix: cached windowId at popup load +
+synchronous sidePanel.open in click handler, chip opens ctx browser
+workspace (non-sidepanel), clear/toggle strips chip prefix keeping user
+text. Extension v2.5.1 signed, SW v23. Evidence:
+tests/browser-open.test.js 3/3 mocked. Owner: reload extension v2.5.1,
+refresh NEXUS, retry Open Side Panel / + Browser task.
+
 ## Chrome Auto-Browse Gemini-style (2027-01-01, mocked)
 Side-panel-first: cyan NEXUS tab group lease (new/reused tab, current tab
 for page goals), atomic navigate+inject+overlay+snapshot (5s readiness,

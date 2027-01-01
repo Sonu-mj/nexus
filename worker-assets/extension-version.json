@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "v2.5.0: Gemini-style side-panel auto-browse, NEXUS tab group, gradient overlay, active-tab context bar, self-target ban. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  "notes": "v2.5.1: side-panel open gesture fix, + Browser task opens workspace, clear-mode prefix fix, Gemini-style auto-browse. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2027-01-01",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.5.0",
+  "actionLibraryVersion": "2.5.1",
   "files": [
     "manifest.json",
     "background.js",
@@ -37,6 +37,6 @@
     "http://*/*",
     "https://*/*"
   ],
-  "sha256": "a384480421779c80eefe678843be7888c60eb012f66b00268622c88e82c753e4",
-  "signature": "0upCmUAlpsVM0IYX4cwSWPZlRxrbw6QZ/IE4hvjbEpi6NsXsbKJhxo6lM3+YWxj9RfC0dut9dxBgWNYzNlUvLg=="
+  "sha256": "52380cefbb23bfcb6151d774d497f8b9c456c9047baa256733fd571512ab2967",
+  "signature": "UbFAckgjVus9bd7vesxvjWtJilXCyrCFaCQU8pR4Ha7uiRZQofXS/QsLFZkHRz1ayu5fmgocyh4r1bw7g2nGvw=="
 }

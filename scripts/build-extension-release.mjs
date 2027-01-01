@@ -14,7 +14,7 @@ const zip = fs.readFileSync("chrome-extension/nexus-companion.zip");
 const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
 const release = { name: "NEXUS Companion", version: manifest.version,
   downloadUrl: "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  notes: "v" + manifest.version + ": Gemini-style side-panel auto-browse, NEXUS tab group, gradient overlay, active-tab context bar, self-target ban. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  notes: "v" + manifest.version + ": side-panel open gesture fix, + Browser task opens workspace, clear-mode prefix fix, Gemini-style auto-browse. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   releasedAt: new Date().toISOString().slice(0, 10), costRs: 0, channel: "workers-dev",
   protocolVersion: 2, actionLibraryVersion: manifest.version,
   files: EXPECTED_RELEASE_FILES, permissions: manifest.permissions || [],

@@ -547,6 +547,13 @@ function prefillComposer(text, mode = null) {
   setComposerMode(mode);
   autoGrow(); updateActionButton(); composerInput.focus();
 }
+const CHIP_PREFIXES = ["Browser task: ", "Research: ", "Build app: "];
+function clearComposerPrefix() {
+  const prefix = CHIP_PREFIXES.find(p => composerInput.value.startsWith(p));
+  if (!prefix) return;
+  composerInput.value = composerInput.value.slice(prefix.length);
+  autoGrow(); updateActionButton();
+}
 function setComposerMode(mode, opts = {}) {
   // Side panel default is Browser task; clearing the pill there is the
   // explicit chat choice and sticks until Browser task is picked again.
@@ -560,6 +567,7 @@ function setComposerMode(mode, opts = {}) {
   syncComposerTop();
   const clear = pill.querySelector("button");
   if (clear) clear.onclick = () => { state.deepMode = false;
+    clearComposerPrefix();
     setComposerMode(null, { explicitChat: sidepanel });
     if (sidepanel) noteEl.textContent =
       "Chat mode. Pick Browser task from + to act on the active tab again.";
@@ -917,8 +925,12 @@ composer.querySelectorAll("[data-chip-mode]").forEach(b =>
     plusMenu.hidden = true;
     const mode = b.dataset.chipMode;
     if (state.composerMode === mode) {
+      clearComposerPrefix();
       setComposerMode(null, { explicitChat: sidepanel }); render(); return; }
     prefillComposer(b.dataset.chipPrompt, mode);
+    // Browser task must visibly open the Live Browser Stage workspace,
+    // not only arm a composer mode/prefix (owner live bug 2027-01-01).
+    if (mode === "browser" && !sidepanel) ctx.open("browser");
   }));
 for (const input of Object.values(fileInputs))
   input.onchange = () => { addFiles(input.files); input.value = ""; };
