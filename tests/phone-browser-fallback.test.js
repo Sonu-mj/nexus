@@ -12,13 +12,13 @@ test("Hinglish open goals resolve to site URLs", () => {
     "https://www.youtube.com/results?search_query=lofi");
 });
 
-test("offline open goal becomes tappable phone link, never queue", () => {
+test("offline open goal executes in-app automatically, never queue/tap", () => {
   const plan = phoneFallbackPlan("YouTube kholo");
-  assert.equal(plan.kind, "open_link");
+  assert.equal(plan.kind, "in_app_open");
   assert.equal(plan.url, "https://www.youtube.com/");
   assert.match(plan.label, /Open Youtube \u2197/);
   assert.equal(plan.laptopOffline, true);
-  assert.match(plan.note, /Laptop offline/);
+  assert.match(plan.note, /koi tap nahi chahiye/);
 });
 
 test("offline read/search goal goes to cloud read", () => {
@@ -41,21 +41,21 @@ test("worker offline browser task returns fallback, workspace shows state", () =
   const worker = readFileSync(new URL("../worker-single.js", import.meta.url), "utf8");
   assert.match(worker, /if \(!extOnline\) \{\s+const direct = await directDeviceFallback/);
   assert.match(worker, /laptopOnline, androidOnline/);
-  assert.match(worker, /tappable phone open-link, never a silent queue/);
+  assert.match(worker, /Executed inside NEXUS \(cloud fetch \+ preview\), no tap required/);
   const ws = readFileSync(new URL("../workspaces.js", import.meta.url), "utf8");
   assert.match(ws, /id="deviceState"/);
-  assert.match(ws, /Laptop offline hai\. Browser task cloud se chalega/);
+  assert.match(ws, /Browser task NEXUS ke andar cloud preview me chalega/);
   const api = readFileSync(new URL("../api.js", import.meta.url), "utf8");
   assert.match(api, /browserStatus: \(\) => api\("\/api\/browser\/status"\)/);
 });
 
 import { openLinkPlan, routeComposerPrompt } from "../companion-core.js";
 
-test("phone open goal instant deterministic, zero model/network", () => {
+test("phone open goal routes to in-app auto execution, no tap button", () => {
   const t0 = performance.now();
   const route = routeComposerPrompt({ text: "YouTube kholo" });
   const ms = performance.now() - t0;
-  assert.equal(route.route, "open_link");
+  assert.equal(route.route, "cloud_open");
   assert.equal(route.openLink.url, "https://www.youtube.com/");
   assert.match(route.openLink.label, /Open Youtube \u2197/);
   assert.ok(ms < 50, "fast path took " + ms + "ms");
@@ -65,8 +65,7 @@ test("phone open goal instant deterministic, zero model/network", () => {
   assert.equal(routeComposerPrompt({ text: "chat: youtube kholo" }).route, "chat");
   assert.equal(routeComposerPrompt({ text: "YouTube kholo", sidepanel: true }).route, "browser");
   const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const handler = app.slice(app.indexOf('route.route === "open_link"'),
-    app.indexOf('route.route === "browser"'));
-  assert.doesNotMatch(handler, /fetch|deviceRoute|ensureSession|modelChat|send\(/);
-  assert.match(app, /target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(app, /button par tap|tap karo, phone par/);
+  assert.match(app, /class="secondary-link"/);
+  assert.doesNotMatch(app, /class="primary-btn" href="\$\{escapeHtml\(m\.openLink/);
 });

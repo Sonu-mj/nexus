@@ -176,6 +176,10 @@ registerWorkspace({
       <p class="fine" id="driverBadge">Checking driver...</p>
       <p class="fine" id="deviceState" aria-live="polite">Device check ho raha hai...</p>
       <div class="live-stage" id="liveStage">
+        <div class="live-browser-bar"><span class="live-dot" id="stageDot"></span>
+          <span class="live-browser-url" id="stageUrl">NEXUS browser</span>
+          <small id="stageMode">Cloud preview</small></div>
+        <div class="live-cloud-preview" id="cloudPreview" hidden></div>
         <div class="live-stage-view">
           <img id="stageImg" alt="Live laptop tab preview" hidden>
           <div class="live-stage-redacted" id="stageRedacted" hidden>
@@ -243,6 +247,29 @@ registerWorkspace({
       while (stepsEl.children.length > 30) stepsEl.firstChild.remove();
     };
     addEventListener("nexus-preview-frame", onFrame);
+    // Cloud execution frames: fetched preview/snapshot inside NEXUS,
+    // honest "Cloud preview" label; real driver frames above override.
+    addEventListener("nexus-cloud-preview", e => {
+      const d = e.detail || {};
+      const urlEl = el.querySelector("#stageUrl");
+      const modeEl = el.querySelector("#stageMode");
+      const box = el.querySelector("#cloudPreview");
+      if (!box) return;
+      if (urlEl) urlEl.textContent = d.url || "NEXUS browser";
+      if (modeEl) modeEl.textContent = d.mode === "driver" ? "Live driver" : "Cloud preview";
+      const esc = x => String(x || "").replace(/[&<>"']/g,
+        c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      box.hidden = false;
+      box.innerHTML = d.preview
+        ? `<strong>${esc(d.preview.title)}</strong>` +
+          (d.preview.summary ? `<p>${esc(d.preview.summary)}</p>` : "") +
+          (d.preview.headings?.length ? `<ul>${d.preview.headings.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "")
+        : d.sources?.length
+          ? d.sources.slice(0, 5).map(src => `<div class="live-browser-result"><strong>${esc(src.title || src.domain)}</strong><small>${esc(src.publisher || src.domain)}</small></div>`).join("")
+          : `<p>${esc(d.statusText || "Page load ho raha hai...")}</p>`;
+      statusEl.textContent = d.mode === "driver" ? "Live driver" : "Cloud preview - NEXUS ke andar chal raha hai";
+      pill.textContent = d.statusText || "Working...";
+    });
     const pillsEl = el.querySelector("#stagePills");
     addEventListener("nexus-browser-stage", e => {
       const d = e.detail || {};
@@ -282,7 +309,7 @@ registerWorkspace({
           ? "Laptop Chrome online hai. Browser task laptop par chalega."
           : r.androidOnline
             ? "Laptop offline hai. Task phone companion par chalega."
-            : "Laptop offline hai. Browser task cloud se chalega, ya link phone par khulega. Queue me nahi atkega.";
+            : "Laptop offline hai. Browser task NEXUS ke andar cloud preview me chalega, result yahi milega. Queue me nahi atkega.";
       }).catch(() => {});
       ctx.live.browserPreviewSubscribe()
         .then(r => { note.textContent = r.note || ""; })

@@ -1130,3 +1130,16 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Firefox package v0.2.0 gecko_android declared; permanent Android install
   needs AMO-signed package (listed/unlisted), unsigned bypass refused.
   OWNER-INSTALL.md one-page steps. No separate APK started.
+
+## In-app auto browser + live view (2027-01-02, mocked; live pending deploy)
+Owner order: no tap-to-open. Browser/open/search/read goals execute
+server-side inside NEXUS (cloud fetch/search/reader), result synthesized
+in chat with step timeline; external link small secondary only
+("Bahir kholna hai to"), never primary. Pure open fetches homepage
+title/summary/headings preview card, states opened inside NEXUS.
+Interactive click/type only with live driver; offline honest fallback
+to public-fetch result. Live browser view in chat + Browser workspace:
+URL bar, preview/result frame, step timeline, honest "Cloud preview"
+label offline, "Live driver" when driver online, never blank stage.
+Evidence: mocked tests/in-app-browser.test.js + updated fallback tests;
+full suite 561/561. Owner phone retry unverified.

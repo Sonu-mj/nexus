@@ -272,7 +272,7 @@ async function openReader(src) {
     <button type="button" class="quiet-btn" data-reader-close>Close</button></div>
     <p class="fine">${escapeHtml(src.publisher || src.domain || "")}</p>
     <div class="reader-body"><p>Loading...</p></div>
-    <a class="primary-btn" href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">Open in Browser \u2197</a>`;
+    <a class="secondary-link" href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">Bahir kholna hai to \u2197</a>`;
   document.body.appendChild(el);
   el.querySelector("[data-reader-close]").onclick = () => el.remove();
   try {
@@ -305,7 +305,19 @@ function renderMessages(stick = false) {
         (m.browserTimeline?.length ? `<div class="browser-timeline">${m.browserTimeline.map(x => `<div>${escapeHtml(x)}</div>`).join("")}</div>` : "") +
         (m.androidApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-android-approve="${i}">Approve &amp; continue on phone</button></div>` : "") +
         (m.sources?.length ? `<div class="source-cards" aria-label="Sources">${m.sources.map((src, si) => `<button type="button" class="source-card" data-read-source="${i}:${si}"><strong>${escapeHtml(src.title || src.domain || "Source")}</strong><small>${escapeHtml(src.publisher || src.domain || "")}${src.snippet ? " - " + escapeHtml(src.snippet) : ""}</small></button>`).join("")}</div>` : "") +
-        (m.openLink?.url && /^https:\/\//.test(m.openLink.url) ? `<div class="msg-status"><a class="primary-btn" href="${escapeHtml(m.openLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.openLink.label || "Open Link")}</a></div>` : "") +
+        (m.liveView ? `<div class="live-browser" aria-label="Live browser inside NEXUS">
+          <div class="live-browser-bar"><span class="live-dot ${m.status === "working" ? "is-running" : ""}"></span>
+            <span class="live-browser-url">${escapeHtml(m.liveView.url || "NEXUS browser")}</span>
+            <small>${escapeHtml(m.liveView.mode === "driver" ? "Live driver" : "Cloud preview")}</small></div>
+          <div class="live-browser-frame">${m.preview
+            ? `<strong>${escapeHtml(m.preview.title || "")}</strong>${m.preview.summary ? `<p>${escapeHtml(m.preview.summary)}</p>` : ""}${m.preview.headings?.length ? `<ul>${m.preview.headings.map(h => `<li>${escapeHtml(h)}</li>`).join("")}</ul>` : ""}${m.preview.lines?.length ? m.preview.lines.map(l => `<p>${escapeHtml(l)}</p>`).join("") : ""}`
+            : m.sources?.length
+              ? m.sources.slice(0, 5).map(src => `<div class="live-browser-result"><strong>${escapeHtml(src.title || src.domain || "")}</strong><small>${escapeHtml(src.publisher || src.domain || "")}</small>${src.snippet ? `<p>${escapeHtml(src.snippet)}</p>` : ""}</div>`).join("")
+              : `<div class="live-browser-loading"><span class="shimmer" aria-label="Loading page"></span><p>${escapeHtml(m.statusText || "Page load ho raha hai...")}</p></div>`}
+          </div>
+          ${m.browserSteps?.length ? `<div class="live-browser-steps">${m.browserSteps.map(x => `<span class="browser-step-pill is-${escapeHtml(x.status)}">${escapeHtml(x.label)}</span>`).join("")}</div>` : ""}
+        </div>` : "") +
+        (m.openLink?.url && /^https:\/\//.test(m.openLink.url) ? `<div class="msg-status"><a class="secondary-link" href="${escapeHtml(m.openLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.openLink.label || "Bahir kholna hai to \u2197")}</a></div>` : "") +
         (m.trace?.length ? `<details class="browser-trace"><summary>View trace</summary><pre>${escapeHtml(JSON.stringify(m.trace, null, 2).slice(0, 12000))}</pre></details>` : "") +
         ((m.meta?.usage || m.usage) ? `<div class="msg-usage fine">${escapeHtml(m.meta?.model || m.model || "")} ${m.meta?.latencyMs ? Math.round(m.meta.latencyMs) + "ms - " : ""}${(m.meta?.usage || m.usage).inputTokens} in - ${(m.meta?.usage || m.usage).outputTokens} out${(m.meta?.usage || m.usage).accuracy === "estimated" ? " ~est" : ""}</div>` : "")
       : escapeHtml(m.text).replace(/\n/g, "<br>");
@@ -794,11 +806,23 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
   } catch (e) {
     slot.status = "error"; slot.statusText = "";
     if (e.decision === "watchdog") {
-      slot.openLink = openLinkPlan(goal) || slot.openLink || null;
-      slot.statusText = "Offline (Cloud Fast Mode)";
-      slot.text = "Driver ne 3 second me jawab nahi diya, task rok diya. " +
-        (slot.openLink ? "Neeche wale button se phone par khol lo." : "Cloud Fast Mode me ho.");
       ctx.open("chat");
+      slot.statusText = "NEXUS ke andar complete kar raha hu...";
+      slot.browserSteps = [{ label: "Driver slow, NEXUS ke andar cloud se chalaya", status: "running" }];
+      renderMessages(true);
+      try {
+        const routed = await live.deviceRoute({ goal, origin: "mobile" });
+        slot.text = routed.text || routed.note || "Done.";
+        slot.browserSteps = routed.timeline || slot.browserSteps;
+        slot.openLink = routed.openLink || null;
+        slot.sources = routed.sources || null;
+        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
+        slot.status = routed.ok === false ? "error" : "done";
+        slot.statusText = "NEXUS ke andar complete";
+      } catch {
+        slot.text = "Driver ne jawab nahi diya aur cloud se bhi page nahi mila. Thodi der me phir bolo.";
+        slot.status = "error"; slot.statusText = "";
+      }
     } else slot.text = ctrl.signal.aborted
       ? "Stopped. I did not run any further browser steps."
       : "I could not finish that browser task: " + e.message +
@@ -826,6 +850,13 @@ async function resumeBrowserTask(slot) {
   await runBrowserSlot(pending.goal, slot,
     { initialTrace: pending.trace, firstPlan: plan });
 }
+function setLiveView(slot, patch) {
+  slot.liveView = { url: "", mode: "cloud", ...(slot.liveView || {}), ...patch };
+  dispatchEvent(new CustomEvent("nexus-cloud-preview", { detail: {
+    url: slot.liveView.url, mode: slot.liveView.mode,
+    preview: slot.preview || null, sources: slot.sources || null,
+    steps: slot.browserSteps || [], statusText: slot.statusText || "" } }));
+}
 async function sendBrowserTask(goal) {
   await ensureSession();
   const thread = activeThread();
@@ -833,8 +864,10 @@ async function sendBrowserTask(goal) {
     thread.title = titleFromPrompt(goal);
   thread.messages.push({ role: "user", text: goal });
   const slot = { role: "assistant", text: "", status: "working",
-    statusText: "Browser task: Checking device...", meta: null,
-    browserSteps: [], trace: [] };
+    statusText: "NEXUS ke andar browser khol raha hu...", meta: null,
+    browserSteps: [{ label: "NEXUS ke andar browser khola", status: "running" }],
+    liveView: { url: openLinkPlan(goal)?.url || goal.slice(0, 80), mode: "cloud" },
+    trace: [] };
   thread.messages.push(slot);
   renderMessages(true);
   if (!hasSession()) {
@@ -854,12 +887,13 @@ async function sendBrowserTask(goal) {
         slot.text = routed.text || routed.note || "Done.";
         slot.browserSteps = routed.timeline || [];
         slot.openLink = routed.openLink || null; slot.sources = routed.sources || null;
+        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
         slot.androidApproval = routed.pausedPlan
           ? { goal, pausedPlan: routed.pausedPlan } : null;
         slot.status = routed.ok === false && routed.outcome === "failed"
           ? "error" : "done";
         slot.statusText = routed.route === "android"
-          ? "Android companion" : "Direct web fallback";
+          ? "Android companion" : "NEXUS ke andar complete";
         renderMessages(true); renderRailHistory();
         return;
       }
@@ -869,11 +903,21 @@ async function sendBrowserTask(goal) {
   if (!sidepanel) {
     const st = await live.browserStatus().catch(() => null);
     if (st && !st.laptopOnline && !st.androidOnline) {
-      const plan = openLinkPlan(goal);
-      slot.text = "Offline (Cloud Fast Mode). Laptop aur Android companion offline hain, isliye koi browser task queue nahi kiya.";
-      slot.openLink = plan || null;
-      slot.status = "done"; slot.statusText = "Offline (Cloud Fast Mode)";
-      renderMessages(true); return;
+      // No driver: execute inside NEXUS cloud pipeline, result in chat.
+      try {
+        const routed = await live.deviceRoute({ goal, origin: "mobile" });
+        slot.text = routed.text || routed.note || "Done.";
+        slot.browserSteps = routed.timeline || [];
+        slot.openLink = routed.openLink || null;
+        slot.sources = routed.sources || null;
+        slot.preview = routed.preview || null; setLiveView(slot, { url: routed.preview?.url || routed.url || slot.liveView?.url || "", mode: routed.route === "android" || routed.route === "chrome" ? "driver" : "cloud" });
+        slot.status = routed.ok === false ? "error" : "done";
+        slot.statusText = "NEXUS ke andar complete";
+      } catch (e) {
+        slot.text = "NEXUS ke andar task complete nahi ho paya: " + e.message;
+        slot.status = "error"; slot.statusText = "";
+      }
+      renderMessages(true); renderRailHistory(); return;
     }
     if (st?.laptopOnline) ctx.open("browser");
   }
@@ -984,20 +1028,10 @@ composer.addEventListener("submit", async e => {
     browserView: state.view === "browser",
     driverConnected: sidepanel || Boolean(state.activeTab),
     explicitMode: state.explicitChat ? "chat" : state.composerMode });
-  if (route.route === "open_link" && !ready.length) {
-    // Instant deterministic button: no session, network or model call.
-    const thread = activeThread();
-    if (thread.messages.every(m => m.role !== "user"))
-      thread.title = titleFromPrompt(route.goal);
-    thread.messages.push({ role: "user", text: route.goal });
-    thread.messages.push({ role: "assistant", status: "done",
-      text: "Ye raha, button par tap karo, phone par khul jayega.",
-      openLink: route.openLink, statusText: "Instant open link" });
-    renderMessages(true); renderRailHistory();
-    return;
-  }
   if (route.route === "cloud_open" && !ready.length) {
-    sendBrowserTask(route.goal); // cloud read + link, no stage
+    // In-app auto execution: NEXUS opens/searches/reads server-side
+    // and returns the result in chat. No tap required.
+    sendBrowserTask(route.goal);
     return;
   }
   if (route.route === "browser" && !ready.length) {

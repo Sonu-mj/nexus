@@ -781,3 +781,26 @@ html,body{height:var(--app-height,100dvh)}
 .reader-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .reader-body{overflow-wrap:anywhere;line-height:1.55;margin:12px 0}
 @media (max-width:480px){.reader-drawer{width:100vw;border-left:0}.source-card{width:100%}}
+.secondary-link{display:inline-block;font-size:12px;opacity:.65;text-decoration:underline;text-underline-offset:3px;padding:2px 0}
+.page-preview{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px;max-width:100%;overflow:hidden;background:var(--surface,transparent)}
+.page-preview-bar{display:flex;align-items:center;gap:5px;margin-bottom:8px}
+.page-preview-bar span{width:8px;height:8px;border-radius:50%;background:var(--line)}
+.page-preview-bar small{margin-left:6px;opacity:.6;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.page-preview strong{display:block;font-size:16px;line-height:1.35}
+.page-preview p{margin:6px 0 0;opacity:.85}
+.page-preview ul{margin:8px 0 0;padding-left:18px;opacity:.85}
+.live-browser{border:1px solid var(--line);border-radius:16px;margin-top:10px;overflow:hidden;max-width:100%}
+.live-browser-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}
+.live-dot{width:9px;height:9px;border-radius:50%;background:#22c55e;flex:none}
+.live-dot.is-running{animation:livePulse 1s ease-in-out infinite}
+@keyframes livePulse{50%{opacity:.3}}
+.live-browser-url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
+.live-browser-bar small{opacity:.6;flex:none}
+.live-browser-frame{padding:14px;min-height:120px;max-height:420px;overflow:auto}
+.live-browser-frame strong{font-size:17px;line-height:1.35}
+.live-browser-frame ul{margin:8px 0;padding-left:18px}
+.live-browser-result{padding:8px 0;border-bottom:1px solid var(--line)}
+.live-browser-result small{display:block;opacity:.6}
+.live-browser-loading p{opacity:.7}
+.live-browser-steps{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-top:1px solid var(--line)}
+.live-cloud-preview{padding:14px;border:1px solid var(--line);border-radius:14px;margin:10px 0;max-height:420px;overflow:auto}

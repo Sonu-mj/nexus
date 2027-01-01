@@ -31,7 +31,7 @@ test("browser intent routes in browser view + sidepanel, never plain chat", () =
       "scroll down", "show the title of the page", "check my open tabs"])
     assert.equal(hasBrowserIntent(text), true, text);
   assert.equal(routeComposerPrompt({ text: "open wikipedia",
-    browserView: true, explicitMode: "chat" }).route, "open_link");
+    browserView: true, explicitMode: "chat" }).route, "cloud_open");
   assert.equal(routeComposerPrompt({ text: "open wikipedia",
     sidepanel: true, explicitMode: "chat" }).route, "browser");
   assert.equal(routeComposerPrompt({ text: "chat: open wikipedia",

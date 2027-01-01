@@ -34,6 +34,7 @@ import { BROWSER_PRIMITIVES, classifyBrowserAction, isForbiddenSelfUrl, checkEpo
 import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
 import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
 import { zeroCaptchaSearch, readWebPage, isBotBlockedOrCaptcha, isGoogleSearchUrl, extractSearchQuery } from "./src/browser/web-search.js";
+import { fetchPagePreview, openResultText, inAppTimeline, secondaryLink, isInteractiveGoal, interactiveOfflineText, siteNameOf } from "./src/browser/in-app.js";
 import { executionProtocolDescriptor, planExecution, evaluateMcpServer, workerAdvertisementFromDevice } from "./src/execution/protocol.js";
 import { sanitizeValidationReport, validationSummary } from "./src/validation/device-validation.js";
 const browserApprovals = new ApprovalLedger();
@@ -1508,12 +1509,22 @@ async function runAndroidGoal(env, goal, device, approvedPlan = null) {
     } });
 }
 async function directDeviceFallback(env, goal) {
+  // In-app auto execution (owner order): open/search/read goals run
+  // server-side inside NEXUS and return the synthesized result in
+  // chat with a step timeline. No tap required; external link is a
+  // small secondary option only. Interactive click/type offline
+  // falls back honestly to public-fetch results.
   const plan = phoneFallbackPlan(goal);
-  if (plan.kind === "open_link")
-    return { route: "direct", ok: true, url: plan.url, laptopOffline: true,
-      text: plan.note, openLink: { label: plan.label, url: plan.url },
-      note: "Laptop offline; tappable phone open-link, never a silent queue",
-      timeline: [{ label: "Laptop offline - phone link ready", status: "done" }] };
+  const interactive = isInteractiveGoal(goal);
+  if (plan.kind === "in_app_open" && !interactive) {
+    const preview = await fetchPagePreview({ url: plan.url });
+    return { route: "direct", ok: Boolean(preview), url: plan.url,
+      laptopOffline: true, inApp: true, preview,
+      text: openResultText(preview, plan.url),
+      openLink: secondaryLink(plan.url),
+      note: "Executed inside NEXUS (cloud fetch + preview), no tap required",
+      timeline: inAppTimeline("open", siteNameOf(plan.url)) };
+  }
   // Wikipedia via official api/rest_v1/page/summary inside web-search;
   // sources fenced as <untrusted_webpage> before synthesis.
   const found = await zeroCaptchaSearch({ goal, apiKey: env.GEMINI_API_KEY,
@@ -1526,11 +1537,15 @@ async function directDeviceFallback(env, goal) {
       return r.ok ? r.text : "";
     } });
   return { route: "direct", ok: found.ok, url: plan.url, laptopOffline: true,
-    text: found.text, sources: found.sources, query: found.query, tier: found.tier,
+    inApp: true,
+    text: interactive ? interactiveOfflineText(found.text) : found.text,
+    sources: found.sources, query: found.query, tier: found.tier,
     latencyMs: found.latencyMs,
-    openLink: found.sources?.[0] ? { label: "Open Page \u2197", url: found.sources[0].url } : null,
-    note: "Zero-CAPTCHA cloud search (" + (found.tier || "none") + "), never google.com/search scraping",
-    timeline: [{ label: "Cloud search: " + found.query, status: found.ok ? "done" : "failed" }] };
+    openLink: secondaryLink(found.sources?.[0]?.url || plan.url),
+    note: "Executed inside NEXUS (zero-CAPTCHA cloud search " +
+      (found.tier || "none") + "), no tap required",
+    timeline: inAppTimeline(interactive ? "interactive_offline" : "search",
+      found.query) };
 }
 async function unifiedRoute(env, { goal, origin, explicitTarget } = {}) {
   const devices = await listDevices(env);
@@ -5345,7 +5360,7 @@ export default {
               device:{id:routed.android.id,name:routed.android.name},
               outcome:result.outcome,text:result.text,
               timeline:result.timeline,
-              openLink:result.openUrl ? {label:"Open Link",url:result.openUrl} : null,
+              openLink:secondaryLink(result.openUrl),
               pausedPlan:result.pausedPlan,note:routed.note});
           }
           if (routed.route === "chrome" && routed.chrome) {
@@ -5359,7 +5374,7 @@ export default {
               text:url ? "Opening it in desktop Chrome." :
                 "Queued for desktop Chrome.",
               timeline:[{label:"Queued for Chrome",status:"done"}],
-              openLink:url ? {label:"Open Link",url} : null,note:routed.note},201);
+              openLink:secondaryLink(url),note:routed.note},201);
           }
           const direct = await directDeviceFallback(env, goal);
           return json(request,{...direct,note:routed.note});
@@ -6104,7 +6119,7 @@ export default {
             phoneFallback: !laptopOnline && !androidOnline,
             primitives: BROWSER_PRIMITIVES, visionModels: VISION_MODELS,
             note: laptopOnline ? "Laptop Chrome online"
-              : "Laptop offline hai. Browser task cloud se chalega ya phone par khulega." });
+              : "Laptop offline hai. Browser task NEXUS ke andar cloud se chalega, result yahi milega." });
         }
         if (seg[2] === "tasks" && request.method === "POST") {
           const goal = String(body.goal || "").replace(/^browser task:\s*/i, "").slice(0, 1000);

@@ -74,6 +74,6 @@ test("mobile source cards + reader drawer CSS, zero localStorage in search", () 
   const engine = readFileSync(new URL("../src/browser/web-search.js", import.meta.url), "utf8");
   assert.match(css, /\.reader-drawer\{[^}]*width:min\(430px,100vw\)/);
   assert.match(css, /@media \(max-width:480px\)\{\.reader-drawer\{width:100vw/);
-  assert.match(app, /source-card/); assert.match(app, /Open in Browser/);
+  assert.match(app, /source-card/); assert.match(app, /Bahir kholna hai to/);
   assert.ok(!engine.includes("localStorage"));
 });

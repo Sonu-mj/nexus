@@ -6,19 +6,19 @@ import { deterministicBrowserPlan } from "../browser-agent.js";
 import { phoneFallbackPlan } from "../src/device/android.js";
 const read = f => readFileSync(new URL("../" + f, import.meta.url), "utf8");
 
-test("offline Open Wikipedia: instant link, no stage/list_tabs/fake Live", () => {
+test("offline Open Wikipedia: in-app auto execution, no stage/list_tabs/fake Live", () => {
   const t0 = performance.now();
   const r = routeComposerPrompt({ text: "Open Wikipedia",
     browserView: true, driverConnected: true });
   assert.ok(performance.now() - t0 < 300);
-  assert.equal(r.route, "open_link");
+  assert.equal(r.route, "cloud_open");
   assert.equal(r.openLink.url, "https://en.wikipedia.org/");
   assert.match(r.openLink.label, /Open Wikipedia/);
   const app = read("app.js");
   const submit = app.slice(app.indexOf('route.route === "cloud_open"'),
     app.indexOf("const mode = state.composerMode;"));
   assert.doesNotMatch(submit, /ctx\.open\("browser"\)/);
-  assert.match(app, /Offline \(Cloud Fast Mode\)/);
+  assert.match(app, /NEXUS ke andar complete/);
   assert.match(app, /!st\.laptopOnline && !st\.androidOnline/);
   const ws = read("workspaces.js");
   assert.doesNotMatch(ws, /Live · waiting for first frame/);

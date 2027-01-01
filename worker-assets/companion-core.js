@@ -326,9 +326,10 @@ export function browserChatContext({ sidepanel = false, browserView = false,
           title: String(activeTab.title || "").slice(0, 160),
           url: String(activeTab.url || "").slice(0, 400) }) : null };
 }
-// Deterministic open-goal fast path (phone, no driver): known site or
-// https URL + open intent -> tappable anchor instantly, zero model or
-// network call. Mirrors src/device/android.js goalOpenUrl sites.
+// Deterministic open-goal plan (phone, no driver): known site or https
+// URL + open intent -> executes automatically inside NEXUS (cloud
+// fetch/preview/search), result in chat, no tap required. External
+// link is secondary only. Mirrors src/device/android.js sites.
 const OPEN_SITES = { wikipedia: "https://en.wikipedia.org/",
   youtube: "https://www.youtube.com/", google: "https://www.google.com/",
   github: "https://github.com/", chatgpt: "https://chatgpt.com/",
@@ -392,8 +393,8 @@ export function routeComposerPrompt({ text, sidepanel = false,
   // Sidepanel (real driver beside tab) keeps native browser route.
   if (!sidepanel) {
     const plan = openLinkPlan(raw);
-    if (plan) return { route: plan.search ? "cloud_open" : "open_link",
-      goal: raw, openLink: plan, reason: "deterministic-open-fast-path" };
+    if (plan) return { route: "cloud_open",
+      goal: raw, openLink: plan, reason: "in-app-auto-execution" };
   }
   if ((sidepanel || browserView || driverConnected) && hasBrowserIntent(raw))
     return { route: "browser", goal: raw,

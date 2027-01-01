@@ -75,7 +75,7 @@ test("cloud wiring: bridge active tab, pipeline, state, no reload needed", () =>
   assert.match(app, /driverCommand\("list_tabs"\)/);
   assert.match(app, /nexus-driver-command/);
   assert.match(app, /runBrowserAgentLoop/);
-  assert.match(app, /Browser task: Checking device/);
+  assert.match(app, /NEXUS ke andar browser khol raha hu/);
   assert.match(app, /explicitChat: sidepanel/);
   // mode=sidepanel must survive syncUrl or a panel reload loses routing
   assert.match(app, /sidepanel \? "sidepanel" : state\.mode/);

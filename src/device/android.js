@@ -109,7 +109,7 @@ export function chooseDeviceRoute({ origin = "", explicitTarget = "",
   if (chromeOnline)
     return { route: "chrome", note: "Desktop Chrome extension online" };
   return { route: "direct",
-    note: "Both drivers offline, so I answered from the web directly. Open the link to continue on your phone." };
+    note: "Both drivers offline, so I executed it inside NEXUS from the web directly. No tap needed." };
 }
 
 // ---- Goal parsing (deterministic first, model only when exhausted) ----
@@ -161,8 +161,9 @@ export function goalOpenUrl(goal) {
   return null;
 }
 // Phone-only fallback plan when no laptop/Android driver is online.
-// Open/navigate goals become a tappable phone link (never a silent
-// queue); read/search goals go to cloud http_read/search.
+// Open/search/read goals execute automatically inside NEXUS (cloud
+// fetch/search/reader, result in chat, no tap required); external
+// link is secondary only. Never a silent queue.
 export function phoneFallbackPlan(goal) {
   const g = String(goal || "").trim();
   const url = goalOpenUrl(g);
@@ -173,16 +174,16 @@ export function phoneFallbackPlan(goal) {
     try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
     const name = ({en:"wikipedia",www:"site"})[host.split(".")[0]] || host.split(".")[0];
     const label = "Open " + name.charAt(0).toUpperCase() + name.slice(1) + " \u2197";
-    return { kind: "open_link", url, label, laptopOffline: true,
-      note: "Laptop offline hai, isliye ye phone par khulega. Neeche wale button par tap karo." };
+    return { kind: "in_app_open", url, label, laptopOffline: true,
+      note: "NEXUS ke andar hi kholkar result dunga, koi tap nahi chahiye." };
   }
   // Never Worker-fetch google.com/search (CAPTCHA). Cloud search engine
-  // handles this; url is only a phone tap link.
+  // handles this inside NEXUS; url is only a secondary external link.
   const readUrl = (url && !/google\.[a-z.]+\/search/.test(url)) ? url
     : "https://news.google.com/search?q=" + encodeURIComponent(g.slice(0, 200));
   return { kind: "cloud_read", url: readUrl, laptopOffline: true,
     label: "Open Page \u2197",
-    note: "Laptop offline hai, isliye cloud se padhkar jawab de raha hu." };
+    note: "NEXUS ke andar cloud se padhkar jawab de raha hu, koi tap nahi chahiye." };
 }
 export function parseAndroidGoal(goal) {
   const g = String(goal || "").trim();
