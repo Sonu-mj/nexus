@@ -1,3 +1,22 @@
+## Universal execution protocol v1 core (2027-01-01, mocked; not deployed)
+`src/execution/protocol.js`: versioned worker capability advertisement
+(strict fields, stale heartbeat = offline, Rs 0 only, secret fields
+refused), selection by requirements/availability/latency/quota-cost with
+rejection reasons + checkpoint-wait (never paid fallback), task-scoped
+grants (named scope only, no wildcard, <=15min expiry, revoke, max-uses;
+authorization record, not a credential), checkpoint/reconnect/recovery
+state machine (resume needs checkpoint, doNotReplay side-effect keys,
+bounded retries), waterfall planner API>HTTP>accessibility>DOM>vision>
+reasoning (consequential blocked without approval; reasoning never
+executes), capability registry + MCP evaluation (never auto-trusted:
+clean MCP still quarantined, schema/$ref/broad-scope/paid rejected,
+isolation flags, usable only via explicit owner approval). Authenticated
+routes after the fail-closed gate: GET /api/execution/protocol,
+POST /api/execution/plan (defaults to live paired devices via adapter),
+POST /api/execution/evaluate-mcp (evaluation only, enables nothing).
+Evidence: mocked tests/universal-protocol.test.js 9/9; adjacent
+brain/capabilities/android/worker-router 36/36. No commit/push/deploy.
+
 ## Browser-open fix (2027-01-01, mocked; owner reload pending)
 Root causes: popup awaited chrome.windows.getCurrent() before
 sidePanel.open(), expiring the user gesture; + Browser task only armed

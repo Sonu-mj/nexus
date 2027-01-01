@@ -1,0 +1,48 @@
+{
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "NEXUS Companion"
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteContent"
+        ]
+      },
+      "id": "nexus-companion@crazzyjadu.workers.dev",
+      "strict_min_version": "109.0"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "description": "Firefox compatibility package for NEXUS: accessibility-first tab snapshots, epoch-fenced ref actions, approval-gated writes, human-takeover firewall. No banking, no password capture, no remote code.",
+  "host_permissions": [
+    "https://nexus-api.crazzyjadu.workers.dev/*"
+  ],
+  "manifest_version": 3,
+  "name": "NEXUS Companion (Firefox)",
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "sidebar_action": {
+    "default_panel": "sidebar.html",
+    "default_title": "NEXUS Companion"
+  },
+  "version": "0.1.0"
+}

@@ -34,6 +34,7 @@ import { BROWSER_PRIMITIVES, classifyBrowserAction, isForbiddenSelfUrl, checkEpo
 import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
 import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
 import { zeroCaptchaSearch, readWebPage, isBotBlockedOrCaptcha, isGoogleSearchUrl, extractSearchQuery } from "./src/browser/web-search.js";
+import { executionProtocolDescriptor, planExecution, evaluateMcpServer, workerAdvertisementFromDevice } from "./src/execution/protocol.js";
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT, inQuietHours } from "./src/autopilot/index.js";
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
@@ -5231,6 +5232,29 @@ export default {
       }
       const auth = await authorize(request, env); // fail-closed: session or admin token
       if (!auth.ok) return json(request, { ok:false, error:auth.error }, auth.status);
+      // ---- Universal execution protocol v1 (authenticated, Rs 0, pure) ----
+      if (seg[1] === "execution") {
+        if (seg[2] === "protocol" && request.method === "GET")
+          return json(request, { ok:true, ...executionProtocolDescriptor() });
+        if (seg[2] === "plan" && request.method === "POST") {
+          if (containsSecret(JSON.stringify(body || {})))
+            return json(request, { ok:false, error:"secret-like content refused" }, 400);
+          const workers = Array.isArray(body.workers) && body.workers.length
+            ? body.workers.slice(0, 64)
+            : (await listDevices(env)).map((d) => workerAdvertisementFromDevice(d));
+          const planned = planExecution({ workers,
+            requirements: body.requirements || {}, waterfall: body.waterfall || {} });
+          return json(request, { ok:planned.ok, ...planned,
+            evidence:"mocked protocol planning over advertised workers; no task executed" });
+        }
+        if (seg[2] === "evaluate-mcp" && request.method === "POST") {
+          const evaluation = evaluateMcpServer(body.descriptor || body || {});
+          return json(request, { ok:evaluation.ok, evaluation,
+            note:"evaluation only; MCP servers are never auto-trusted or enabled here" });
+        }
+        return json(request, { ok:false, error:"unknown execution route",
+          routes:executionProtocolDescriptor().routes }, 404);
+      }
       if (seg[1] === "web" && seg[2] === "read" && request.method === "POST") {
         const read = await readWebPage({ url: String(body.url || "") });
         return json(request, read, read.ok ? 200 : read.blocked ? 502 : 400);

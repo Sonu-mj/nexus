@@ -99,19 +99,36 @@ export function ensureSession() {
 const inFlightGets = new Map();
 const publicCache = new Map();
 export function clearApiCaches() { inFlightGets.clear(); publicCache.clear(); }
+// Generic in-flight dedupe: concurrent callers with the same key share
+// one promise; the entry is dropped when it settles (success or
+// failure), and only if it is still the registered entry, so a cache
+// clear + fresh request during flight is never evicted by the old one.
+// This retains nothing after settle: it is not a response cache.
+export function dedupeInFlight(map, key, create) {
+  if (map.has(key)) return map.get(key);
+  const p = Promise.resolve().then(create)
+    .finally(() => { if (map.get(key) === p) map.delete(key); });
+  map.set(key, p);
+  return p;
+}
 export function api(path, opt = {}) {
   const method = (opt.method || "GET").toUpperCase();
-  if (method !== "GET") return apiOnce(path, opt);
+  // Caller-specific requests (custom headers / abort signal) are never
+  // deduped or cached: sharing them could hand one caller another's
+  // response or ignore its cancellation.
+  if (method !== "GET" || opt.headers || opt.signal) return apiOnce(path, opt);
+  // Only public, unauthenticated status payloads may be retained, and
+  // only in volatile RAM for 60s. Every private/authenticated GET is
+  // deduped in flight only and forgotten the moment it settles, so no
+  // private response is ever cached - authenticated or not.
   const pub = path.startsWith("/health") || path.startsWith("/models");
   const hit = pub && publicCache.get(path);
   if (hit && Date.now() - hit.at < 60000) return Promise.resolve(hit.data);
-  if (inFlightGets.has(path)) return inFlightGets.get(path);
-  const p = apiOnce(path, opt).then(data => {
-    if (pub) publicCache.set(path, { at: Date.now(), data });
-    return data;
-  }).finally(() => inFlightGets.delete(path));
-  inFlightGets.set(path, p);
-  return p;
+  return dedupeInFlight(inFlightGets, path, () => apiOnce(path, opt)
+    .then(data => {
+      if (pub) publicCache.set(path, { at: Date.now(), data });
+      return data;
+    }));
 }
 async function apiOnce(path, opt = {}) {
   const res = await fetch(apiBase() + path, {

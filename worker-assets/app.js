@@ -26,10 +26,21 @@ import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   quotaResetIn, isSidepanelSearch, routeComposerPrompt, browserChatContext,
   browserSnapshotAnswer, tabLeaseChip, openLinkPlan } from "./companion-core.js";
 import { icon } from "./icons.js";
-import { runBrowserAgentLoop, parsePlannerReply, browserSynthesisPrompt,
-  stageLabelFor, browserStepTimeline } from "./browser-agent.js";
-import { validateFileMeta, extractFileText, kindOf, formatBytes,
-  MAX_ATTACHMENTS } from "./file-parser.js";
+// Perf: browser-agent.js (~26KB) and file-parser.js (~16KB) are only
+// needed on a browser task / file attach, never for first paint, so
+// they lazy-load on first use. Each loader dedupes concurrent calls
+// into one import and resets on failure so a retry can re-import.
+let browserAgentPromise = null;
+const loadBrowserAgent = () => browserAgentPromise ??=
+  import("./browser-agent.js")
+    .catch(err => { browserAgentPromise = null; throw err; });
+let fileParserPromise = null, fileParserMod = null;
+const loadFileParser = () => fileParserPromise ??=
+  import("./file-parser.js").then(mod => { fileParserMod = mod; return mod; })
+    .catch(err => { fileParserPromise = null; throw err; });
+// Mirror of file-parser.js MAX_ATTACHMENTS (kept local so the composer
+// cap works before the lazy chunk loads; server enforces the same cap).
+const MAX_ATTACHMENTS = 5;
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -705,7 +716,7 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
   const ctrl = new AbortController();
   browserTaskAbort = ctrl; abortCurrent = ctrl;
   slot.status = "working"; slot.browserApproval = null;
-  slot.browserSteps = initialTrace.map(x => ({ label: stageLabelFor(x.action), status: "done" }));
+  slot.browserSteps = [];
   state.running++; updateActionButton(); renderMessages(true);
   let lastCaptureAt = 0;
   const queueOverlay = async (stateName, label, tabId, windowId) => {
@@ -716,6 +727,9 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
         ...(windowId != null ? { windowId } : {}) } }, ctrl.signal).catch(() => {});
   };
   try {
+    const { runBrowserAgentLoop, parsePlannerReply, browserSynthesisPrompt,
+      stageLabelFor, browserStepTimeline } = await loadBrowserAgent();
+    slot.browserSteps = initialTrace.map(x => ({ label: stageLabelFor(x.action), status: "done" }));
     const result = await runBrowserAgentLoop({
       goal, initialTrace, firstPlan,
       context: { leasedTabId: state.leasedTab?.tabId ?? null,
@@ -875,7 +889,7 @@ function renderAttachChips() {
       ${icon("paperclip", 14)}
       <span class="attach-name">${escapeHtml(a.name)}</span>
       <span class="attach-badge">${escapeHtml((a.kind || "file").toUpperCase())}</span>
-      <span class="attach-size">${escapeHtml(formatBytes(a.size || 0))}</span>
+      <span class="attach-size">${escapeHtml(fileParserMod ? fileParserMod.formatBytes(a.size || 0) : `${a.size || 0} B`)}</span>
       <span class="attach-state">${escapeHtml(a.status)}</span>
       <button type="button" data-remove-attach="${i}" aria-label="Remove ${escapeHtml(a.name)}">${icon("x", 13)}</button>
     </span>`).join("");
@@ -892,6 +906,10 @@ const bytesToB64 = (bytes) => {
 };
 async function addFiles(fileList) {
   const files = [...(fileList || [])];
+  if (!files.length) return;
+  let validateFileMeta, extractFileText;
+  try { ({ validateFileMeta, extractFileText } = await loadFileParser()); }
+  catch { noteEl.textContent = "File tools failed to load. Check connection and retry."; return; }
   for (const f of files) {
     if (pendingAttachments.length >= MAX_ATTACHMENTS) {
       noteEl.textContent = `Max ${MAX_ATTACHMENTS} attachments per turn.`; break;
@@ -933,10 +951,13 @@ async function addFiles(fileList) {
   if (pendingAttachments.length)
     noteEl.textContent = "Attachments stay in memory here and are sent only when you press send.";
 }
-function attachStoredFile(file, extractedText) {
+async function attachStoredFile(file, extractedText) {
   if (pendingAttachments.length >= MAX_ATTACHMENTS) {
     toast(`Max ${MAX_ATTACHMENTS} attachments per turn.`); return;
   }
+  let kindOf;
+  try { ({ kindOf } = await loadFileParser()); }
+  catch { toast("File tools failed to load. Check connection and retry."); return; }
   pendingAttachments.push({ name: file.name, type: file.type,
     size: file.sizeBytes, kind: file.kind || kindOf(file.name),
     status: file.driveSaved ? "Saved to Drive (encrypted)" : "Indexed, Drive pending",

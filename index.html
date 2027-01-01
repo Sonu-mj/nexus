@@ -16,10 +16,17 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131314">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="./styles.css">
-<link rel="modulepreload" href="./api.js">
+<!-- Cross-origin surfaces (Pages/PWA) talk to the Worker API: warm the
+     credentialed connection during parse so the session probe does not
+     pay DNS+TLS after boot. Same-origin it is a no-op reuse. -->
+<link rel="preconnect" href="https://nexus-api.crazzyjadu.workers.dev" crossorigin="use-credentials">
+<link rel="stylesheet" href="./styles.css" fetchpriority="high">
+<!-- Boot-critical modules only. Heavy/lazy chunks (workspaces.js,
+     browser-agent.js, file-parser.js, studio/*) are deliberately NOT
+     preloaded: they dynamic-import on first use / idle. -->
+<link rel="modulepreload" href="./api.js" fetchpriority="high">
 <link rel="modulepreload" href="./registry.js">
-<link rel="modulepreload" href="./companion-core.js">
+<link rel="modulepreload" href="./companion-core.js" fetchpriority="high">
 <link rel="modulepreload" href="./chat-storage-client.js">
 <link rel="modulepreload" href="./icons.js">
 <script>try{var t=localStorage.getItem("nexus_theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -209,7 +216,11 @@
     <input type="file" class="sr" data-file-zip accept=".zip,application/zip" multiple aria-label="Choose ZIP archives to attach">
   </form>
 </template>
+<!-- type=module scripts are deferred by default: the static shell
+     above paints before app.js executes. -->
 <script type="module" src="./app.js"></script>
-<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{})</script>
+<!-- SW registration + update check deferred to load+idle so they never
+     compete with shell paint, the session probe, or first input. -->
+<script>if("serviceWorker" in navigator)addEventListener("load",()=>{const reg=()=>navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{});if("requestIdleCallback" in window)requestIdleCallback(reg,{timeout:3000});else setTimeout(reg,1000)})</script>
 </body>
 </html>

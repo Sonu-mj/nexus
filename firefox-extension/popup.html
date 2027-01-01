@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NEXUS Companion</title>
+<style>body{font:13px system-ui;width:300px;margin:12px;color:#111}
+label{display:block;margin:8px 0 2px;font-weight:600}
+input{width:100%;box-sizing:border-box;padding:6px}
+button{margin-top:10px;padding:6px 12px;cursor:pointer}
+#status{margin-top:8px;white-space:pre-wrap}</style></head>
+<body>
+<h3>NEXUS Companion (Firefox)</h3>
+<p>Pair with the one-time device token from the NEXUS dashboard.
+The token stays in extension storage; the server stores only its hash.</p>
+<label for="api">NEXUS API origin</label>
+<input id="api" type="url" value="https://nexus-api.crazzyjadu.workers.dev">
+<label for="token">Device token</label>
+<input id="token" type="password" autocomplete="off" placeholder="Paste device token">
+<button id="save" type="button">Save pairing + heartbeat</button>
+<button id="tabs" type="button">List tabs</button>
+<div id="status" role="status"></div>
+<script src="popup.js"></script>
+</body></html>

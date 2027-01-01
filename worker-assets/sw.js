@@ -4,13 +4,15 @@
 // responses can never land in Cache Storage - including on single-origin
 // Pages. /legacy.html (rollback surface) is deliberately NOT cached.
 const CACHE = "nexus-shell-v24-android-companion";
-// Precache only the boot-critical shell (file-parser.js is a boot import
-// of app.js). Lazy/heavy assets runtime-cache on first use (SWR below).
+// Precache only the boot-critical shell. Lazy/heavy assets
+// (workspaces.js, browser-agent.js, file-parser.js, studio/*) are NOT
+// precached: they dynamic-import on first use and runtime-cache then
+// (SWR below), so first install does not pay for unused chunks.
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg",
   "./styles.css", "./app.js", "./api.js", "./registry.js",
-  "./companion-core.js", "./chat-storage-client.js", "./icons.js",
-  "./file-parser.js", "./browser-agent.js"];
-const RUNTIME_SHELL = ["./workspaces.js", "./qr.js", "./icon-192.png",
+  "./companion-core.js", "./chat-storage-client.js", "./icons.js"];
+const RUNTIME_SHELL = ["./workspaces.js", "./browser-agent.js",
+  "./file-parser.js", "./qr.js", "./icon-192.png",
   "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
   "./privacy.html", "./terms.html", "./studio/common.js", "./studio/zip.js",
   "./studio/pdf-engine.js", "./studio/word-engine.js",
@@ -19,6 +21,9 @@ const RUNTIME_SHELL = ["./workspaces.js", "./qr.js", "./icon-192.png",
 const SHELL_PATHS = new Set([...SHELL, ...RUNTIME_SHELL].map(p => new URL(p, self.location.href).pathname));
 function isShellRequest(request) {
   if (request.method !== "GET") return false;
+  // An Auth-bearing request is private by definition, whatever
+  // the path: network only, never served from or written to cache.
+  if (request.headers.get("authorization")) return false;
   const u = new URL(request.url);
   if (u.origin !== self.location.origin) return false;
   if (u.pathname.includes("/api/") || u.pathname.endsWith("/chat")
@@ -40,7 +45,10 @@ self.addEventListener("fetch", e => {
   // path-only cache key: a ?pair=CODE query must never be persisted.
   const key = new URL(new URL(e.request.url).pathname, self.location.origin).href;
   const revalidate = fetch(e.request).then(r => {
-    if (r.ok) { const c = r.clone();
+    // Only a same-origin 200 shell asset may enter the cache: an error
+    // page, redirect-to-login HTML, or opaque cross-origin response
+    // must never poison the shell.
+    if (r.ok && r.type === "basic") { const c = r.clone();
       caches.open(CACHE).then(x => x.put(key, c)); }
     return r;
   });
