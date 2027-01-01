@@ -156,6 +156,12 @@ export function goalOpenUrl(goal) {
   m = g.match(new RegExp(`^(?:kholo|khol|open karo|chalu karo)\\s+(${siteNames})\\b`, "i")) ||
     g.match(new RegExp(`\\b(${siteNames})\\b\\s+(?:kholo|khol|open karo|chalu karo|khol do|kholo na)\\b`, "i"));
   if (m) return SITES[m[1].toLowerCase()];
+  // "open youtube in browser" / "browser me youtube kholo" /
+  // "youtube ko browser me kholo"
+  m = g.match(new RegExp(`\\b(${siteNames})\\b`, "i"));
+  if (m && /\bbrowser\b/i.test(g) &&
+      /\b(open|kholo|khol|visit|go to|launch|chalu)\b/i.test(g))
+    return SITES[m[1].toLowerCase()];
   m = g.match(/\b([a-z0-9-]+\.[a-z]{2,})\b\s+(?:kholo|khol|open karo)\b/i);
   if (m) return "https://" + m[1].toLowerCase() + "/";
   return null;

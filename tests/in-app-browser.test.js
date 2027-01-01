@@ -79,3 +79,21 @@ test("live browser view: URL bar, frame, timeline, honest cloud label", () => {
   assert.doesNotMatch(ws, /link phone par khulega/);
   assert.match(css, /\.live-browser-frame/);
 });
+
+test("exact owner phrase: open youtube in browser -> in-app live, no tap", () => {
+  for (const phrase of ["open youtube in browser",
+      "browser me youtube kholo", "youtube ko browser me kholo",
+      "browser me kholo youtube", "Open Wikipedia in browser"]) {
+    assert.equal(routeComposerPrompt({ text: phrase }).route, "cloud_open", phrase);
+    assert.equal(phoneFallbackPlan(phrase).kind, "in_app_open", phrase);
+  }
+  assert.match(phoneFallbackPlan("open youtube in browser").url, /youtube\.com/);
+  // No tap-button path anywhere in shipped shell assets.
+  for (const f of ["app.js", "companion-core.js", "worker-assets/app.js",
+      "worker-assets/companion-core.js", "index.html"])
+    assert.doesNotMatch(read(f), /tap karo|button par tap|Instant open link/i, f);
+  // Cache bumped so installed PWA drops the stale shell; update reloads once.
+  assert.match(read("sw.js"), /nexus-shell-v25-live-browser/);
+  assert.match(read("index.html"), /controllerchange/);
+  assert.match(read("index.html"), /updateViaCache:"none"/);
+});

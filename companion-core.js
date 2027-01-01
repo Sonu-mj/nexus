@@ -361,6 +361,15 @@ export function openLinkPlan(text) {
       if (m) url = OPEN_SITES[m[1].toLowerCase()];
     }
     if (!url) {
+      // "open youtube in browser" / "browser me youtube kholo" /
+      // "youtube ko browser me kholo": browser word + open intent +
+      // known site anywhere -> in-app live browser auto execution.
+      m = g.match(new RegExp(`\\b(${names})\\b`, "i"));
+      if (m && /\bbrowser\b/i.test(g) &&
+          /\b(open|kholo|khol|visit|go to|launch|chalu)\b/i.test(g))
+        url = OPEN_SITES[m[1].toLowerCase()];
+    }
+    if (!url) {
       m = g.match(/\b([a-z0-9-]+\.[a-z]{2,})\b\s*(?:kholo|khol|open karo)?\b/i);
       if (m && /\b(open|kholo|khol|visit|go to|launch)\b/i.test(g))
         url = "https://" + m[1].toLowerCase() + "/";
