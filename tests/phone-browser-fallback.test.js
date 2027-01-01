@@ -16,7 +16,7 @@ test("offline open goal becomes tappable phone link, never queue", () => {
   const plan = phoneFallbackPlan("YouTube kholo");
   assert.equal(plan.kind, "open_link");
   assert.equal(plan.url, "https://www.youtube.com/");
-  assert.match(plan.label, /Open Youtube on phone/);
+  assert.match(plan.label, /Open Youtube \u2197/);
   assert.equal(plan.laptopOffline, true);
   assert.match(plan.note, /Laptop offline/);
 });
@@ -57,7 +57,7 @@ test("phone open goal instant deterministic, zero model/network", () => {
   const ms = performance.now() - t0;
   assert.equal(route.route, "open_link");
   assert.equal(route.openLink.url, "https://www.youtube.com/");
-  assert.match(route.openLink.label, /Open Youtube on phone/);
+  assert.match(route.openLink.label, /Open Youtube \u2197/);
   assert.ok(ms < 50, "fast path took " + ms + "ms");
   assert.equal(openLinkPlan("youtube par lofi search karo").url,
     "https://www.youtube.com/results?search_query=lofi");

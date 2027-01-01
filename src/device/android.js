@@ -167,19 +167,19 @@ export function phoneFallbackPlan(goal) {
   const g = String(goal || "").trim();
   const url = goalOpenUrl(g);
   const openIntent = /\b(open|kholo|khol|visit|go to|launch|chalu)\b/i.test(g);
-  if (url && openIntent) {
+  const isSearch = url && (/[?&](search|search_query|q)=/.test(url) || /Special:Search/.test(url));
+  if (url && openIntent && !isSearch) {
     let host = url;
     try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
-    const name = host.split(".")[0];
-    const label = "Open " + name.charAt(0).toUpperCase() + name.slice(1) +
-      " on phone";
+    const name = ({en:"wikipedia",www:"site"})[host.split(".")[0]] || host.split(".")[0];
+    const label = "Open " + name.charAt(0).toUpperCase() + name.slice(1) + " \u2197";
     return { kind: "open_link", url, label, laptopOffline: true,
       note: "Laptop offline hai, isliye ye phone par khulega. Neeche wale button par tap karo." };
   }
   const readUrl = url || "https://www.google.com/search?q=" +
     encodeURIComponent(g.slice(0, 200));
   return { kind: "cloud_read", url: readUrl, laptopOffline: true,
-    label: "Open result on phone",
+    label: "Open Page \u2197",
     note: "Laptop offline hai, isliye cloud se padhkar jawab de raha hu." };
 }
 export function parseAndroidGoal(goal) {

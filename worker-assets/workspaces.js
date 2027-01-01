@@ -172,8 +172,8 @@ registerWorkspace({
     el.innerHTML = `<div class="workspace">
       ${head("Browser task", "Live Browser Stage",
         "Watch NEXUS browse your paired Chrome live. Frames stream RAM-only and are never stored.",
-        ctx.hasSession() ? "Live" : "Sign in", ctx.hasSession() ? "is-working" : "is-pending", ctx.hasSession())}
-      <p class="fine">Driver v1 \u00b7 Cloud Live</p>
+        ctx.hasSession() ? "Checking" : "Sign in", "is-pending", false)}
+      <p class="fine" id="driverBadge">Checking driver...</p>
       <p class="fine" id="deviceState" aria-live="polite">Device check ho raha hai...</p>
       <div class="live-stage" id="liveStage">
         <div class="live-stage-view">
@@ -185,7 +185,7 @@ registerWorkspace({
           <div class="live-stage-pill" id="stagePill">Waiting for a browser task...</div>
         </div>
         <div class="browser-step-pills" id="stagePills" aria-label="Browser steps"></div>
-        <p class="fine live-stage-status" id="stageStatus" aria-live="polite">Live · waiting for first frame</p>
+        <p class="fine live-stage-status" id="stageStatus" aria-live="polite">Waiting for first frame</p>
         <div class="live-stage-controls">
           <button class="quiet-btn" data-stage-ctl="pause">Pause</button>
           <button class="quiet-btn" data-stage-ctl="takeover">Take Over</button>
@@ -273,6 +273,11 @@ registerWorkspace({
       ctx.live.browserStatus?.().then(r => {
         const el2 = el.querySelector("#deviceState");
         if (!el2) return;
+        const badge = el.querySelector("#driverBadge");
+        if (badge) badge.textContent = (r.laptopOnline || r.androidOnline)
+          ? "Driver v1 \u00b7 Cloud Live" : "Offline (Cloud Fast Mode)";
+        if (!r.laptopOnline && !r.androidOnline)
+          statusEl.textContent = "Offline (Cloud Fast Mode) - no driver connected";
         el2.textContent = r.laptopOnline
           ? "Laptop Chrome online hai. Browser task laptop par chalega."
           : r.androidOnline

@@ -36,7 +36,7 @@ test("multi-step: open Wikipedia and search Bengaluru does not stop at list_tabs
       return "Bengaluru is the capital of Karnataka. I found it on Wikipedia after " +
         trace.length + " browser steps.";
     } });
-  assert.deepEqual(actions, ["list_tabs", "navigate", "type_ref", "read_tab"]);
+  assert.deepEqual(actions, ["navigate", "type_ref", "read_tab"]);
   assert.equal(out.outcome, "done");
   assert.ok(!out.text.startsWith("Browser task done. Result:"));
   assert.ok(!out.text.trim().startsWith("{"));

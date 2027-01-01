@@ -18,7 +18,7 @@ test("Open Wikipedia (no URL) navigates, overlays, snapshots, clean prose", asyn
       if (plan.action === "list_tabs") return { tabs: [{ tabId: 1, active: true, title: "NEXUS", url: "https://nexus-api.crazzyjadu.workers.dev/" }] };
       if (plan.action === "navigate") return { tabId: 5, title: "Wikipedia", url: plan.payload.url, text: "Wikipedia free encyclopedia" };
       return { tabId: 5, title: "Wikipedia", url: "https://en.wikipedia.org/", text: "Wikipedia free encyclopedia", elements: [] }; } });
-  assert.deepEqual(actions, ["list_tabs:", "navigate:https://en.wikipedia.org/", "read_tab:5"]);
+  assert.deepEqual(actions, ["navigate:https://en.wikipedia.org/", "read_tab:5"]);
   assert.ok(overlays.some(([s, id]) => s === "working" && id === 5));
   assert.equal(overlays.at(-1)[0], "off");
   assert.match(out.text, /Wikipedia/);
@@ -31,7 +31,7 @@ test("browser intent routes in browser view + sidepanel, never plain chat", () =
       "scroll down", "show the title of the page", "check my open tabs"])
     assert.equal(hasBrowserIntent(text), true, text);
   assert.equal(routeComposerPrompt({ text: "open wikipedia",
-    browserView: true, explicitMode: "chat" }).route, "browser");
+    browserView: true, explicitMode: "chat" }).route, "open_link");
   assert.equal(routeComposerPrompt({ text: "open wikipedia",
     sidepanel: true, explicitMode: "chat" }).route, "browser");
   assert.equal(routeComposerPrompt({ text: "chat: open wikipedia",

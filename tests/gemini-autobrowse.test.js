@@ -39,7 +39,7 @@ test("e2e wikipedia search navigate type pressEnter snapshot clean prose timelin
       return {}; },
     synthesize: async () => "Bengaluru is the capital of Karnataka, per the Wikipedia article I opened."
   });
-  assert.deepEqual(calls, ["list_tabs","navigate","type_ref:enter","read_tab"]);
+  assert.deepEqual(calls, ["navigate","type_ref:enter","read_tab"]);
   assert.ok(!out.text.includes('{"captchaPresent"')); assert.ok(!out.text.includes('{"tabs"'));
   assert.match(out.text, /Bengaluru is the capital/);
   const tl = browserStepTimeline(out.trace);

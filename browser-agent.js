@@ -187,7 +187,19 @@ function searchTarget(goal) {
 }
 export function deterministicBrowserPlan(goal, trace = [], context = {}) {
   const g = String(goal || "").trim(), lower = g.toLowerCase();
-  if (!trace.length) return { action: "list_tabs", payload: {}, reason: "observe open tabs first" };
+  if (!trace.length) {
+    // Direct open/search jumps straight to navigate; list_tabs only for
+    // tab questions or when no target is known.
+    const directUrl = (g.match(/https:\/\/[^\s)]+/) || [])[0] || searchTarget(g);
+    if (directUrl && !/\btabs?\b/i.test(g)) return { action: "navigate",
+      payload: { url: directUrl, callerSurface: context.callerSurface || "desktop" },
+      reason: "open requested page directly, no list_tabs" };
+    if (context.leasedTabId != null && !isForbiddenSelfUrl(context.leasedUrl))
+      return { action: "read_tab", payload: { tabId: context.leasedTabId,
+        ...(context.leasedWindowId != null ? { windowId: context.leasedWindowId } : {}) },
+        reason: "read leased tab directly" };
+    return { action: "list_tabs", payload: {}, reason: "observe open tabs first" };
+  }
   const last = trace[trace.length - 1], obs = lastObs(trace);
   if (last.action === "list_tabs") {
     if (/^(list|show|what are|tell me).{0,30}\btabs?\b/i.test(g) ||

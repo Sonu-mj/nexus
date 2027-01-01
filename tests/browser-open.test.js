@@ -14,7 +14,7 @@ test("popup opens side panel synchronously with cached windowId (gesture-safe)",
 
 test("+ Browser task opens the browser workspace, not only composer mode", () => {
   const app = read("app.js");
-  assert.match(app, /if \(mode === "browser" && !sidepanel\) ctx\.open\("browser"\);/);
+  assert.match(app, /if \(mode === "browser" && !sidepanel && innerWidth > 768\) ctx\.open\("browser"\);/);
 });
 
 test("clear mode and chip toggle strip the chip prefix, keep user text", () => {

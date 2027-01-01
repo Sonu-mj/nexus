@@ -368,9 +368,11 @@ export function openLinkPlan(text) {
   if (!url) return null;
   let host = url;
   try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
-  const name = host.split(".")[0];
+  const name = ({en:"wikipedia",www:"site"})[host.split(".")[0]] || host.split(".")[0];
+  const isSearch = /[?&](search|search_query|q)=/.test(url) ||
+    /Special:Search/.test(url);
   return { url, label: "Open " + name.charAt(0).toUpperCase() +
-    name.slice(1) + " on phone" };
+    name.slice(1) + " \u2197", search: isSearch };
 }
 export function routeComposerPrompt({ text, sidepanel = false,
   browserView = false, driverConnected = false,
@@ -385,15 +387,17 @@ export function routeComposerPrompt({ text, sidepanel = false,
   // Browser intent in the side panel / browser stage always dispatches
   // to the connected Driver, even if the mode pill was cleared earlier.
   // Only an explicit "chat:" prefix keeps it in plain chat.
+  // Direct open/search: instant link card / cloud read, NEVER stage or
+  // list_tabs, even if browser view is open or a stale activeTab exists.
+  // Sidepanel (real driver beside tab) keeps native browser route.
+  if (!sidepanel) {
+    const plan = openLinkPlan(raw);
+    if (plan) return { route: plan.search ? "cloud_open" : "open_link",
+      goal: raw, openLink: plan, reason: "deterministic-open-fast-path" };
+  }
   if ((sidepanel || browserView || driverConnected) && hasBrowserIntent(raw))
     return { route: "browser", goal: raw,
       reason: sidepanel ? "sidepanel-browser-intent" : "browser-view-intent" };
-  // Phone/no-driver open goal: instant anchor, never the model loop.
-  if (!sidepanel && !driverConnected) {
-    const plan = openLinkPlan(raw);
-    if (plan) return { route: "open_link", goal: raw, openLink: plan,
-      reason: "deterministic-open-fast-path" };
-  }
   if (explicitMode === "chat") return { route: "chat", goal: raw,
     reason: "explicit-chat" };
   if (explicitMode === "browser") return { route: "browser", goal: raw,
@@ -428,4 +432,16 @@ export function tabLeaseChip({ sidepanel = false, activeTab = null,
     label: "NEXUS can use this tab", title, button: "Stop" };
   return { visible: true, action: "grant",
     label: "Let NEXUS control this tab", title, button: "Allow" };
+}
+
+// 2-lane browser execution: Lane1 fast-fetch/open, Lane2 interactive.
+export function browserLane(text) {
+  const g = String(text || "").trim();
+  const plan = openLinkPlan(g);
+  if (plan && !plan.search) return { lane: "1A", plan };
+  if (plan?.search || /\b(search|read|find|summarise|summarize|batao|what is|who is)\b/i.test(g))
+    return { lane: "1B", plan };
+  if (/\b(click|tap|fill|type|scroll|book|log ?in|submit|select|press|control)\b/i.test(g))
+    return { lane: "2", plan: null };
+  return { lane: "1B", plan };
 }

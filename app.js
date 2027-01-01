@@ -24,7 +24,7 @@ import { wipeLegacyChatStorage, syncBadgeLabel } from "./chat-storage-client.js"
 import { createSender, renderMarkdown, escapeHtml, createThreadStore,
   titleFromPrompt, groupLabel, validateAttachment, readImageDataUrl,
   quotaResetIn, isSidepanelSearch, routeComposerPrompt, browserChatContext,
-  browserSnapshotAnswer, tabLeaseChip } from "./companion-core.js";
+  browserSnapshotAnswer, tabLeaseChip, openLinkPlan } from "./companion-core.js";
 import { icon } from "./icons.js";
 import { runBrowserAgentLoop, parsePlannerReply, browserSynthesisPrompt,
   stageLabelFor, browserStepTimeline } from "./browser-agent.js";
@@ -651,11 +651,15 @@ async function executeBrowserPrimitive(plan, signal) {
   const jobId = queued.job?.id;
   if (!jobId) throw new Error("browser job was not queued");
   const deadline = Date.now() + 90000;
+  const ackDeadline = Date.now() + 3000; // 3s first-event watchdog
   while (Date.now() < deadline) {
     if (signal?.aborted) throw Object.assign(new Error("stopped"), { decision: "stopped" });
     await new Promise(r => setTimeout(r, 1200));
     const jobs = (await live.browserJobs().catch(() => ({}))).jobs || [];
     const job = jobs.find(j => j.id === jobId);
+    if ((!job || job.status === "queued") && Date.now() > ackDeadline)
+      throw Object.assign(new Error("driver did not acknowledge within 3s"),
+        { decision: "watchdog" });
     if (!job || job.status === "queued" || job.status === "claimed") continue;
     if (job.status === "done") return parseMaybeJson(job.result) ?? job.result;
     const err = new Error(job.lastError || ("browser job " + job.status));
@@ -748,7 +752,13 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
         plan: result.pausedPlan };
   } catch (e) {
     slot.status = "error"; slot.statusText = "";
-    slot.text = ctrl.signal.aborted
+    if (e.decision === "watchdog") {
+      slot.openLink = openLinkPlan(goal) || slot.openLink || null;
+      slot.statusText = "Offline (Cloud Fast Mode)";
+      slot.text = "Driver ne 3 second me jawab nahi diya, task rok diya. " +
+        (slot.openLink ? "Neeche wale button se phone par khol lo." : "Cloud Fast Mode me ho.");
+      ctx.open("chat");
+    } else slot.text = ctrl.signal.aborted
       ? "Stopped. I did not run any further browser steps."
       : "I could not finish that browser task: " + e.message +
         ". Nothing else was executed.";
@@ -782,7 +792,7 @@ async function sendBrowserTask(goal) {
     thread.title = titleFromPrompt(goal);
   thread.messages.push({ role: "user", text: goal });
   const slot = { role: "assistant", text: "", status: "working",
-    statusText: "Browser task: Listing tabs...", meta: null,
+    statusText: "Browser task: Checking device...", meta: null,
     browserSteps: [], trace: [] };
   thread.messages.push(slot);
   renderMessages(true);
@@ -795,7 +805,6 @@ async function sendBrowserTask(goal) {
   // the laptop off), then Chrome, then direct-fetch + Open Link. Desktop
   // and side panel keep the native Chrome loop below.
   const phoneOrigin = !sidepanel &&
-    !(state.view === "browser" && state.mode === "split") &&
     matchMedia("(max-width: 768px)").matches;
   if (phoneOrigin) {
     try {
@@ -813,7 +822,19 @@ async function sendBrowserTask(goal) {
         renderMessages(true); renderRailHistory();
         return;
       }
-    } catch { /* router unavailable: fall through to Chrome loop */ }
+    } catch { /* router unavailable: fall through to presence check */ }
+  }
+  // Presence gate: never dispatch driver RPC / open stage when offline.
+  if (!sidepanel) {
+    const st = await live.browserStatus().catch(() => null);
+    if (st && !st.laptopOnline && !st.androidOnline) {
+      const plan = openLinkPlan(goal);
+      slot.text = "Offline (Cloud Fast Mode). Laptop aur Android companion offline hain, isliye koi browser task queue nahi kiya.";
+      slot.openLink = plan || null;
+      slot.status = "done"; slot.statusText = "Offline (Cloud Fast Mode)";
+      renderMessages(true); return;
+    }
+    if (st?.laptopOnline) ctx.open("browser");
   }
   await refreshActiveTab().catch(() => null);
   await runBrowserSlot(goal, slot);
@@ -927,8 +948,13 @@ composer.addEventListener("submit", async e => {
     renderMessages(true); renderRailHistory();
     return;
   }
+  if (route.route === "cloud_open" && !ready.length) {
+    sendBrowserTask(route.goal); // cloud read + link, no stage
+    return;
+  }
   if (route.route === "browser" && !ready.length) {
-    ctx.open("browser");
+    // Stage opens only inside sendBrowserTask after presence confirms
+    // a live driver; opening it here caused the offline blank-stage hang.
     sendBrowserTask(route.goal);
     return;
   }
@@ -989,7 +1015,7 @@ composer.querySelectorAll("[data-chip-mode]").forEach(b =>
     prefillComposer(b.dataset.chipPrompt, mode);
     // Browser task must visibly open the Live Browser Stage workspace,
     // not only arm a composer mode/prefix (owner live bug 2027-01-01).
-    if (mode === "browser" && !sidepanel) ctx.open("browser");
+    if (mode === "browser" && !sidepanel && innerWidth > 768) ctx.open("browser");
   }));
 for (const input of Object.values(fileInputs))
   input.onchange = () => { addFiles(input.files); input.value = ""; };

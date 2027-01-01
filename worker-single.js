@@ -1422,7 +1422,7 @@ async function listDevices(env){ const rows=await dbAll(env,"SELECT * FROM devic
       androidExecution:Boolean(n.androidExecution),
       deviceType:n.kind==="android-companion"?"android":/chrome|extension/i.test(n.kind||"")?"chrome":n.kind,
       executionNote:n.note,
-      online:Boolean(!d.revokedAt&&d.lastSeenAt&&Date.now()-Date.parse(d.lastSeenAt)<120000)};}); }
+      online:Boolean(!d.revokedAt&&d.lastSeenAt&&Date.now()-Date.parse(d.lastSeenAt)<30000)};}); }
 async function listDeviceJobs(env){ const rows=await dbAll(env,"SELECT * FROM device_jobs ORDER BY created_at DESC LIMIT 100");
   if(rows)return rows.map(r=>{ const payload=JSON.parse(r.payload||"{}"); const meta=payload._meta||{}; delete payload._meta;
     return {id:r.id,action:r.action,capability:r.capability,payload,status:r.status,priority:r.priority,attempts:r.attempts,deviceId:r.device_id,leaseUntil:r.lease_until,lastError:r.last_error,result:r.result,taskId:r.task_id,createdAt:r.created_at,updatedAt:r.updated_at,binding:meta.binding||null,consequential:Boolean(meta.consequential)}; });
@@ -1511,7 +1511,22 @@ async function directDeviceFallback(env, goal) {
       text: plan.note, openLink: { label: plan.label, url: plan.url },
       note: "Laptop offline; tappable phone open-link, never a silent queue",
       timeline: [{ label: "Laptop offline - phone link ready", status: "done" }] };
-  const read = await toolHttpRead({ url: plan.url }).catch(e => ({ error: e.message }));
+  let read;
+  const wikiQ = plan.url.includes("en.wikipedia.org") &&
+    new URL(plan.url).searchParams.get("search");
+  if (wikiQ) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      const r = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/" +
+        encodeURIComponent(wikiQ.replace(/\s+/g, "_")),
+        { signal: ctrl.signal, headers: { "User-Agent": "NEXUS/1.0" } });
+      const j = await r.json().catch(() => ({}));
+      read = j.extract ? { text: "<untrusted_webpage>\n" + j.extract.slice(0, 700) + "\n</untrusted_webpage>" }
+        : { error: "no summary" };
+    } catch (e) { read = { error: String(e.message || e) }; }
+    finally { clearTimeout(t); }
+  } else read = await toolHttpRead({ url: plan.url }).catch(e => ({ error: e.message }));
   const text = read.error ? "" : String(read.text || "").slice(0, 700);
   return { route: "direct", ok: true, url: plan.url, laptopOffline: true,
     text: (text ? text + "\n\n" : "") + plan.note +
@@ -6037,7 +6052,8 @@ export default {
             !d.revokedAt && (d.online || brain.androidSockets > 0));
           const laptopOnline = extOnline || brain.chromeSockets > 0;
           return json(request, { ok: true, extensionOnline: laptopOnline,
-            laptopOnline, androidOnline,
+            laptopOnline, androidOnline, isChromeOnline: laptopOnline,
+            isAndroidOnline: androidOnline,
             phoneFallback: !laptopOnline && !androidOnline,
             primitives: BROWSER_PRIMITIVES, visionModels: VISION_MODELS,
             note: laptopOnline ? "Laptop Chrome online"
@@ -6060,7 +6076,7 @@ export default {
                 String(read.text || read.content || "").slice(0, 6000)),
               error: read.error || null });
           }
-          const url = (goal.match(/https?:\/\/[^\s)]+/) || [])[0];
+          const url = goalOpenUrl(goal) || (goal.match(/https?:\/\/[^\s)]+/) || [])[0];
           const tabIds = Array.isArray(body.tabIds) ? body.tabIds.slice(0, 10) : [];
           const action = url ? "navigate" : tabIds.length > 1 ? "read_multiple_tabs"
             : tabIds.length === 1 ? "read_tab" : "list_tabs";
