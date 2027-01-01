@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEXUS device validation</title>
+<style>body{font-family:system-ui;margin:16px;max-width:560px}button{padding:12px 18px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:16px}pre{white-space:pre-wrap;background:#f3f4f6;padding:12px;border-radius:10px}li{margin:8px 0}</style></head>
+<body><h1>NEXUS phone validation</h1>
+<p>Laptop band rakho. Ye page sirf numbers bhejta hai, chat ya page content nahi.</p>
+<ol><li>Neeche button dabao.</li><li>Page reload hoga, continuity check hoga.</li><li>Result yahi dikhega aur NEXUS ko bhej diya jayega.</li></ol>
+<button id="run">Validation chalao</button><pre id="out">Ready</pre>
+<script>
+const out=document.getElementById('out');
+const nav=performance.getEntriesByType('navigation')[0]||{};
+const cold=Math.round(nav.responseEnd||performance.now());
+async function api(path,opts){const r=await fetch(path,{credentials:'same-origin',headers:{'content-type':'application/json','x-nexus-request':'1'},...opts});if(!r.ok)throw new Error(path+' '+r.status);return r.json()}
+async function finish(continuity){
+  let devices=[];try{devices=(await api('/api/devices')).devices||[]}catch(e){}
+  const now=Date.now();
+  const online=devices.filter(d=>d.lastSeenAt&&now-Date.parse(d.lastSeenAt)<90000&&!d.revokedAt);
+  const driver=online.find(d=>/firefox|android/.test(d.kind||''))||online[0];
+  const report={platform:/Android/i.test(navigator.userAgent)?'android':'unknown',
+    browser:/Firefox/i.test(navigator.userAgent)?'firefox':/Chrome/i.test(navigator.userAgent)?'chrome':'other',
+    coldStartMs:cold,shellInteractiveMs:Math.round(performance.now()),continuity,
+    laptopOff:!online.some(d=>/chrome/.test(d.kind||'')),
+    driverKind:driver?(/firefox/.test(driver.kind)?'firefox-android':/android/.test(driver.kind)?'android-companion':'chrome-desktop'):'none',
+    driverOnline:Boolean(driver),browserExec:driver?'untested':'blocked',
+    network:navigator.onLine?'unknown':'offline'};
+  try{const saved=await api('/api/validation/report',{method:'POST',body:JSON.stringify(report)});
+    out.textContent=JSON.stringify(saved.report,null,2)+'\n\n'+(driver?'Driver online hai. Ab NEXUS chat me browser task do.':'Driver offline hai. Firefox add-on pair karke phir chalao.');
+  }catch(e){out.textContent='Sign in karke phir try karo. '+e.message}
+}
+if(sessionStorage.getItem('nexus-validate')==='1'){sessionStorage.removeItem('nexus-validate');finish('pass')}
+document.getElementById('run').onclick=()=>{sessionStorage.setItem('nexus-validate','1');location.reload()};
+</script></body></html>

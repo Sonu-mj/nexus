@@ -18,6 +18,9 @@
       },
       "id": "nexus-companion@crazzyjadu.workers.dev",
       "strict_min_version": "109.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "120.0"
     }
   },
   "content_security_policy": {
@@ -44,5 +47,5 @@
     "default_panel": "sidebar.html",
     "default_title": "NEXUS Companion"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

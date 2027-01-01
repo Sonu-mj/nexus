@@ -1119,3 +1119,14 @@ meldport ready, dreamprompting disabled); authenticated click-through.
 - Fix: google.com/search fetch hard-banned, isBotBlockedOrCaptcha discard+failover,
   query extractor, Gemini google_search grounding -> Google News RSS/Wikipedia API
   -> DDG lite, source cards, POST /api/web/read sanitized RAM reader drawer.
+
+## Physical-device validation pack (2027-01-01)
+- Evidence: mocked tests/device-validation.test.js; live endpoint/page
+  verified after deploy. Physical phone result UNVERIFIED until owner runs
+  /validate.html with laptop off.
+- POST /api/validation/report + GET /api/validation/summary (auth,
+  metrics/enums only, no chat/page content). validate.html measures
+  cold-start + reload continuity + driver presence, reports to Worker.
+- Firefox package v0.2.0 gecko_android declared; permanent Android install
+  needs AMO-signed package (listed/unlisted), unsigned bypass refused.
+  OWNER-INSTALL.md one-page steps. No separate APK started.

@@ -35,6 +35,7 @@ import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/br
 import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
 import { zeroCaptchaSearch, readWebPage, isBotBlockedOrCaptcha, isGoogleSearchUrl, extractSearchQuery } from "./src/browser/web-search.js";
 import { executionProtocolDescriptor, planExecution, evaluateMcpServer, workerAdvertisementFromDevice } from "./src/execution/protocol.js";
+import { sanitizeValidationReport, validationSummary } from "./src/validation/device-validation.js";
 const browserApprovals = new ApprovalLedger();
 import { jobDue, nextRun, budgetDecision, watcherDecision, autopilotWriteGate, validateJob, telegramGate, parseTelegramCommand, QUIET_DEFAULT, inQuietHours } from "./src/autopilot/index.js";
 import { audioMagic, voicePrompt, transcribeGroq } from "./src/voice/index.js";
@@ -5254,6 +5255,21 @@ export default {
         }
         return json(request, { ok:false, error:"unknown execution route",
           routes:executionProtocolDescriptor().routes }, 404);
+      }
+      if (seg[1] === "validation") {
+        if (seg[2] === "report" && request.method === "POST") {
+          const report = sanitizeValidationReport(body || {});
+          await logEvent(env, "device_validation", JSON.stringify(report));
+          return json(request, { ok:true, report,
+            note:"metrics only; no chat/page content stored" });
+        }
+        if (seg[2] === "summary" && request.method === "GET") {
+          const rows = await dbAll(env,
+            "SELECT detail FROM logs WHERE event='device_validation' ORDER BY created_at DESC LIMIT 50");
+          const list = rows || memStore.logs.filter(l=>l.event==="device_validation");
+          return json(request, { ok:true, ...validationSummary(list) });
+        }
+        return json(request, { ok:false, error:"unknown validation route" }, 404);
       }
       if (seg[1] === "web" && seg[2] === "read" && request.method === "POST") {
         const read = await readWebPage({ url: String(body.url || "") });
