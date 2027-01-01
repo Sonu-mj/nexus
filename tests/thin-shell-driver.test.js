@@ -29,7 +29,7 @@ test("config validation + compatibility badge logic", () => {
   assert.equal(validateExtensionConfig({ ...extensionConfig(), workerOrigin: "https://evil.example" }), null);
   assert.equal(driverCompatible(1, extensionConfig()), true);
   assert.equal(driverCompatible(1, { ...extensionConfig(), minProtocolVersion: 2 }), false);
-  assert.deepEqual(DRIVER_PRIMITIVES.length, 12);
+  assert.deepEqual(DRIVER_PRIMITIVES.length, 13);
 });
 test("thin shell origin lock, frozen primitives, unknown command, zero localStorage", () => {
   const host = fs.readFileSync("chrome-extension/sidepanel-host.js", "utf8");

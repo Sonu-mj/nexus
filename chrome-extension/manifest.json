@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEXUS Companion",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "description": "Pair this Chrome with NEXUS: Visual Cinema auto-browse, glowing active-tab overlay, live preview to phone, approval-gated writes, human-takeover firewall. No banking, no password capture.",
   "permissions": [
     "storage",
@@ -9,7 +9,8 @@
     "activeTab",
     "scripting",
     "tabs",
-    "sidePanel"
+    "sidePanel",
+    "tabGroups"
   ],
   "host_permissions": [
     "https://nexus-api.crazzyjadu.workers.dev/*",

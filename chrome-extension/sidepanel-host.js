@@ -14,6 +14,11 @@ window.addEventListener("message", (event) => {
       WORKER_ORIGIN);
   }).catch(() => {});
 });
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === "nexus-active-tab")
+    document.getElementById("cloud").contentWindow.postMessage(
+      { type: "nexus-active-tab", activeTab: msg.activeTab }, WORKER_ORIGIN);
+});
 chrome.runtime.sendMessage({ type: "nexus-config-refresh" }).then((res) => {
   const badge = document.getElementById("badge");
   if (res && res.compatible === false) {

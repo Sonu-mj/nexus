@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "v2.4.1: self-snapshot ban, explicit target lease, no raw JSON dumps, live stage frames. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  "notes": "v2.5.0: Gemini-style side-panel auto-browse, NEXUS tab group, gradient overlay, active-tab context bar, self-target ban. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
   "releasedAt": "2027-01-01",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.4.1",
+  "actionLibraryVersion": "2.5.0",
   "files": [
     "manifest.json",
     "background.js",
@@ -24,7 +24,8 @@
     "activeTab",
     "scripting",
     "tabs",
-    "sidePanel"
+    "sidePanel",
+    "tabGroups"
   ],
   "optionalPermissions": [
     "notifications"
@@ -36,6 +37,6 @@
     "http://*/*",
     "https://*/*"
   ],
-  "sha256": "ce538669c88cc1f23699e8dd66afd690698e192650ebe3912afe93ddb185994e",
-  "signature": "dANtpSpohbFotGMJXWh9HvysBGv2FumCQwN6C8lXhxXpLcwph8P/oRxpG+Ydta4lrEJMhgFc+nmP5tlPn0+ptg=="
+  "sha256": "a384480421779c80eefe678843be7888c60eb012f66b00268622c88e82c753e4",
+  "signature": "0upCmUAlpsVM0IYX4cwSWPZlRxrbw6QZ/IE4hvjbEpi6NsXsbKJhxo6lM3+YWxj9RfC0dut9dxBgWNYzNlUvLg=="
 }

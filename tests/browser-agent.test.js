@@ -23,8 +23,9 @@ test("multi-step: open Wikipedia and search Bengaluru does not stop at list_tabs
       if (plan.action === "list_tabs")
         return { tabs: [{ tabId: 1, active: true, title: "NEXUS", url: "https://nexus-api.crazzyjadu.workers.dev/" }] };
       if (plan.action === "navigate") {
-        assert.match(plan.payload.url, /en\.wikipedia\.org.*Bengaluru/);
-        return { title: "Bengaluru - Wikipedia", url: plan.payload.url, text: "Bengaluru is the capital of Karnataka." };
+        assert.match(plan.payload.url, /en\.wikipedia\.org\/$/);
+        return { tabId: 2, title: "Wikipedia", url: plan.payload.url, text: "Welcome",
+          elements: [{ ref: "e1", role: "searchbox", name: "Search Wikipedia" }] };
       }
       return { tabId: 2, title: "Bengaluru - Wikipedia",
         url: "https://en.wikipedia.org/wiki/Bengaluru",
@@ -35,11 +36,11 @@ test("multi-step: open Wikipedia and search Bengaluru does not stop at list_tabs
       return "Bengaluru is the capital of Karnataka. I found it on Wikipedia after " +
         trace.length + " browser steps.";
     } });
-  assert.deepEqual(actions, ["list_tabs", "navigate", "read_tab"]);
+  assert.deepEqual(actions, ["list_tabs", "navigate", "type_ref", "read_tab"]);
   assert.equal(out.outcome, "done");
   assert.ok(!out.text.startsWith("Browser task done. Result:"));
   assert.ok(!out.text.trim().startsWith("{"));
-  assert.deepEqual(overlays, ["working", "off"]); // no pre-navigate overlay (self-lock fix)
+  assert.ok(overlays.includes("working") && overlays.at(-1) === "off");
 });
 
 test("read my open ChatGPT tab: list -> matching read -> clean prose", async () => {

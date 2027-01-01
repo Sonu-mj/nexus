@@ -1,17 +1,17 @@
 // Browser-task agent loop (Rs 0, volatile RAM only).
 // Observe -> Plan -> Act -> Observe, bounded at 10 primitive steps.
 // Raw tool JSON is trace data only; chat always gets synthesized prose.
-export const BROWSER_AGENT_MAX_STEPS = 10;
+export const BROWSER_AGENT_MAX_STEPS = 12;
 export const BROWSER_AGENT_ACTIONS = ["list_tabs", "navigate", "read_tab",
   "read_multiple_tabs", "click_ref", "type_ref", "select_ref", "scroll_ref",
-  "wait_for", "screenshot_tab", "set_overlay_state", "upload_ref"];
+  "wait_for", "screenshot_tab", "set_overlay_state", "go_back", "upload_ref"];
 const ALIASES = { snapshot_tab: "read_tab", capture_frame: "screenshot_tab",
   scroll: "scroll_ref", snapshot: "read_tab" };
 export const stageLabelFor = action => ({
   list_tabs: "Listing tabs", navigate: "Opening page", read_tab: "Reading",
   read_multiple_tabs: "Reading tabs", click_ref: "Clicking",
   type_ref: "Typing", select_ref: "Selecting", scroll_ref: "Scrolling",
-  wait_for: "Waiting", screenshot_tab: "Capturing preview",
+  wait_for: "Waiting", screenshot_tab: "Capturing preview", go_back: "Going back", upload_ref: "Uploading",
   done: "Done", approval: "Waiting approval", takeover: "Human takeover",
   stopped: "Stopped" })[action] || "Working";
 
@@ -105,11 +105,12 @@ export function compactObservation(action, result) {
 const PAYLOAD_FIELDS = {
   list_tabs: [], navigate: ["url", "callerSurface"], read_tab: ["tabId", "windowId"],
   read_multiple_tabs: ["tabIds"], click_ref: ["ref", "tabId", "windowId", "urlHash", "domEpoch", "approved", "label"],
-  type_ref: ["ref", "text", "tabId", "windowId", "urlHash", "domEpoch", "approved", "label"],
+  type_ref: ["ref", "text", "tabId", "windowId", "urlHash", "domEpoch", "approved", "label", "pressEnter"],
+  go_back: ["tabId", "windowId"],
   select_ref: ["ref", "value", "tabId", "windowId", "urlHash", "domEpoch", "approved", "label"],
   scroll_ref: ["direction", "tabId", "windowId"], wait_for: ["text", "tabId", "windowId"],
   screenshot_tab: ["tabId", "windowId"], set_overlay_state: ["state", "label", "tabId", "windowId"],
-  upload_ref: ["ref", "fileName", "tabId", "windowId", "approved"] };
+  upload_ref: ["ref", "fileName", "fileType", "fileDataUrl", "tabId", "windowId", "urlHash", "domEpoch", "approved", "label"] };
 export function validateBrowserPlan(plan = {}, context = {}) {
   if (plan.done === true) return { ok: true, done: true,
     reason: cleanText(plan.reason, 200) || "goal complete" };
@@ -129,7 +130,8 @@ export function validateBrowserPlan(plan = {}, context = {}) {
         .map(x => Number(String(x).trim())).filter(Number.isInteger).slice(0, 8);
       if (!ids.length) return { ok: false, error: "tabIds required" };
       payload.tabIds = ids.join(",");
-    } else payload[f] = cleanText(src[f], f === "text" ? 1000 : 500);
+    } else if (f === "pressEnter") payload[f] = src[f] === true || src[f] === "1" ? "1" : "";
+    else payload[f] = cleanText(src[f], f === "text" ? 1000 : f === "fileDataUrl" ? 6000000 : 500);
   }
   if (payload.tabId != null && (context.selfTabIds || []).map(Number).includes(payload.tabId))
     return { ok: false, decision: "block",
@@ -169,8 +171,7 @@ function searchTarget(goal) {
   const g = goal.trim();
   let m = g.match(/open\s+wikipedia(?:\s+and)?\s+(?:search|find|look up)\s+(.+)/i) ||
     g.match(/search\s+(.+?)\s+on\s+wikipedia/i);
-  if (m) return "https://en.wikipedia.org/wiki/Special:Search?search=" +
-    encodeURIComponent(m[1].trim());
+  if (m) return "https://en.wikipedia.org/"; // then type query + Enter visibly
   m = g.match(/search\s+(.+?)\s+on\s+(google|youtube|github)/i);
   if (m) {
     const q = encodeURIComponent(m[1].trim());
@@ -224,11 +225,30 @@ export function deterministicBrowserPlan(goal, trace = [], context = {}) {
         reason: "read most recent non-NEXUS tab" };
     return { askUser: true, reason: "no non-NEXUS tab open" };
   }
-  if (last.action === "navigate")
-    return { action: "read_tab",
-      payload: obs?.tabId != null ? { tabId: obs.tabId,
-        ...(obs.windowId != null ? { windowId: obs.windowId } : {}) } : {},
-      reason: "observe opened page" };
+  if (["navigate", "read_tab"].includes(last.action)) {
+    const q = (g.match(/(?:search|find|look up)\s+(.+?)(?:\s+on\s+\w+)?$/i) || [])[1];
+    const typed = trace.some(s => s.action === "type_ref");
+    if (q && !typed && Array.isArray(obs?.elements)) {
+      const box = obs.elements.find(e => /search/i.test((e.role || "") + " " + (e.name || "")) &&
+        /searchbox|textbox|combobox/i.test(e.role || "textbox")) ||
+        obs.elements.find(e => /searchbox/i.test(e.role || ""));
+      if (box?.ref) return { action: "type_ref",
+        payload: { ref: box.ref, text: q.trim().replace(/\.$/, ""),
+          pressEnter: "1", label: box.name || "Search",
+          ...(obs.tabId != null ? { tabId: obs.tabId } : {}),
+          ...(obs.urlHash ? { urlHash: obs.urlHash } : {}),
+          ...(obs.domEpoch ? { domEpoch: obs.domEpoch } : {}) },
+        reason: "type search query and press Enter" };
+    }
+    if (last.action === "navigate" && !obs?.elements?.length)
+      return { action: "read_tab",
+        payload: obs?.tabId != null ? { tabId: obs.tabId, ...(obs.windowId != null ? { windowId: obs.windowId } : {}) } : {},
+        reason: "observe opened page" };
+    if (last.action === "navigate" && q && !typed)
+      return { needsPlanner: true, reason: "find search box" };
+    if (last.action === "navigate")
+      return { done: true, reason: "page opened and observed atomically" };
+  }
   if (["click_ref", "type_ref", "select_ref", "scroll_ref", "wait_for"].includes(last.action))
     return { action: "read_tab",
       payload: obs?.tabId != null ? { tabId: obs.tabId,
@@ -292,6 +312,17 @@ export function fallbackBrowserSynthesis(goal, trace = [], outcome = "done") {
   return "I ran the browser steps I could verify, but the page did not return readable content. The trace below has the exact step results.";
 }
 
+export function browserStepTimeline(trace = []) {
+  return trace.filter(s => s.action !== "list_tabs").map((s, i) => {
+    const o = s.observation || {}, host = (() => { try { return new URL(o.url).hostname; } catch { return ""; } })();
+    const label = s.action === "navigate" ? "Opened " + (host || o.title || "page")
+      : s.action === "type_ref" ? 'Typed "' + String(s.payload?.text || "").slice(0, 60) + '" in ' + (s.payload?.label || "Search")
+      : s.action === "click_ref" ? 'Clicked "' + (s.payload?.label || "element") + '"'
+      : s.action === "read_tab" ? "Read " + (o.title || host || "page")
+      : stageLabelFor(s.action);
+    return (i + 1) + ". " + label;
+  });
+}
 export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
   onStep, overlay, shouldStop, context = {}, initialTrace = [],
   firstPlan = null, maxSteps = BROWSER_AGENT_MAX_STEPS } = {}) {
@@ -402,7 +433,7 @@ export async function runBrowserAgentLoop({ goal, execute, plan, synthesize,
   if (!text || looksLikeRawJsonDump(text))
     text = fallbackBrowserSynthesis(goal, trace, outcome);
   if (outcome === "partial")
-    text += "\n\nI stopped at the 10-step safety limit before fully finishing.";
+    text += "\n\nI stopped at the 12-step safety limit before fully finishing.";
   if (outcome === "ask" || outcome === "takeover")
     text = fallbackBrowserSynthesis(goal, trace, outcome);
   if (outcome === "failed" && error)

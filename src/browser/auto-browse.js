@@ -4,9 +4,9 @@
 export const BROWSER_PRIMITIVES = ["list_tabs","read_tab","read_multiple_tabs",
   "navigate","click_ref","type_ref","select_ref","scroll","wait_for",
   "screenshot_tab","read_page_diagnostics","upload_ref","scroll_ref","set_overlay_state",
-  "snapshot_tab","capture_frame","snapshot","extract","som_snapshot"];
+  "snapshot_tab","capture_frame","snapshot","extract","som_snapshot","go_back"];
 export const READ_ONLY_PRIMITIVES = new Set(["list_tabs","read_tab",
-  "read_multiple_tabs","scroll","scroll_ref","wait_for","screenshot_tab",
+  "read_multiple_tabs","scroll","scroll_ref","wait_for","screenshot_tab","go_back",
   "read_page_diagnostics","set_overlay_state"]);
 export const CANONICAL_APP_URL = "https://nexus-api.crazzyjadu.workers.dev/";
 export const VISION_MODELS = [

@@ -310,12 +310,17 @@ export const hasPageIntent = text => PAGE_INTENT_RE.test(String(text || ""));
 const BROWSER_INTENT_RE = /^(?:please\s+)?(?:open|go to|visit|navigate to|click|tap|press|scroll|type|fill|select|submit|check|show|read|summarise|summarize)\b|\b(?:this page|the page|current page|active tab|this tab|open tabs?|title of the page|page title|scroll down|scroll up|click search)\b/i;
 export const hasBrowserIntent = text => BROWSER_INTENT_RE.test(String(text || "").trim());
 export function browserChatContext({ sidepanel = false, browserView = false,
-  driverConnected = false, activeTab = null } = {}) {
+  driverConnected = false, activeTab = null, attachedTabs = [],
+  contextOn = true } = {}) {
   const blocked = /\[blocked|bitwarden|bank|payment|checkout|paypal|wallet/i
     .test(String(activeTab?.title || "") + " " + String(activeTab?.url || ""));
   return { sidepanel: Boolean(sidepanel), browserView: Boolean(browserView),
     driverConnected: Boolean(driverConnected || sidepanel || activeTab),
-    activeTab: activeTab ? (blocked
+    attachedTabs: (contextOn ? attachedTabs : []).slice(0, 8).map(t => ({
+      tabId: t.tabId ?? null, title: String(t.title || "").slice(0, 160),
+      url: /\[blocked|bitwarden|bank|payment/i.test(String(t.url || ""))
+        ? "[blocked]" : String(t.url || "").slice(0, 400) })),
+    activeTab: !contextOn ? null : activeTab ? (blocked
       ? { title: "[blocked - human takeover]", url: "[blocked]" }
       : { tabId: activeTab.tabId ?? null,
           title: String(activeTab.title || "").slice(0, 160),

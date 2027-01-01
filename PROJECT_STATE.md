@@ -1,3 +1,15 @@
+## Chrome Auto-Browse Gemini-style (2027-01-01, mocked)
+Side-panel-first: cyan NEXUS tab group lease (new/reused tab, current tab
+for page goals), atomic navigate+inject+overlay+snapshot (5s readiness,
+8s RPC timeout), ensureDriverInjected, gradient border (cyan working /
+amber takeover / emerald done) + pill Pause/Take Over/Stop/Escape,
+active-tab context bar ON/OFF + +Tabs attach (volatile RAM, live
+onActivated/onUpdated via origin-locked postMessage), 12-step loop with
+pressEnter/go_back/upload_ref, step timeline + clean prose (zero raw
+JSON), phone-only captureVisibleTab preview. Extension v2.5.0 signed.
+Evidence: tests/gemini-autobrowse.test.js 5/5 mocked. Owner: reload
+extension, pin side panel, live Wikipedia search unverified.
+
 # Project State - 1 Jan 2027
 
 ## 1 Jan 2027 Self-snapshot + raw JSON dump fix (mocked; owner reload pending)

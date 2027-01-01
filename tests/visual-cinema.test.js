@@ -20,7 +20,7 @@ test("overlay lifecycle: shadow DOM, border states, shield, HUD, Escape unlock",
   const ov = read("chrome-extension/content/visual-overlay.js");
   assert.match(ov, /attachShadow\(\{ mode: "closed" \}\)/);
   assert.match(ov, /z-index:2147483647/);
-  assert.match(ov, /\.border\.amber/); assert.match(ov, /\.border\.red/);
+  assert.match(ov, /\.border\.amber/); assert.match(ov, /\.border\.done/);
   assert.match(ov, /pointer-events:auto/); // input-lock shield
   assert.match(ov, /classList\.add\("pulse"\)/); // shield click pulses HUD
   for (const b of ["Pause", "Take Over", "Stop"]) assert.ok(ov.includes(b), b);
@@ -130,7 +130,7 @@ test("preview subscription fail-closed 401, authed subscribes RAM-only", async (
   assert.equal(bad.s, 403);
 });
 
-test("phone 390 stage + side panel stage, zero overflow, version 2.4.1", () => {
+test("phone 390 stage + side panel stage, zero overflow, version 2.5.0", () => {
   const ws = read("workspaces.js"), css = read("styles.css");
   assert.match(ws, /Live Browser Stage/);
   assert.match(ws, /stageApprove/); assert.match(ws, /Approve Write/);
@@ -145,6 +145,6 @@ test("phone 390 stage + side panel stage, zero overflow, version 2.4.1", () => {
   assert.match(spjs, /event\.origin !== WORKER_ORIGIN/);
   assert.ok(!/localStorage/.test(spjs));
   const manifest = JSON.parse(read("chrome-extension/manifest.json"));
-  assert.equal(manifest.version, "2.4.1");
+  assert.equal(manifest.version, "2.5.0");
   assert.match(read("src/extension-protocol.js"), /content\/visual-overlay\.js/);
 });

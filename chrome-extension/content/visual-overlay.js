@@ -12,10 +12,18 @@
   const CSS = `
     :host{all:initial}
     .border{position:fixed;inset:0;pointer-events:none;z-index:2147483646;
-      border:3px solid #22d3ee;box-shadow:inset 0 0 24px rgba(34,211,238,.55),
-      inset 0 0 4px rgba(34,211,238,.9);border-radius:6px;transition:border-color .3s}
-    .border.amber{border-color:#f59e0b;box-shadow:inset 0 0 24px rgba(245,158,11,.55)}
-    .border.red{border-color:#ef4444;box-shadow:inset 0 0 24px rgba(239,68,68,.6)}
+      border:4px solid transparent;border-radius:8px;
+      background:linear-gradient(#0000,#0000) padding-box,
+        linear-gradient(120deg,#22d3ee,#3b82f6,#a855f7,#22d3ee) border-box;
+      background-size:100% 100%,300% 300%;animation:grad 3s linear infinite;
+      box-shadow:inset 0 0 28px rgba(34,211,238,.5)}
+    @keyframes grad{to{background-position:0 0,300% 0}}
+    .border.amber{background:linear-gradient(#0000,#0000) padding-box,
+      linear-gradient(120deg,#f59e0b,#f97316,#f59e0b) border-box;
+      box-shadow:inset 0 0 28px rgba(245,158,11,.55)}
+    .border.done{background:linear-gradient(#0000,#0000) padding-box,
+      linear-gradient(120deg,#10b981,#34d399,#10b981) border-box;
+      box-shadow:inset 0 0 28px rgba(16,185,129,.55);animation:grad 1.2s linear infinite}
     .shield{position:fixed;inset:0;pointer-events:auto;z-index:2147483645;
       background:transparent;cursor:not-allowed}
     .hud{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:auto;
@@ -98,8 +106,8 @@
   function setState(state, label) {
     if (!root) return;
     els.border.className = "border" +
-      (state === "approval" || state === "paused" ? " amber"
-        : state === "takeover" ? " red" : "");
+      (["approval","paused","takeover"].includes(state) ? " amber"
+        : state === "done" ? " done" : "");
     if (label) els.label.textContent = label;
   }
   function act(a) { // {type, box:[x,y,w,h], label, fileName, direction}
@@ -145,6 +153,7 @@
     const old = document.getElementById(HOST_ID); if (old) old.remove();
     return "unmounted";
   }
+  window.__NEXUS_DRIVER_READY__ = true;
   window.__nexusVisual = { mount, unmount, act, setState, unlock,
     mounted: () => !!host, locked: () => locked };
 })();

@@ -8,7 +8,7 @@ export const FRAME_ANCESTORS_CSP =
   "frame-ancestors 'self' chrome-extension:";
 export const DRIVER_PRIMITIVES = ["list_tabs","snapshot_tab","click_ref",
   "type_ref","select_ref","scroll","upload_ref","navigate","wait_for",
-  "capture_frame","set_overlay_state","read_diagnostics"];
+  "capture_frame","set_overlay_state","read_diagnostics","go_back"];
 export function extensionConfig() {
   return {
     ok: true,
