@@ -183,8 +183,11 @@ test("android UI + workflow contracts: card, no localStorage, APK workflow", () 
   const app = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
   assert.match(app, /deviceRoute/);
   assert.match(app, /Open Link|openLink/);
-  const wfPath = new URL("../.github/workflows/build-android-apk.yml",
+  const wfLive = new URL("../.github/workflows/build-android-apk.yml",
     import.meta.url);
+  const wfCopy = new URL("../android-companion/ci/build-android-apk.yml",
+    import.meta.url);
+  const wfPath = fs.existsSync(wfLive) ? wfLive : wfCopy;
   assert.ok(fs.existsSync(wfPath), "APK workflow exists");
   const wf = fs.readFileSync(wfPath, "utf8");
   assert.match(wf, /assembleDebug/);

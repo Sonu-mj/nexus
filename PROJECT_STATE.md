@@ -25,7 +25,7 @@ extension, pin side panel, live Wikipedia search unverified.
 
 ## 1 Jan 2027 Android companion APK + unified device router (mocked; owner install pending)
 Frozen thin-shell Kotlin APK (android-companion/, minSdk 26 targetSdk 35)
-built only by GitHub Actions (.github/workflows/build-android-apk.yml,
+built only by GitHub Actions (workflow canonical copy android-companion/ci/build-android-apk.yml; .github/workflows/ push blocked until owner grants gh workflow scope,
 artifact nexus-companion-v1.apk, optional signed release from secrets).
 Worker: 5-minute single-use 6-char pairing (HMAC hash-only, attempt cap,
 rate limit), hashed revocable device token, live JSON policy
