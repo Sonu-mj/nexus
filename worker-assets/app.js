@@ -251,6 +251,27 @@ const attribution = m => {
 
 const mapBackendMessage = m => ({ id: m.id || null, role: m.role, text: m.content,
   meta: m.role === "assistant" && m.provider ? { provider: m.provider, model: m.model, latencyMs: null, attempts: [], usage: m.usage || null } : null, usage: m.usage || null });
+
+// In-App Reader: RAM-only sanitized text from /api/web/read, no iframe.
+async function openReader(src) {
+  document.querySelector(".reader-drawer")?.remove();
+  const el = document.createElement("section");
+  el.className = "reader-drawer"; el.setAttribute("role", "dialog");
+  el.innerHTML = `<div class="reader-head"><strong>${escapeHtml(src.title || "Reader")}</strong>
+    <button type="button" class="quiet-btn" data-reader-close>Close</button></div>
+    <p class="fine">${escapeHtml(src.publisher || src.domain || "")}</p>
+    <div class="reader-body"><p>Loading...</p></div>
+    <a class="primary-btn" href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">Open in Browser \u2197</a>`;
+  document.body.appendChild(el);
+  el.querySelector("[data-reader-close]").onclick = () => el.remove();
+  try {
+    const r = await live.webRead(src.url);
+    el.querySelector(".reader-body").innerHTML = r.ok
+      ? (r.paragraphs?.length ? r.paragraphs : [r.text]).map(x => `<p>${escapeHtml(x)}</p>`).join("")
+      : `<p>${escapeHtml(r.error || "Could not read this page inside NEXUS.")}</p>`;
+  } catch (e) { el.querySelector(".reader-body").innerHTML =
+    `<p>${escapeHtml(e.message || "Reader failed.")}</p>`; }
+}
 function renderMessages(stick = false) {
   if (hasSession()) {
     for (const t of threads.list())
@@ -272,6 +293,7 @@ function renderMessages(stick = false) {
         (m.browserApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-browser-approve="${i}">Approve &amp; continue</button></div>` : "") +
         (m.browserTimeline?.length ? `<div class="browser-timeline">${m.browserTimeline.map(x => `<div>${escapeHtml(x)}</div>`).join("")}</div>` : "") +
         (m.androidApproval ? `<div class="msg-status"><button type="button" class="primary-btn" data-android-approve="${i}">Approve &amp; continue on phone</button></div>` : "") +
+        (m.sources?.length ? `<div class="source-cards" aria-label="Sources">${m.sources.map((src, si) => `<button type="button" class="source-card" data-read-source="${i}:${si}"><strong>${escapeHtml(src.title || src.domain || "Source")}</strong><small>${escapeHtml(src.publisher || src.domain || "")}${src.snippet ? " - " + escapeHtml(src.snippet) : ""}</small></button>`).join("")}</div>` : "") +
         (m.openLink?.url && /^https:\/\//.test(m.openLink.url) ? `<div class="msg-status"><a class="primary-btn" href="${escapeHtml(m.openLink.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.openLink.label || "Open Link")}</a></div>` : "") +
         (m.trace?.length ? `<details class="browser-trace"><summary>View trace</summary><pre>${escapeHtml(JSON.stringify(m.trace, null, 2).slice(0, 12000))}</pre></details>` : "") +
         ((m.meta?.usage || m.usage) ? `<div class="msg-usage fine">${escapeHtml(m.meta?.model || m.model || "")} ${m.meta?.latencyMs ? Math.round(m.meta.latencyMs) + "ms - " : ""}${(m.meta?.usage || m.usage).inputTokens} in - ${(m.meta?.usage || m.usage).outputTokens} out${(m.meta?.usage || m.usage).accuracy === "estimated" ? " ~est" : ""}</div>` : "")
@@ -299,6 +321,11 @@ function renderMessages(stick = false) {
   }).join("");
   // Sign in goes straight to Providers & Settings (Engine Room gate).
   messagesEl.querySelectorAll("[data-signin]").forEach(b => b.onclick = () => ctx.open("engine"));
+  messagesEl.querySelectorAll("[data-read-source]").forEach(b => b.onclick = async () => {
+    const [mi, si] = b.dataset.readSource.split(":").map(Number);
+    const src = msgs[mi]?.sources?.[si]; if (!src?.url) return;
+    openReader(src);
+  });
   messagesEl.querySelectorAll("[data-browser-approve]").forEach(b => b.onclick = () => {
     const m = msgs[Number(b.dataset.browserApprove)];
     if (m?.browserApproval) resumeBrowserTask(m);
@@ -812,7 +839,7 @@ async function sendBrowserTask(goal) {
       if (routed.route !== "chrome") {
         slot.text = routed.text || routed.note || "Done.";
         slot.browserSteps = routed.timeline || [];
-        slot.openLink = routed.openLink || null;
+        slot.openLink = routed.openLink || null; slot.sources = routed.sources || null;
         slot.androidApproval = routed.pausedPlan
           ? { goal, pausedPlan: routed.pausedPlan } : null;
         slot.status = routed.ok === false && routed.outcome === "failed"

@@ -1093,3 +1093,10 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   instantly, zero session/network/model. Browser-task phone path no
   longer awaits refreshActiveTab before device route.
 - Evidence: mocked timing test <50ms, handler no fetch/model asserted.
+
+## Zero-CAPTCHA search + In-App Reader (2027-01-01)
+- Evidence: mocked tests/zero-captcha-search.test.js (5); live verify after push.
+- Root: offline fallback Worker-fetched google.com/search?q=and+search... and dumped CAPTCHA text.
+- Fix: google.com/search fetch hard-banned, isBotBlockedOrCaptcha discard+failover,
+  query extractor, Gemini google_search grounding -> Google News RSS/Wikipedia API
+  -> DDG lite, source cards, POST /api/web/read sanitized RAM reader drawer.

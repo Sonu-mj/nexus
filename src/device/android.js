@@ -176,8 +176,10 @@ export function phoneFallbackPlan(goal) {
     return { kind: "open_link", url, label, laptopOffline: true,
       note: "Laptop offline hai, isliye ye phone par khulega. Neeche wale button par tap karo." };
   }
-  const readUrl = url || "https://www.google.com/search?q=" +
-    encodeURIComponent(g.slice(0, 200));
+  // Never Worker-fetch google.com/search (CAPTCHA). Cloud search engine
+  // handles this; url is only a phone tap link.
+  const readUrl = (url && !/google\.[a-z.]+\/search/.test(url)) ? url
+    : "https://news.google.com/search?q=" + encodeURIComponent(g.slice(0, 200));
   return { kind: "cloud_read", url: readUrl, laptopOffline: true,
     label: "Open Page \u2197",
     note: "Laptop offline hai, isliye cloud se padhkar jawab de raha hu." };
