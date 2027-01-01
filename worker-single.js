@@ -51,7 +51,7 @@ import { GOOGLE_SERVICES, GMAIL_BLOCKED_VERBS, googleWorkspaceStatus, verifyGoog
 import { validatePlaybook, planPlaybookRun, sanitizeSomMap } from "./src/playbooks.js";
 import { vapidConfig, validatePushSubscription, sanitizePushPayload, PUSH_EVENTS, sendPush, MAX_PUSH_SUBSCRIPTIONS } from "./src/push.js";
 import { newPairCode, pairCodeHash, isPairCodeShape, timingSafeEqualHex, pairRedeemDecision, sanitizeDeviceLabel, PAIR_CODE_TTL_MS, PAIR_MAX_ATTEMPTS } from "./src/pairing.js";
-import { ANDROID_PROTOCOL_VERSION, ANDROID_CAPABILITIES, DEFAULT_ANDROID_CONFIG, sanitizeAndroidConfig, newAndroidPairCode, isAndroidPairCodeShape, normalizeAndroidPairCode, androidPairCodeHash, androidPairDeepLink, androidPairDecision, ANDROID_PAIR_TTL_MS, ANDROID_PAIR_MAX_ATTEMPTS, chooseDeviceRoute, goalOpenUrl, validateAndroidCommand, compactScreenTree, runAndroidAgent } from "./src/device/android.js";
+import { ANDROID_PROTOCOL_VERSION, ANDROID_CAPABILITIES, DEFAULT_ANDROID_CONFIG, sanitizeAndroidConfig, newAndroidPairCode, isAndroidPairCodeShape, normalizeAndroidPairCode, androidPairCodeHash, androidPairDeepLink, androidPairDecision, ANDROID_PAIR_TTL_MS, ANDROID_PAIR_MAX_ATTEMPTS, chooseDeviceRoute, goalOpenUrl, phoneFallbackPlan, validateAndroidCommand, compactScreenTree, runAndroidAgent } from "./src/device/android.js";
 import { encodeChatBundle, decodeChatBundle, encodeChatManifest,
   manifestEntries, evictionEligible, syncStateOf, paginateMessages,
   decodeCursor as decodeCursorLocal, encodeCursor as encodeCursorLocal,
@@ -1505,17 +1505,21 @@ async function runAndroidGoal(env, goal, device, approvedPlan = null) {
     } });
 }
 async function directDeviceFallback(env, goal) {
-  const url = goalOpenUrl(goal) ||
-    "https://www.google.com/search?q=" + encodeURIComponent(String(goal).slice(0, 200));
-  const read = await toolHttpRead({ url }).catch(e => ({ error: e.message }));
+  const plan = phoneFallbackPlan(goal);
+  if (plan.kind === "open_link")
+    return { route: "direct", ok: true, url: plan.url, laptopOffline: true,
+      text: plan.note, openLink: { label: plan.label, url: plan.url },
+      note: "Laptop offline; tappable phone open-link, never a silent queue",
+      timeline: [{ label: "Laptop offline - phone link ready", status: "done" }] };
+  const read = await toolHttpRead({ url: plan.url }).catch(e => ({ error: e.message }));
   const text = read.error ? "" : String(read.text || "").slice(0, 700);
-  return { route: "direct", ok: !read.error, url,
-    text: (text ? text + "\n\n" : "") +
-      "Both drivers are offline, so I answered from the web directly. " +
-      "Open the link to continue on your phone.",
-    openLink: { label: "Open Link", url },
-    note: "Android and Chrome drivers offline; direct-fetch fallback, never a hang",
-    timeline: [{ label: "Read web directly", status: read.error ? "failed" : "done" }] };
+  return { route: "direct", ok: true, url: plan.url, laptopOffline: true,
+    text: (text ? text + "\n\n" : "") + plan.note +
+      " Neeche wale button se phone par khol sakte ho.",
+    openLink: { label: plan.label, url: plan.url },
+    note: "Laptop offline; cloud http_read/search fallback, never a hang",
+    timeline: [{ label: "Cloud se padha (laptop offline)",
+      status: read.error ? "failed" : "done" }] };
 }
 async function unifiedRoute(env, { goal, origin, explicitTarget } = {}) {
   const devices = await listDevices(env);
@@ -6024,16 +6028,30 @@ export default {
       }
       if (seg[1] === "browser") {
         const devices = await listDevices(env);
-        const extOnline = devices.some(d => d.online && !d.revoked &&
+        const brainSt = await brainDeviceStatus(env);
+        const extOnline = brainSt.chromeSockets > 0 || devices.some(d => d.online && !d.revoked &&
           /chrome|extension/i.test((d.kind || "") + " " + (d.name || "")));
-        if (seg[2] === "status" && request.method === "GET")
-          return json(request, { ok: true, extensionOnline: extOnline,
+        if (seg[2] === "status" && request.method === "GET") {
+          const brain = await brainDeviceStatus(env);
+          const androidOnline = devices.some(d => d.deviceType === "android" &&
+            !d.revokedAt && (d.online || brain.androidSockets > 0));
+          const laptopOnline = extOnline || brain.chromeSockets > 0;
+          return json(request, { ok: true, extensionOnline: laptopOnline,
+            laptopOnline, androidOnline,
+            phoneFallback: !laptopOnline && !androidOnline,
             primitives: BROWSER_PRIMITIVES, visionModels: VISION_MODELS,
-            note: "vision models pending_live_test until Engine Room Test passes" });
+            note: laptopOnline ? "Laptop Chrome online"
+              : "Laptop offline hai. Browser task cloud se chalega ya phone par khulega." });
+        }
         if (seg[2] === "tasks" && request.method === "POST") {
           const goal = String(body.goal || "").replace(/^browser task:\s*/i, "").slice(0, 1000);
           if (!goal) return json(request, { ok: false, error: "goal required" }, 400);
           const decision = relayDecision({ extensionOnline: extOnline, goal, url: body.url });
+          if (!extOnline) {
+            const direct = await directDeviceFallback(env, goal);
+            return json(request, { ...direct, extensionOnline: false,
+              laptopOffline: true });
+          }
           if (decision.route === "http_read") {
             const read = await toolHttpRead({ url: decision.url }).catch(e => ({ error: e.message }));
             return json(request, { ok: !read.error, route: "http_read",

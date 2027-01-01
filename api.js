@@ -411,6 +411,7 @@ export const live = {
   deviceRoute: ({ goal, origin, target, approvedPlan }) =>
     api("/api/device/route", { method: "POST",
       body: JSON.stringify({ goal, origin, target, approvedPlan }) }),
+  browserStatus: () => api("/api/browser/status"),
   browserPreviewSubscribe: () => api("/api/browser/preview/subscribe",
     { method: "POST", body: "{}" }),
   browserControl: control => api("/api/browser/control",

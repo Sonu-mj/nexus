@@ -173,7 +173,9 @@ registerWorkspace({
       ${head("Browser task", "Live Browser Stage",
         "Watch NEXUS browse your paired Chrome live. Frames stream RAM-only and are never stored.",
         ctx.hasSession() ? "Live" : "Sign in", ctx.hasSession() ? "is-working" : "is-pending", ctx.hasSession())}
-      <p class="fine">Driver v1 \u00b7 Cloud Live</p><div class="live-stage" id="liveStage">
+      <p class="fine">Driver v1 \u00b7 Cloud Live</p>
+      <p class="fine" id="deviceState" aria-live="polite">Device check ho raha hai...</p>
+      <div class="live-stage" id="liveStage">
         <div class="live-stage-view">
           <img id="stageImg" alt="Live laptop tab preview" hidden>
           <div class="live-stage-redacted" id="stageRedacted" hidden>
@@ -267,10 +269,20 @@ registerWorkspace({
         note.textContent = "Approval recorded for the exact pending write."; }
       catch (err) { note.textContent = "Approve failed: " + err.message; }
     };
-    if (ctx.hasSession())
+    if (ctx.hasSession()) {
+      ctx.live.browserStatus?.().then(r => {
+        const el2 = el.querySelector("#deviceState");
+        if (!el2) return;
+        el2.textContent = r.laptopOnline
+          ? "Laptop Chrome online hai. Browser task laptop par chalega."
+          : r.androidOnline
+            ? "Laptop offline hai. Task phone companion par chalega."
+            : "Laptop offline hai. Browser task cloud se chalega, ya link phone par khulega. Queue me nahi atkega.";
+      }).catch(() => {});
       ctx.live.browserPreviewSubscribe()
         .then(r => { note.textContent = r.note || ""; })
         .catch(err => { note.textContent = "Preview subscribe failed: " + err.message; });
+    }
   }
 });
 

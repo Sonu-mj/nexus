@@ -1074,3 +1074,13 @@ meldport ready, dreamprompting disabled); authenticated click-through.
   Live Frame #N host / Capture blocked reason, blocked redaction kept.
 - Extension files changed: YES, v2.4.0 signed release rebuilt; owner
   must reload unpacked extension (pairing stays).
+
+## Phone-only browser fallback (2027-01-01)
+- Owner laptop off, phone-only. Offline browser tasks no longer queue
+  silently: open/navigate goals (incl. Hinglish "YouTube kholo") return a
+  tappable phone open-link card labelled laptop offline; read/search
+  goals use cloud http_read/search. Laptop execution unchanged when
+  online (heartbeat or BRAIN socket). Browser workspace shows live
+  laptop/Android/cloud-fallback device state via /api/browser/status.
+- Evidence: mocked tests/phone-browser-fallback.test.js (5) + full
+  suite 515/515; release-check exit 0. Owner phone retry unverified.

@@ -69,8 +69,11 @@ test("browser routes fail closed 401 and relay offline fallback honest", async (
   assert.equal(relayDecision({ extensionOnline: false, goal: "click submit" }).route, "queued");
   const st = await call("/api/browser/status");
   assert.equal(st.s, 200); assert.ok(st.j.primitives.includes("read_multiple_tabs"));
-  const task = await call("/api/browser/tasks", "POST", { goal: "list my tabs" });
-  assert.equal(task.s, 201); assert.equal(task.j.job.action, "list_tabs");
+  // Phone-only: laptop offline must not queue silently; cloud fallback
+  // with tappable phone link instead (owner order 2027-01-01).
+  const task = await call("/api/browser/tasks", "POST", { goal: "YouTube kholo" });
+  assert.equal(task.s, 200); assert.equal(task.j.laptopOffline, true);
+  assert.equal(task.j.openLink.url, "https://www.youtube.com/");
 });
 test("canonical single-origin, Lax cookie, anti-loop, mobile sheet", async () => {
   const { CANONICAL_APP_URL, antiLoopClick, VISION_MODELS } = await import("../src/browser/auto-browse.js");
