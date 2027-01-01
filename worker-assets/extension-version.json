@@ -1,13 +1,13 @@
 {
   "name": "NEXUS Companion",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "downloadUrl": "https://nexus-api.crazzyjadu.workers.dev/chrome-extension/nexus-companion.zip",
-  "notes": "v2.4.0: self-lock ban, dedicated automation window, live stage frames. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
-  "releasedAt": "2026-12-31",
+  "notes": "v2.4.1: self-snapshot ban, explicit target lease, no raw JSON dumps, live stage frames. Update with the one-click updater (fixed folder %USERPROFILE%\\nexus-companion), then reload in chrome://extensions; pairing stays.",
+  "releasedAt": "2027-01-01",
   "costRs": 0,
   "channel": "workers-dev",
   "protocolVersion": 2,
-  "actionLibraryVersion": "2.4.0",
+  "actionLibraryVersion": "2.4.1",
   "files": [
     "manifest.json",
     "background.js",
@@ -36,6 +36,6 @@
     "http://*/*",
     "https://*/*"
   ],
-  "sha256": "ebbdd5719ae8457ee184d6da106f28f3aa358606c2bf3ab01895d804f8d8fccd",
-  "signature": "nq5q7bO0I42D61a//yzqu/GtDrQOdf8gYCWS8UNg/AJPpgsdJQcvJGabjVeGHKH+k85U3brBC8nBKMEnmTIOUA=="
+  "sha256": "ce538669c88cc1f23699e8dd66afd690698e192650ebe3912afe93ddb185994e",
+  "signature": "dANtpSpohbFotGMJXWh9HvysBGv2FumCQwN6C8lXhxXpLcwph8P/oRxpG+Ydta4lrEJMhgFc+nmP5tlPn0+ptg=="
 }

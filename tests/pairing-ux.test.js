@@ -38,12 +38,12 @@ test("My Space Devices can mint a Chrome extension token, shown once", async () 
   assert.ok(!JSON.stringify(list.j).includes(mint.j.deviceToken));
 });
 
-test("thin-shell side panel embeds cloud UI, version 2.4.0", () => {
+test("thin-shell side panel embeds cloud UI, version 2.4.1", () => {
   const html = read("chrome-extension/sidepanel.html");
   const js = read("chrome-extension/sidepanel-host.js");
   assert.match(html, /nexus-api\.crazzyjadu\.workers\.dev\/\?mode=sidepanel/);
   assert.match(js, /event\.origin !== WORKER_ORIGIN/);
   const manifest = JSON.parse(read("chrome-extension/manifest.json"));
-  assert.equal(manifest.version, "2.4.0");
-  assert.match(read("src/extension-update.js"), /version: "2.4.0"/);
+  assert.equal(manifest.version, "2.4.1");
+  assert.match(read("src/extension-update.js"), /version: "2.4.1"/);
 });

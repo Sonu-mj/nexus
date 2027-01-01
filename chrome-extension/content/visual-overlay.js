@@ -46,7 +46,7 @@
       40%{opacity:1}to{transform:translate(-50%,-20%);opacity:0}}`;
   const SELF = location.hostname === "nexus-api.crazzyjadu.workers.dev" ||
     (location.hostname === "sonu-mj.github.io" && location.pathname.startsWith("/nexus")) ||
-    ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(location.protocol);
+    ["chrome:", "chrome-extension:", "edge:", "about:", "devtools:"].includes(location.protocol);
   function mount(state, label) {
     if (SELF) { unmount(); return "blocked-self"; }
     unmount();

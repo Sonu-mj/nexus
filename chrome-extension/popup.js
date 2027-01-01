@@ -20,6 +20,9 @@ $("save").onclick = async () => {
 };
 async function inTab(fn, args) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || /nexus-api\.crazzyjadu\.workers\.dev/.test(tab.url || "") ||
+      /^(chrome|chrome-extension|edge|about|devtools):/.test(tab.url || ""))
+    throw new Error("SELF_LOCK_BLOCKED: switch to a non-NEXUS tab first");
   const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fn, args });
   return { tab, result };
 }

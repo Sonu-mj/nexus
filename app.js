@@ -169,8 +169,11 @@ function renderLeaseChip() {
 async function refreshActiveTab() {
   const listed = parseMaybeJson((await driverCommand("list_tabs"))?.result);
   const tabs = listed?.tabs || [];
-  const active = tabs.find(t => t.active && !t.self) ||
-    tabs.find(t => !t.self) || tabs.find(t => t.active) || tabs[0];
+  // Never adopt the NEXUS tab itself as the active/leased target.
+  const active = tabs.filter(t => !t.self &&
+      !/nexus-api\.crazzyjadu\.workers\.dev|^chrome:|^chrome-extension:|^edge:/.test(t.url || ""))
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0) ||
+      Number(b.active) - Number(a.active))[0];
   if (active?.tabId != null)
     state.activeTab = { tabId: active.tabId, windowId: active.windowId ?? null,
       title: active.title || "", url: active.url || "" };
@@ -551,8 +554,13 @@ function driverCommand(action, payload = {}, timeoutMs = 4000) {
   });
 }
 const parseMaybeJson = v => {
-  if (v && typeof v === "object") return v;
-  try { return JSON.parse(String(v || "")); } catch { return null; }
+  let out = v;
+  for (let i = 0; i < 4 && typeof out === "string"; i++) {
+    const t = out.trim();
+    if (!t.startsWith("{") && !t.startsWith("[")) break;
+    try { out = JSON.parse(t); } catch { return v; } // truncated: agent salvages
+  }
+  return out && typeof out === "object" ? out : v;
 };
 let browserTaskAbort = null;
 addEventListener("nexus-browser-stop", () => browserTaskAbort?.abort());
@@ -595,11 +603,12 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
   slot.browserSteps = initialTrace.map(x => ({ label: stageLabelFor(x.action), status: "done" }));
   state.running++; updateActionButton(); renderMessages(true);
   let lastCaptureAt = 0;
-  const queueOverlay = async (stateName, label, tabId) => {
+  const queueOverlay = async (stateName, label, tabId, windowId) => {
     if (tabId == null && stateName !== "off") return;
     await executeBrowserPrimitive({ action: "set_overlay_state",
       payload: { state: stateName, label: label || "",
-        ...(tabId != null ? { tabId } : {}) } }, ctrl.signal).catch(() => {});
+        ...(tabId != null ? { tabId } : {}),
+        ...(windowId != null ? { windowId } : {}) } }, ctrl.signal).catch(() => {});
   };
   try {
     const result = await runBrowserAgentLoop({
@@ -622,12 +631,17 @@ async function runBrowserSlot(goal, slot, { initialTrace = [], firstPlan = null 
       },
       execute: async plan => {
         const out = await executeBrowserPrimitive(plan, ctrl.signal);
-        const tabId = out?.tabId ?? plan.payload?.tabId ?? state.leasedTab?.tabId;
+        const selfOut = /nexus-api\.crazzyjadu\.workers\.dev|^chrome:|^chrome-extension:|^edge:/.test(out?.url || "");
+        const tabId = selfOut ? null
+          : out?.tabId ?? plan.payload?.tabId ?? state.leasedTab?.tabId;
+        const windowId = out?.windowId ?? plan.payload?.windowId ??
+          state.leasedTab?.windowId ?? null;
         if (tabId != null && ["navigate", "read_tab", "click_ref", "type_ref",
             "select_ref", "scroll_ref"].includes(plan.action) &&
             Date.now() - lastCaptureAt >= 1000) {
           lastCaptureAt = Date.now();
-          live.browserAction("screenshot_tab", { tabId }).catch(() => {});
+          live.browserAction("screenshot_tab",
+            { tabId, ...(windowId != null ? { windowId } : {}) }).catch(() => {});
         }
         return out;
       },

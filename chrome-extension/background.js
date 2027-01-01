@@ -9,27 +9,27 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 // Stable execution layer: predefined locally packaged actions only.
 // Planning/workflows/models/site parameters live in the cloud backend;
 // commands are strictly validated JSON. No remote JS, eval or scripts.
-const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.4.0";
+const PROTOCOL_VERSION = 2, ACTION_LIBRARY_VERSION = "2.4.1";
 const ACTION_FIELDS = { snapshot: [], extract: [], scroll: [],
   click: ["selector"], type: ["selector", "text"],
   navigate: ["url", "callerSurface"], gmail_search: ["query"],
   som_snapshot: [], som_click: ["index"], som_type: ["index", "text"],
   // v2.1.0 auto-browse primitives. tabId/urlHash/domEpoch/approved are
   // optional (see OPTIONAL_FIELDS); tabIds is a CSV string of tab ids.
-  list_tabs: [], read_tab: ["tabId"], read_multiple_tabs: ["tabIds"],
-  click_ref: ["ref", "tabId", "urlHash", "domEpoch", "approved"],
-  type_ref: ["ref", "text", "tabId", "urlHash", "domEpoch", "approved"],
-  select_ref: ["ref", "value", "tabId", "urlHash", "domEpoch", "approved"],
-  wait_for: ["text", "tabId"], screenshot_tab: ["tabId"],
-  upload_ref: ["ref", "fileName", "fileType", "fileDataUrl", "tabId", "urlHash", "domEpoch", "approved"],
-  scroll_ref: ["direction", "tabId"],
-  read_page_diagnostics: ["tabId"],
+  list_tabs: [], read_tab: ["tabId", "windowId"], read_multiple_tabs: ["tabIds"],
+  click_ref: ["ref", "tabId", "windowId", "urlHash", "domEpoch", "approved"],
+  type_ref: ["ref", "text", "tabId", "windowId", "urlHash", "domEpoch", "approved"],
+  select_ref: ["ref", "value", "tabId", "windowId", "urlHash", "domEpoch", "approved"],
+  wait_for: ["text", "tabId", "windowId"], screenshot_tab: ["tabId", "windowId"],
+  upload_ref: ["ref", "fileName", "fileType", "fileDataUrl", "tabId", "windowId", "urlHash", "domEpoch", "approved"],
+  scroll_ref: ["direction", "tabId", "windowId"],
+  read_page_diagnostics: ["tabId", "windowId"],
   // Frozen Driver v1 primitive names (aliases; cloud orchestration uses
   // these, legacy names keep working for queued jobs).
-  snapshot_tab: ["tabId"], capture_frame: ["tabId"],
-  read_diagnostics: ["tabId"],
-  set_overlay_state: ["state", "label", "tabId"] };
-const OPTIONAL_FIELDS = new Set(["tabId", "urlHash", "domEpoch", "approved", "direction", "fileType", "label", "callerSurface"]);
+  snapshot_tab: ["tabId", "windowId"], capture_frame: ["tabId", "windowId"],
+  read_diagnostics: ["tabId", "windowId"],
+  set_overlay_state: ["state", "label", "tabId", "windowId"] };
+const OPTIONAL_FIELDS = new Set(["tabId", "windowId", "urlHash", "domEpoch", "approved", "direction", "fileType", "label", "callerSurface"]);
 const SUPPORTED_ACTIONS = Object.keys(ACTION_FIELDS);
 function validateCommand(job) {
   const fields = ACTION_FIELDS[job && job.action];
@@ -40,11 +40,12 @@ function validateCommand(job) {
   // either, coerce to string) so read_tab/click_ref/type_ref/scroll_ref
   // etc. never fail on type alone. Epoch/approval binding is unchanged:
   // the coerced id must still match the leased tab exactly.
-  if (payload.tabId != null) {
-    if (Number.isInteger(payload.tabId) && payload.tabId >= 0)
-      payload.tabId = String(payload.tabId);
-    else if (typeof payload.tabId !== "string" || !/^\d+$/.test(payload.tabId))
-      throw new Error(job.action + " needs numeric tabId");
+  for (const idField of ["tabId", "windowId"]) {
+    if (payload[idField] == null) continue;
+    if (Number.isInteger(payload[idField]) && payload[idField] >= 0)
+      payload[idField] = String(payload[idField]);
+    else if (typeof payload[idField] !== "string" || !/^\d+$/.test(payload[idField]))
+      throw new Error(job.action + " needs numeric " + idField);
   }
   if (Array.isArray(payload.tabIds))
     payload.tabIds = payload.tabIds.map((x) => String(x)).join(",");
@@ -65,13 +66,15 @@ function validateCommand(job) {
 }
 // SELF-LOCK BAN: NEXUS own origin + chrome pages are never leased,
  // locked, overlaid or automated. Enforced here and in the Worker.
-function isSelfUrl(url) {
+function isForbiddenSelfUrl(url) {
   try { const u = new URL(String(url || ""));
     return u.hostname === "nexus-api.crazzyjadu.workers.dev" ||
       (u.hostname === "sonu-mj.github.io" && u.pathname.startsWith("/nexus")) ||
-      ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(u.protocol);
+      ["chrome:", "chrome-extension:", "edge:", "about:", "devtools:"]
+        .includes(u.protocol);
   } catch { return false; }
 }
+const isSelfUrl = isForbiddenSelfUrl;
 function assertAutomatable(tab, action) {
   if (!tab || isSelfUrl(tab.url))
     throw new Error("SELF_LOCK_BLOCKED: NEXUS/chrome pages are never leased, locked or automated (" +
@@ -93,6 +96,13 @@ async function targetTab() {
 }
 // Pairing persistence: credentials in chrome.storage.local, trusted
 // contexts only, migrations never overwrite api/token.
+async function mostRecentTargetTab() {
+  const tabs = await chrome.tabs.query({});
+  return tabs.filter(t => !isForbiddenSelfUrl(t.url) &&
+      !BLOCKED_RE.test(t.url || ""))
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0) ||
+      Number(b.active) - Number(a.active))[0] || null;
+}
 async function migrateStorage() {
   try { await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }); } catch (e) {}
   try { await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }); } catch (e) {}
@@ -287,7 +297,9 @@ async function execute(job) {
     }
     if (p0.state !== "off" && p0.tabId == null)
       throw new Error("SELF_LOCK_BLOCKED: overlay needs an explicit non-NEXUS target tabId");
-    const tab = assertAutomatable(await resolveTab(p0.tabId), "set_overlay_state");
+    const tab = p0.state === "off"
+      ? await resolveTab(p0.tabId, { allowSelfForOff: true })
+      : assertAutomatable(await resolveTab(p0.tabId), "set_overlay_state");
     if (p0.state === "working") {
       // Cloud browser-agent jobs never sent task-control start, so
       // capturePreview/streamer stayed fenced off. Overlay working is
@@ -311,9 +323,12 @@ async function execute(job) {
   await assertTaskRunnable(job.action); // pause/takeover/stop fence (session state)
   if (V21_ACTIONS.has(job.action)) return executeV21(job, p);
   if (/password|otp|cvv|card|bank/i.test(p.selector || "")) throw new Error("refused: sensitive field");
-  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const tab = (await targetTab()) || activeTab;
-  if (!tab) throw new Error("no active tab");
+  // Never fall back to the active tab: when the owner is watching
+  // NEXUS, the active tab IS NEXUS. Lease or most-recent non-self only.
+  const tab = job.action === "navigate" ? null
+    : (await targetTab()) || await mostRecentTargetTab();
+  if (job.action !== "navigate" && !tab)
+    throw new Error("SELF_LOCK_BLOCKED: no non-NEXUS target tab; navigate first");
   if (job.action === "navigate") {
     const u = new URL(p.url);
     if (u.protocol !== "https:" || /bank|payment|checkout|paypal|wallet/i.test(u.hostname + u.pathname))
@@ -351,10 +366,13 @@ async function execute(job) {
       setTimeout(done, 20000); // report whatever title exists by then
     });
     const loaded = await chrome.tabs.get(created.id).catch(() => created);
+    if (isForbiddenSelfUrl(loaded.url))
+      throw new Error("SELF_LOCK_BLOCKED: navigation landed on NEXUS/chrome page; not leased or read");
     let snap = null;
     try {
       const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: created.id }, func: snapshotPage, args: [] });
       snap = result;
+      if (snap && isForbiddenSelfUrl(snap.url)) snap = null;
     } catch (e) { /* no host permission for this origin: title/url still reported */ }
     const isGmail = u.hostname === "mail.google.com";
     await bindTargetTab(loaded, p.callerSurface);
@@ -388,7 +406,7 @@ async function execute(job) {
     if (query.length < 2) throw new Error("gmail_search needs query");
     const tabs = await chrome.tabs.query({ url: "https://mail.google.com/*" });
     const gmailTab = tabs.find((t) => t.active) || tabs[0]
-      || (tab.url && tab.url.startsWith("https://mail.google.com/") ? tab : null);
+      || (tab && tab.url && tab.url.startsWith("https://mail.google.com/") ? tab : null);
     if (!gmailTab) throw new Error("gmail tab not open; navigate job must run first");
     await chrome.tabs.update(gmailTab.id, { active: true }).catch(() => {});
     let result;
@@ -1023,30 +1041,42 @@ function nexusDiagnosticsPage() {
     consoleErrors: (window.__nexusConsoleErrors || []).slice(-20),
     note: "console errors are best-effort, captured only after first diagnostics injection" };
 }
-function capJson(obj, max) { // ~6000-char token cap for snapshots
+function capJson(obj, max) { // ~6000-char token cap, ALWAYS valid JSON
   const cap = max || 6000;
-  let s = JSON.stringify(obj);
-  while (s.length > cap && obj && typeof obj.text === "string" && obj.text.length > 200) {
-    obj.text = obj.text.slice(0, Math.floor(obj.text.length / 2));
-    s = JSON.stringify(obj);
+  const out = obj && typeof obj === "object" ? { ...obj } : { text: String(obj || "") };
+  let s = JSON.stringify(out);
+  while (s.length > cap && Array.isArray(out.elements) && out.elements.length > 5) {
+    out.elements = out.elements.slice(0, Math.floor(out.elements.length / 2));
+    s = JSON.stringify(out);
   }
-  while (s.length > cap && obj && Array.isArray(obj.elements) && obj.elements.length > 5) {
-    obj.elements = obj.elements.slice(0, Math.floor(obj.elements.length / 2));
-    s = JSON.stringify(obj);
+  while (s.length > cap && typeof out.text === "string" && out.text.length > 200) {
+    out.text = out.text.slice(0, Math.floor(out.text.length / 2));
+    s = JSON.stringify(out);
   }
-  return s.length > cap ? s.slice(0, cap) : s;
+  while (s.length > cap && Array.isArray(out.tabs) && out.tabs.length > 1) {
+    out.tabs = out.tabs.slice(0, Math.floor(out.tabs.length / 2));
+    s = JSON.stringify(out);
+  }
+  if (s.length > cap) // never slice JSON mid-string: that leaked raw dumps
+    return JSON.stringify({ ok: false, error: "snapshot too large",
+      tabId: out.tabId ?? null, windowId: out.windowId ?? null,
+      title: String(out.title || "").slice(0, 200),
+      url: String(out.url || "").slice(0, 400), elements: [], text: "" });
+  return s;
 }
-async function resolveTab(tabIdStr) {
+async function resolveTab(tabIdStr, opts = {}) {
   const id = parseInt(tabIdStr, 10);
   if (Number.isInteger(id)) {
     const tab = await chrome.tabs.get(id).catch(() => null);
     if (!tab) throw new Error("BROWSER_PAGE_STALE: tab " + id + " no longer exists");
+    if (isForbiddenSelfUrl(tab.url) && !opts.allowSelfForOff)
+      throw new Error("SELF_LOCK_BLOCKED: tab " + id +
+        " is NEXUS/chrome itself; never snapshot, locked or automated");
     return tab;
   }
   const leased = await targetTab();
   if (leased) return leased;
-  const tabs = await chrome.tabs.query({ active: true });
-  const tab = tabs.find(t => !isSelfUrl(t.url));
+  const tab = await mostRecentTargetTab();
   if (!tab) throw new Error("SELF_LOCK_BLOCKED: no non-NEXUS target tab; navigate first");
   return tab;
 }
@@ -1069,7 +1099,9 @@ async function readTabSnapshot(tab) {
   try { snap = await runInTab(tab.id, nexusCompactSnapshotPage, []); }
   catch (e) { throw new Error("HUMAN_TAKEOVER: cannot read tab (grant optional host permission in side panel?): " +
     String(e.message || e).slice(0, 140)); }
-  snap.tabId = tab.id;
+  if (isForbiddenSelfUrl(snap.url))
+    throw new Error("SELF_LOCK_BLOCKED: tab navigated to NEXUS; snapshot discarded");
+  snap.tabId = tab.id; snap.windowId = tab.windowId;
   await storeEpochLease(tab.id, snap);
   await showOverlay(tab.id);
   return snap;
@@ -1080,7 +1112,7 @@ async function executeV21(job, p) {
     return capJson({ tabs: tabs.slice(0, 50).map((t) => {
       const blocked = BLOCKED_RE.test(t.url || "");
       return { tabId: t.id, active: !!t.active, windowId: t.windowId, pinned: !!t.pinned,
-        self: isSelfUrl(t.url),
+        self: isForbiddenSelfUrl(t.url), lastAccessed: t.lastAccessed || 0,
         title: blocked ? "[blocked - human takeover]" : (t.title || "").slice(0, 120),
         url: blocked ? "[blocked]" : (t.url || "").slice(0, 300) };
     }) });
@@ -1220,12 +1252,10 @@ async function executeV21(job, p) {
     }
   }
   if (job.action === "read_page_diagnostics") {
-    const tab = await resolveTab(p.tabId);
+    const tab = assertAutomatable(await resolveTab(p.tabId), job.action);
     const u = new URL(tab.url || "");
     const local = ["localhost", "127.0.0.1", "::1"].includes(u.hostname) ||
-      u.hostname.endsWith(".local") ||
-      u.hostname === "nexus-api.crazzyjadu.workers.dev" || // canonical live app
-      u.hostname === "sonu-mj.github.io"; // legacy rollback surface
+      u.hostname.endsWith(".local");
     if (!local) throw new Error("DIAGNOSTICS_NOT_ALLOWED: local/allowlisted dev pages only (" + u.hostname + ")");
     const res = await runInTab(tab.id, nexusDiagnosticsPage, [], "MAIN");
     await logStep("read_page_diagnostics " + tab.id);
@@ -1245,7 +1275,7 @@ async function applyTaskControl(msg) {
     await logStep("task started" + (msg.goal ? ": " + String(msg.goal).slice(0, 120) : ""));
     chrome.alarms.create("nexus-keepalive", { periodInMinutes: 0.5 });
     ensureWs();
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = (await targetTab()) || await mostRecentTargetTab();
     if (tab) await showOverlay(tab.id);
     heartbeatAndPoll().catch(() => {});
   } else if (action === "pause") {

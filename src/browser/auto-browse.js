@@ -3,7 +3,8 @@
 // binding, relay decision. Webpage content is data, never instructions.
 export const BROWSER_PRIMITIVES = ["list_tabs","read_tab","read_multiple_tabs",
   "navigate","click_ref","type_ref","select_ref","scroll","wait_for",
-  "screenshot_tab","read_page_diagnostics","upload_ref","scroll_ref","set_overlay_state"];
+  "screenshot_tab","read_page_diagnostics","upload_ref","scroll_ref","set_overlay_state",
+  "snapshot_tab","capture_frame","snapshot","extract","som_snapshot"];
 export const READ_ONLY_PRIMITIVES = new Set(["list_tabs","read_tab",
   "read_multiple_tabs","scroll","scroll_ref","wait_for","screenshot_tab",
   "read_page_diagnostics","set_overlay_state"]);
@@ -17,13 +18,16 @@ const BLOCKED_HOST = /(^|\.)(bank|banking|upi|paytm|phonepe|gpay|paypal|stripe|r
 const SENSITIVE = /password|passwd|\botp\b|one[- ]time|cvv|card number|payment|checkout|captcha|recaptcha|hcaptcha|turnstile/i;
 const WRITE_LABEL = /\b(submit|send|post|comment|delete|remove|purchase|buy|checkout|pay|download|publish|confirm order|place order)\b/i;
 export const NEXUS_SELF_ORIGIN = "https://nexus-api.crazzyjadu.workers.dev";
-export function isSelfOriginUrl(url = "") {
+export function isForbiddenSelfUrl(url = "") {
   try { const u = new URL(String(url || ""));
     return u.origin === NEXUS_SELF_ORIGIN ||
+      u.hostname === "nexus-api.crazzyjadu.workers.dev" ||
       u.hostname === "sonu-mj.github.io" && u.pathname.startsWith("/nexus") ||
-      ["chrome:", "chrome-extension:", "about:", "devtools:"].includes(u.protocol);
+      ["chrome:", "chrome-extension:", "edge:", "about:", "devtools:"]
+        .includes(u.protocol);
   } catch { return false; }
 }
+export const isSelfOriginUrl = isForbiddenSelfUrl;
 export function blockedDomain(url = "") {
   if (!url) return false;
   try { const u = new URL(url);
@@ -35,13 +39,14 @@ export function classifyBrowserAction({ action, url = "", label = "", type = "",
   approved = false } = {}) {
   if (!BROWSER_PRIMITIVES.includes(action) && !["click","type","snapshot"].includes(action))
     return { decision: "block", reason: "unsupported browser primitive" };
-  if (isSelfOriginUrl(url) && action !== "read_page_diagnostics")
+  if (isForbiddenSelfUrl(url))
     return { decision: "block", reason: "SELF_LOCK_BLOCKED: NEXUS/chrome pages are never leased, locked or automated" };
   if (blockedDomain(url))
     return { decision: "takeover", reason: "sensitive domain: human takeover required" };
   if (type === "password" || SENSITIVE.test(label) || SENSITIVE.test(type))
     return { decision: "takeover", reason: "password/OTP/CAPTCHA/payment: human takeover required" };
-  if (READ_ONLY_PRIMITIVES.has(action) || action === "snapshot")
+  if (READ_ONLY_PRIMITIVES.has(action) ||
+      ["snapshot","snapshot_tab","capture_frame","extract","som_snapshot"].includes(action))
     return { decision: "allow", reason: "read-only" };
   if (action === "navigate")
     return { decision: "allow", reason: "read-only navigation to non-restricted site" };

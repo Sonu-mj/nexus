@@ -81,7 +81,7 @@ test("boot path: lazy workspaces, idle background work, SWR shell", () => {
     "thread-body prefetch deferred to idle");
   assert.match(api, /inFlightGets/, "identical GETs deduped");
   assert.match(api, /limit=24/);
-  assert.match(sw, /nexus-shell-v20-self-lock-stage/);
+  assert.match(sw, /nexus-shell-v21-self-snapshot/);
   assert.match(sw, /Stale-while-revalidate/);
   const precache = sw.match(/const SHELL = \[([\s\S]*?)\];/)[1];
   assert.ok(!precache.includes("workspaces.js"),

@@ -30,7 +30,7 @@ import { parseGitHubUrl, parseSkillMarkdown, isSkillPath, selectSkills, skillPro
 import { CURATED_REPOS, CORE_PACK_REPOS } from "./src/skills/curated-catalog.js";
 import { complexityGate, pruneTools, maskObservation, AntiLoop, MemoCache, subrequestBudget, percentile } from "./src/agent/optimizer.js";
 import { compilePrompt } from "./src/agent/prompt-compiler.js";
-import { BROWSER_PRIMITIVES, classifyBrowserAction, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
+import { BROWSER_PRIMITIVES, classifyBrowserAction, isForbiddenSelfUrl, checkEpoch, approvalBinding, ApprovalLedger, wrapUntrustedWebpage, capSnapshot, relayDecision, bridgeDispatchDecision, VISION_MODELS } from "./src/browser/auto-browse.js";
 import { validatePreviewFrame, previewSubscribeGate, uploadGate } from "./src/browser/visual-cinema.js";
 import { extensionConfig, FRAME_ANCESTORS_CSP } from "./src/browser/driver-policy.js";
 const browserApprovals = new ApprovalLedger();
@@ -5741,8 +5741,10 @@ export default {
             if (!ug.ok && ug.decision === "block")
               return json(request, { ok: false, decision: "block", error: ug.error }, 403);
           }
-          const gate = classifyBrowserAction({ ...body,
-            url: body.url || body.payload?.url || body.targetUrl || "" });
+          const gateUrl = [body.url, body.payload?.url, body.targetUrl,
+            body.payload?.targetUrl].find(u => u && isForbiddenSelfUrl(u)) ||
+            body.url || body.payload?.url || body.targetUrl || "";
+          const gate = classifyBrowserAction({ ...body, url: gateUrl });
           if (gate.decision === "takeover" || gate.decision === "block")
             return json(request, { ok: false, decision: gate.decision, error: gate.reason }, 403);
           if (gate.decision === "approval") {
@@ -5775,9 +5777,13 @@ export default {
             extensionOnline: extOnline, note: gate.note,
             transport: "NEXUS_BRAIN websocket, frames RAM-only" });
         }
-        if (seg[2] === "snapshot" && request.method === "POST")
+        if (seg[2] === "snapshot" && request.method === "POST") {
+          if (isForbiddenSelfUrl(body.snapshot?.url || ""))
+            return json(request, { ok: false, decision: "block",
+              error: "SELF_LOCK_BLOCKED: NEXUS tab snapshots are discarded" }, 403);
           return json(request, { ok: true, snapshot: capSnapshot(body.snapshot || {}),
             wrapped: wrapUntrustedWebpage(body.snapshot?.url || "", body.snapshot?.text || "") });
+        }
         return json(request, { ok: false, error: "unknown browser route" }, 404);
       }
       if (seg[1] === "skills") {

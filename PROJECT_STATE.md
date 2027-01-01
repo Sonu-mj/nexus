@@ -1,5 +1,23 @@
 # Project State - 1 Jan 2027
 
+## 1 Jan 2027 Self-snapshot + raw JSON dump fix (mocked; owner reload pending)
+Root causes: fallbackBrowserSynthesis in browser-agent.js printed page
+text verbatim, and a truncated/double-encoded snapshot JSON landed in
+that text field, so chat showed the raw snapshot (NEXUS sidebar refs)
+instead of prose; extension capJson sliced JSON mid-string making it
+unparseable; resolveTab returned an explicitly-named self tab and only
+some callers asserted, legacy actions fell back to the active tab
+(NEXUS itself while watching split view), diagnostics exempted the
+NEXUS origin, and tab-scoped steps could omit tabId/windowId. Fix:
+shared isForbiddenSelfUrl (worker policy, browser-agent, extension,
+overlay, popup) rejecting self/chrome/edge/about on every handler,
+explicit leasedTabId/leasedWindowId injected into every tab-scoped
+step + overlay + capture, most-recent non-NEXUS tab for read-current
+(ask when none, takeover when only blocked), self observations
+discarded whole, JSON unwrap/salvage + raw-dump synthesis guard,
+capJson always valid JSON, extension v2.4.1 signed. Evidence mocked
+tests/self-snapshot.test.js 6/6. Owner must reload extension v2.4.1.
+
 ## 1 Jan 2027 Browser-task multi-step loop (mocked; live owner retry pending)
 Root cause: /api/browser/tasks queued exactly one primitive and app.js
 polled that single job, synthesizing only title/text snapshots and
